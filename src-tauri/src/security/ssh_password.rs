@@ -1,0 +1,178 @@
+//! Хранение паролей SSH-хостов в системном keychain.
+//!
+//! Пароли НЕ хранятся в `~/.ssh/config` и НЕ логируются (см. AGENTS.md).
+//! Ключ записи в keychain — alias хоста; service — [`SERVICE_NAME`].
+//!
+//! Нативный keychain недоступен в headless-окружении, поэтому доступ к нему
+//! изолирован за трейтом [`PasswordStore`]: тесты используют in-memory
+//! реализацию, продакшн — [`KeyringStore`] поверх крейта `keyring`.
+
+use std::fmt;
+
+/// Имя сервиса в keychain, под которым хранятся пароли Duoleaf.
+pub const SERVICE_NAME: &str = "app.duoleaf.ssh";
+
+/// Ошибка доступа к хранилищу паролей.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasswordError {
+    /// Запись не найдена.
+    NotFound,
+    /// Ошибка backend-а keychain (сообщение без секретов).
+    Backend(String),
+}
+
+impl fmt::Display for PasswordError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PasswordError::NotFound => write!(f, "пароль не найден"),
+            PasswordError::Backend(msg) => write!(f, "ошибка keychain: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for PasswordError {}
+
+/// Абстракция над защищённым хранилищем паролей.
+pub trait PasswordStore {
+    /// Сохраняет пароль для хоста `alias`.
+    ///
+    /// # Errors
+    /// [`PasswordError::Backend`] при ошибке backend-а.
+    fn set_password(&self, alias: &str, password: &str) -> Result<(), PasswordError>;
+
+    /// Читает пароль для хоста `alias`.
+    ///
+    /// # Errors
+    /// [`PasswordError::NotFound`] если записи нет; [`PasswordError::Backend`]
+    /// при ошибке backend-а.
+    fn get_password(&self, alias: &str) -> Result<String, PasswordError>;
+
+    /// Удаляет пароль для хоста `alias`. Отсутствие записи — не ошибка.
+    ///
+    /// # Errors
+    /// [`PasswordError::Backend`] при ошибке backend-а.
+    fn delete_password(&self, alias: &str) -> Result<(), PasswordError>;
+}
+
+/// Реализация [`PasswordStore`] поверх системного keychain (`keyring`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct KeyringStore;
+
+impl KeyringStore {
+    fn entry(alias: &str) -> Result<keyring::Entry, PasswordError> {
+        keyring::Entry::new(SERVICE_NAME, alias).map_err(|e| PasswordError::Backend(e.to_string()))
+    }
+}
+
+impl PasswordStore for KeyringStore {
+    fn set_password(&self, alias: &str, password: &str) -> Result<(), PasswordError> {
+        Self::entry(alias)?
+            .set_password(password)
+            .map_err(|e| PasswordError::Backend(e.to_string()))
+    }
+
+    fn get_password(&self, alias: &str) -> Result<String, PasswordError> {
+        Self::entry(alias)?.get_password().map_err(|e| match e {
+            keyring::Error::NoEntry => PasswordError::NotFound,
+            other => PasswordError::Backend(other.to_string()),
+        })
+    }
+
+    fn delete_password(&self, alias: &str) -> Result<(), PasswordError> {
+        match Self::entry(alias)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(other) => Err(PasswordError::Backend(other.to_string())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    /// In-memory реализация для тестов (без нативного keychain).
+    #[derive(Default)]
+    struct MemoryStore {
+        map: RefCell<HashMap<String, String>>,
+    }
+
+    impl PasswordStore for MemoryStore {
+        fn set_password(&self, alias: &str, password: &str) -> Result<(), PasswordError> {
+            self.map
+                .borrow_mut()
+                .insert(alias.to_string(), password.to_string());
+            Ok(())
+        }
+
+        fn get_password(&self, alias: &str) -> Result<String, PasswordError> {
+            self.map
+                .borrow()
+                .get(alias)
+                .cloned()
+                .ok_or(PasswordError::NotFound)
+        }
+
+        fn delete_password(&self, alias: &str) -> Result<(), PasswordError> {
+            self.map.borrow_mut().remove(alias);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn set_then_get_returns_password() {
+        let store = MemoryStore::default();
+        store.set_password("web", "s3cret").unwrap();
+        assert_eq!(store.get_password("web").unwrap(), "s3cret");
+    }
+
+    #[test]
+    fn get_missing_is_not_found() {
+        let store = MemoryStore::default();
+        assert_eq!(store.get_password("ghost").unwrap_err(), PasswordError::NotFound);
+    }
+
+    #[test]
+    fn set_overwrites_existing() {
+        let store = MemoryStore::default();
+        store.set_password("web", "old").unwrap();
+        store.set_password("web", "new").unwrap();
+        assert_eq!(store.get_password("web").unwrap(), "new");
+    }
+
+    #[test]
+    fn delete_removes_password() {
+        let store = MemoryStore::default();
+        store.set_password("web", "s3cret").unwrap();
+        store.delete_password("web").unwrap();
+        assert_eq!(store.get_password("web").unwrap_err(), PasswordError::NotFound);
+    }
+
+    #[test]
+    fn delete_missing_is_ok() {
+        let store = MemoryStore::default();
+        assert!(store.delete_password("ghost").is_ok());
+    }
+
+    #[test]
+    fn error_display_variants() {
+        assert_eq!(PasswordError::NotFound.to_string(), "пароль не найден");
+        assert!(PasswordError::Backend("dbus down".into())
+            .to_string()
+            .contains("dbus down"));
+        let _: &dyn std::error::Error = &PasswordError::NotFound;
+    }
+
+    #[test]
+    fn keyring_store_entry_builds_for_valid_alias() {
+        // Проверяем только конструирование Entry — set/get требуют нативный
+        // keychain, недоступный в headless-CI.
+        assert!(KeyringStore::entry("web").is_ok());
+    }
+
+    #[test]
+    fn service_name_is_stable() {
+        assert_eq!(SERVICE_NAME, "app.duoleaf.ssh");
+    }
+}

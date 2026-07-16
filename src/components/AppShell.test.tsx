@@ -1,0 +1,78 @@
+import { describe, expect, it, vi } from "vitest";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { DualPanelDeps } from "./DualPanelManager";
+import { AppShell } from "./AppShell";
+import type { FileEntry } from "@/types/sftp";
+import { renderWithProviders } from "@/test/renderWithProviders";
+
+function makeDeps(): DualPanelDeps {
+  const empty: FileEntry[] = [];
+  return {
+    loadDir: vi.fn(() => Promise.resolve(empty)),
+    viewFile: vi.fn(() => Promise.reject(new Error("no"))),
+    makeDir: vi.fn(() => Promise.resolve()),
+    deletePath: vi.fn(() => Promise.resolve()),
+    copyEntries: vi.fn(() => Promise.resolve()),
+    setAttrs: vi.fn(() => Promise.resolve()),
+    readLink: vi.fn(() => Promise.resolve("/target")),
+    promptName: vi.fn(() => Promise.resolve(null)),
+    confirm: vi.fn(() => Promise.resolve(false)),
+  };
+}
+
+describe("AppShell", () => {
+  it("рендерит каркас приложения", () => {
+    renderWithProviders(<AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />);
+    expect(screen.getByTestId("app-shell")).toBeInTheDocument();
+    expect(screen.getByText("Duoleaf")).toBeInTheDocument();
+  });
+
+  it("монтирует двухпанельный менеджер после инициализации пути", async () => {
+    renderWithProviders(<AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />);
+    expect(await screen.findByTestId("dual-panel")).toBeInTheDocument();
+  });
+
+  it("рендерит обе панели", async () => {
+    renderWithProviders(<AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />);
+    await screen.findByTestId("dual-panel");
+    const panels = screen.getAllByTestId("file-panel-local");
+    expect(panels).toHaveLength(2);
+  });
+
+  it("использует / если домашняя директория недоступна", async () => {
+    const deps = makeDeps();
+    renderWithProviders(<AppShell deps={deps} getInitialPath={() => Promise.resolve(null)} />);
+    await screen.findByTestId("dual-panel");
+    // Обе панели загрузились с корня.
+    await waitFor(() => expect(deps.loadDir).toHaveBeenCalledWith(expect.anything(), "/"));
+  });
+
+  it("показывает индикатор инициализации до готовности пути", () => {
+    let resolve: (v: string | null) => void = () => {};
+    const pending = new Promise<string | null>((r) => {
+      resolve = r;
+    });
+    renderWithProviders(<AppShell deps={makeDeps()} getInitialPath={() => pending} />);
+    expect(screen.getByText("Инициализация…")).toBeInTheDocument();
+    resolve("/home");
+  });
+
+  it("кнопка настроек открывает диалог настроек", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />,
+    );
+    await screen.findByTestId("dual-panel");
+    await user.click(screen.getByTestId("open-settings"));
+    expect(screen.getByTestId("settings-dialog")).toBeInTheDocument();
+  });
+
+  it("локализуется на EN при английской локали", () => {
+    renderWithProviders(
+      <AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />,
+      { locale: "en" },
+    );
+    expect(screen.getByText("Ready")).toBeInTheDocument();
+  });
+});

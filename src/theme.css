@@ -1,0 +1,89 @@
+/*
+ * Токены темы Duoleaf.
+ * Все компоненты используют эти переменные (см. docs/ui-conventions.md).
+ * Не хардкодить цвета/отступы/радиусы в компонентах.
+ */
+
+:root {
+  /* Цвета — light (по умолчанию) */
+  --color-bg: #f5f6f8;
+  --color-bg-panel: #ffffff;
+  --color-bg-elevated: #ffffff;
+  --color-bg-hover: #eef1f5;
+  --color-bg-selected: #d8e6ff;
+  --color-border: #d5d9e0;
+  --color-border-strong: #b6bcc7;
+  --color-text: #1b1f27;
+  --color-text-muted: #5b626f;
+  --color-text-inverse: #ffffff;
+  --color-accent: #2f6feb;
+  --color-accent-hover: #245bd0;
+  --color-danger: #d33a3a;
+  --color-warning: #c77b12;
+  --color-success: #2e9457;
+
+  /* Отступы */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 24px;
+
+  /* Радиусы */
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+
+  /* Типографика */
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code", monospace;
+  --font-size-sm: 12px;
+  --font-size-md: 13px;
+  --font-size-lg: 15px;
+  --line-height: 1.4;
+
+  /* Прочее */
+  --z-modal: 1000;
+  --z-toast: 1100;
+  --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+:root[data-theme="dark"] {
+  --color-bg: #16191f;
+  --color-bg-panel: #1c2029;
+  --color-bg-elevated: #232833;
+  --color-bg-hover: #262c38;
+  --color-bg-selected: #2b3d63;
+  --color-border: #2c313c;
+  --color-border-strong: #3a4150;
+  --color-text: #e6e9ef;
+  --color-text-muted: #949bab;
+  --color-text-inverse: #16191f;
+  --color-accent: #4a86ff;
+  --color-accent-hover: #6197ff;
+  --color-danger: #e5605f;
+  --color-warning: #e0a53c;
+  --color-success: #4bb37a;
+  --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: var(--font-size-md);
+  line-height: var(--line-height);
+  color: var(--color-text);
+  background: var(--color-bg);
+  -webkit-font-smoothing: antialiased;
+}

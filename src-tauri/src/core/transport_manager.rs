@@ -1,0 +1,247 @@
+//! Менеджер живых remote-соединений: связывает инвентарь, known_hosts, keychain
+//! и SFTP-сессии (Фаза 4). Держит по одной живой [`SftpClient`] на alias.
+//!
+//! Разрешение host-key делегируется TOFU-политике, переданной вызывающим
+//! (UI показывает [`crate::core::ssh_transport::HostKeyDecision`] и решает).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use tokio::sync::Mutex;
+
+use crate::core::sftp_native::SftpClient;
+use crate::core::ssh::{default_config_path, InventoryService, SshHost};
+use crate::core::ssh_transport::{
+    AuthConfig, ConnectionError, HostKeyVerifier, SshConnection, TofuPolicy,
+};
+
+/// Живое remote-подключение: соединение + открытая SFTP-сессия.
+pub struct RemoteSession {
+    connection: SshConnection,
+    sftp: SftpClient,
+}
+
+impl std::fmt::Debug for RemoteSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteSession").finish_non_exhaustive()
+    }
+}
+
+impl RemoteSession {
+    /// Доступ к SFTP-клиенту.
+    #[must_use]
+    pub fn sftp(&self) -> &SftpClient {
+        &self.sftp
+    }
+
+    /// Доступ к соединению (для host-key решения/disconnect).
+    #[must_use]
+    pub fn connection(&self) -> &SshConnection {
+        &self.connection
+    }
+}
+
+/// Ошибка менеджера транспорта.
+#[derive(Debug)]
+pub enum ManagerError {
+    /// Хост с таким alias не найден в инвентаре.
+    HostNotFound(String),
+    /// Ошибка подключения/аутентификации.
+    Connection(ConnectionError),
+    /// Ошибка открытия SFTP.
+    Sftp(String),
+    /// Не удалось определить домашнюю директорию.
+    NoHome,
+}
+
+impl std::fmt::Display for ManagerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ManagerError::HostNotFound(a) => write!(f, "хост не найден в инвентаре: {a}"),
+            ManagerError::Connection(e) => write!(f, "{e}"),
+            ManagerError::Sftp(e) => write!(f, "ошибка SFTP: {e}"),
+            ManagerError::NoHome => write!(f, "не удалось определить домашнюю директорию"),
+        }
+    }
+}
+
+impl std::error::Error for ManagerError {}
+
+impl From<ConnectionError> for ManagerError {
+    fn from(e: ConnectionError) -> Self {
+        ManagerError::Connection(e)
+    }
+}
+
+/// Провайдер пароля хоста (из keychain). Абстрагирован для тестируемости.
+pub type PasswordProvider = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// Менеджер remote-транспорта.
+pub struct TransportManager {
+    inventory: InventoryService,
+    sessions: Mutex<HashMap<String, Arc<RemoteSession>>>,
+    known_hosts_path: Option<std::path::PathBuf>,
+}
+
+impl std::fmt::Debug for TransportManager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TransportManager").finish_non_exhaustive()
+    }
+}
+
+impl TransportManager {
+    /// Создаёт менеджер поверх инвентаря и файла known_hosts.
+    #[must_use]
+    pub fn new(
+        inventory: InventoryService,
+        known_hosts_path: Option<std::path::PathBuf>,
+    ) -> Self {
+        Self {
+            inventory,
+            sessions: Mutex::new(HashMap::new()),
+            known_hosts_path,
+        }
+    }
+
+    /// Строит менеджер с дефолтными путями (`~/.ssh/config`, `~/.ssh/known_hosts`).
+    ///
+    /// # Errors
+    /// [`ManagerError::NoHome`] если домашнюю директорию не определить.
+    pub fn with_defaults() -> Result<Self, ManagerError> {
+        let config = default_config_path().ok_or(ManagerError::NoHome)?;
+        let known_hosts = dirs::home_dir().map(|h| h.join(".ssh").join("known_hosts"));
+        Ok(Self::new(InventoryService::new(config), known_hosts))
+    }
+
+    fn find_host(&self, alias: &str) -> Result<SshHost, ManagerError> {
+        self.inventory
+            .list_hosts()
+            .map_err(|e| ManagerError::Sftp(e.to_string()))?
+            .into_iter()
+            .find(|h| h.alias == alias)
+            .ok_or_else(|| ManagerError::HostNotFound(alias.to_string()))
+    }
+
+    fn load_verifier(&self) -> HostKeyVerifier {
+        self.known_hosts_path
+            .as_deref()
+            .and_then(|p| HostKeyVerifier::load(p).ok())
+            .unwrap_or_default()
+    }
+
+    /// Возвращает существующую сессию по alias, если открыта.
+    pub async fn get(&self, alias: &str) -> Option<Arc<RemoteSession>> {
+        self.sessions.lock().await.get(alias).cloned()
+    }
+
+    /// Открывает (или переиспользует) сессию к хосту `alias`.
+    ///
+    /// # Errors
+    /// [`ManagerError`] при отсутствии хоста/сбое подключения/SFTP.
+    pub async fn connect(
+        &self,
+        alias: &str,
+        policy: TofuPolicy,
+        password_provider: &PasswordProvider,
+    ) -> Result<Arc<RemoteSession>, ManagerError> {
+        if let Some(existing) = self.get(alias).await {
+            return Ok(existing);
+        }
+
+        let host = self.find_host(alias)?;
+        let verifier = self.load_verifier();
+        let auth = AuthConfig::default_chain(
+            host.user.as_deref().unwrap_or("root"),
+            host.identity_file.as_deref(),
+        );
+        let provider = Arc::clone(password_provider);
+        let alias_owned = alias.to_string();
+
+        let connection = SshConnection::connect(
+            alias,
+            (host.hostname.as_str(), host.port),
+            verifier,
+            policy,
+            &auth,
+            move || provider(&alias_owned),
+        )
+        .await?;
+
+        let sftp = SftpClient::open(&connection)
+            .await
+            .map_err(|e| ManagerError::Sftp(e.to_string()))?;
+
+        let session = Arc::new(RemoteSession { connection, sftp });
+        self.sessions
+            .lock()
+            .await
+            .insert(alias.to_string(), Arc::clone(&session));
+        Ok(session)
+    }
+
+    /// Закрывает сессию по alias. Возвращает `true`, если была.
+    pub async fn disconnect(&self, alias: &str) -> bool {
+        let removed = self.sessions.lock().await.remove(alias);
+        if let Some(session) = removed {
+            session.connection.disconnect().await.ok();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Количество открытых сессий.
+    pub async fn session_count(&self) -> usize {
+        self.sessions.lock().await.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_display_covers_variants() {
+        assert!(ManagerError::HostNotFound("web".into())
+            .to_string()
+            .contains("не найден"));
+        assert!(ManagerError::NoHome.to_string().contains("домашнюю"));
+        assert!(ManagerError::Sftp("x".into()).to_string().contains("SFTP"));
+        let conn: ManagerError = ConnectionError::AuthFailed.into();
+        assert!(conn.to_string().contains("аутентификация"));
+        let _: &dyn std::error::Error = &ManagerError::NoHome;
+    }
+
+    #[tokio::test]
+    async fn get_missing_session_is_none() {
+        let mgr = TransportManager::new(
+            InventoryService::new(std::env::temp_dir().join("duoleaf-mgr-none/config")),
+            None,
+        );
+        assert!(mgr.get("web").await.is_none());
+        assert_eq!(mgr.session_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn disconnect_missing_returns_false() {
+        let mgr = TransportManager::new(
+            InventoryService::new(std::env::temp_dir().join("duoleaf-mgr-dc/config")),
+            None,
+        );
+        assert!(!mgr.disconnect("web").await);
+    }
+
+    #[tokio::test]
+    async fn connect_unknown_alias_errors() {
+        // Пустой конфиг → хост не найден.
+        let dir = std::env::temp_dir().join(format!("duoleaf-mgr-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config"), "").unwrap();
+        let mgr = TransportManager::new(InventoryService::new(dir.join("config")), None);
+        let policy: TofuPolicy = Arc::new(|_| true);
+        let provider: PasswordProvider = Arc::new(|_| None);
+        let err = mgr.connect("ghost", policy, &provider).await.unwrap_err();
+        assert!(matches!(err, ManagerError::HostNotFound(_)));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

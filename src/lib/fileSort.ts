@@ -1,0 +1,103 @@
+/**
+ * Чистые утилиты сортировки и форматирования записей ФС для панелей.
+ * Директории всегда группируются выше файлов.
+ */
+import type { FileEntry } from "@/types/sftp";
+
+/** Ключ сортировки. */
+export type SortKey = "name" | "size" | "mtime" | "kind";
+/** Направление сортировки. */
+export type SortDir = "asc" | "desc";
+
+export interface SortState {
+  readonly key: SortKey;
+  readonly dir: SortDir;
+}
+
+function dirRank(entry: FileEntry): number {
+  return entry.kind === "directory" ? 0 : 1;
+}
+
+function compareByKey(a: FileEntry, b: FileEntry, key: SortKey): number {
+  switch (key) {
+    case "name":
+      return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+    case "size":
+      return (a.size ?? 0) - (b.size ?? 0);
+    case "mtime":
+      return (a.mtime ?? 0) - (b.mtime ?? 0);
+    case "kind":
+      return a.kind.localeCompare(b.kind);
+  }
+}
+
+/**
+ * Сортирует записи: сначала директории, затем по выбранному ключу и
+ * направлению. Возвращает новый массив (не мутирует вход).
+ */
+export function sortEntries(entries: readonly FileEntry[], sort: SortState): FileEntry[] {
+  const copy = [...entries];
+  copy.sort((a, b) => {
+    const dirDiff = dirRank(a) - dirRank(b);
+    if (dirDiff !== 0) {
+      return dirDiff;
+    }
+    const base = compareByKey(a, b, sort.key);
+    const tie = base !== 0 ? base : a.name.localeCompare(b.name);
+    return sort.dir === "asc" ? tie : -tie;
+  });
+  return copy;
+}
+
+/** Переключает направление сортировки для того же ключа или задаёт новый ключ (asc). */
+export function toggleSort(current: SortState, key: SortKey): SortState {
+  if (current.key === key) {
+    return { key, dir: current.dir === "asc" ? "desc" : "asc" };
+  }
+  return { key, dir: "asc" };
+}
+
+/** Форматирует размер в человекочитаемый вид. */
+export function formatSize(size: number | null, isDir: boolean): string {
+  if (isDir) {
+    return "<DIR>";
+  }
+  if (size === null) {
+    return "";
+  }
+  const units = ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ"];
+  let value = size;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const rounded = unit === 0 ? value : Math.round(value * 10) / 10;
+  return `${rounded} ${units[unit]}`;
+}
+
+/** Форматирует unix-время (секунды) в локальную дату-время. */
+export function formatMtime(mtime: number | null): string {
+  if (mtime === null) {
+    return "";
+  }
+  const d = new Date(mtime * 1000);
+  const pad = (n: number): string => n.toString().padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Форматирует mode-биты в rwx-строку (напр. 0o755 → "rwxr-xr-x"). */
+export function formatPermissions(mode: number | null): string {
+  if (mode === null) {
+    return "";
+  }
+  const bits = ["r", "w", "x"];
+  let out = "";
+  for (let shift = 6; shift >= 0; shift -= 3) {
+    const group = (mode >> shift) & 0b111;
+    for (let i = 0; i < 3; i += 1) {
+      out += (group >> (2 - i)) & 1 ? bits[i] : "-";
+    }
+  }
+  return out;
+}

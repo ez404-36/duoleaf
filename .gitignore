@@ -26,6 +26,9 @@ Cargo.lock
 **/*.rs.bk
 *.pdb
 
+# Tauri
+src-tauri/gen/
+
 # Env / secrets
 .env
 .env.*

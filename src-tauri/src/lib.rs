@@ -1,0 +1,98 @@
+//! Ядро backend-а Duoleaf.
+//!
+//! Модули заполняются по фазам (см. `docs/plans/mvp/`):
+//! - [`core`] — транспорт, SFTP, файловые операции, поиск, архивы (Фазы 2–5).
+//! - [`security`] — keychain, пароли SSH (Фаза 1).
+//! - [`storage`] — метаданные хостов, закладки (Фазы 1, 5).
+
+pub mod commands;
+pub mod core;
+pub mod security;
+pub mod storage;
+
+/// Версия приложения из `Cargo.toml`.
+#[must_use]
+pub fn app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[tauri::command]
+fn app_version_command() -> String {
+    app_version().to_string()
+}
+
+/// Точка входа Tauri-приложения.
+///
+/// # Panics
+/// Паникует, если Tauri-рантайм не удалось инициализировать.
+pub fn run() {
+    let mut builder = tauri::Builder::default();
+
+    // Управляемое состояние: менеджер remote-сессий. Если home недоступен —
+    // приложение всё равно стартует (remote-команды вернут ошибку явно).
+    if let Ok(state) = commands::fs::AppState::try_default() {
+        builder = builder.manage(state);
+    }
+
+    builder
+        .invoke_handler(tauri::generate_handler![
+            app_version_command,
+            commands::ssh::ssh_list_hosts,
+            commands::ssh::ssh_create_host,
+            commands::ssh::ssh_edit_host,
+            commands::ssh::ssh_delete_host,
+            commands::ssh::ssh_rename_host,
+            commands::ssh::ssh_check_reachability,
+            commands::fs::fs_local_list,
+            commands::fs::fs_local_mkdir,
+            commands::fs::fs_local_create_file,
+            commands::fs::fs_local_rename,
+            commands::fs::fs_local_delete,
+            commands::fs::fs_home_dir,
+            commands::fs::fs_local_view,
+            commands::fs::fs_local_set_attrs,
+            commands::fs::fs_local_read_link,
+            commands::fs::fs_remote_list,
+            commands::fs::fs_remote_mkdir,
+            commands::fs::fs_remote_rename,
+            commands::fs::fs_remote_delete,
+            commands::fs::fs_remote_set_attrs,
+            commands::fs::fs_remote_read_link,
+            commands::fs::fs_cancel_transfer,
+            commands::fs::fs_disconnect,
+            commands::fs::fs_copy_entry,
+            commands::bookmarks::bookmarks_list,
+            commands::bookmarks::bookmarks_add,
+            commands::bookmarks::bookmarks_remove,
+            commands::search::search_start,
+            commands::search::search_cancel,
+            commands::archive::archive_create_local,
+            commands::archive::archive_extract_local,
+            commands::archive::archive_create_remote,
+            commands::archive::archive_extract_remote,
+        ])
+        .run(tauri::generate_context!())
+        .expect("ошибка запуска Tauri-приложения");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::app_version;
+
+    #[test]
+    fn app_version_matches_cargo_manifest() {
+        assert_eq!(app_version(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn app_version_is_semver_like() {
+        let parts: Vec<&str> = app_version().split('.').collect();
+        assert_eq!(parts.len(), 3, "версия должна быть в формате MAJOR.MINOR.PATCH");
+        for part in parts {
+            assert!(
+                part.chars().all(|c| c.is_ascii_digit()),
+                "каждый сегмент версии должен быть числом: {part}"
+            );
+        }
+    }
+}

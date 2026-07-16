@@ -1,0 +1,58 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Duoleaf",
+  "version": "0.1.0",
+  "identifier": "app.duoleaf",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Duoleaf",
+        "width": 1200,
+        "height": 760,
+        "minWidth": 800,
+        "minHeight": 500,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Utility",
+    "shortDescription": "Dual-pane local & SFTP file manager",
+    "longDescription": "Duoleaf is a cross-platform dual-pane file manager (Total Commander style). Each pane shows the local filesystem or a remote server over native in-process SSH/SFTP. Full file operations, permissions/metadata, recursive SFTP search, archives, bookmarks, RU/EN localization and light/dark themes.",
+    "copyright": "© 2026 Duoleaf",
+    "licenseFile": "../LICENSE",
+    "homepage": "https://duoleaf.app",
+    "publisher": "Duoleaf",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "deb": {
+        "depends": []
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.15"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine"
+      }
+    }
+  }
+}

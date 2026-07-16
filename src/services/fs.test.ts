@@ -1,0 +1,191 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import type { FileEntry } from "@/types/sftp";
+import type { PanelSource } from "@/types/panel";
+import {
+  copyEntry,
+  createFile,
+  deletePath,
+  endpointOf,
+  homeDir,
+  listDir,
+  makeDir,
+  readLink,
+  renamePath,
+  setAttrs,
+  viewLocalFile,
+} from "./fs";
+
+const invokeMock = vi.mocked(invoke);
+const local: PanelSource = { kind: "local" };
+const remote: PanelSource = { kind: "remote", alias: "web" };
+
+const entry: FileEntry = {
+  name: "f",
+  kind: "file",
+  size: 1,
+  uid: null,
+  gid: null,
+  permissions: null,
+  atime: null,
+  mtime: null,
+};
+
+beforeEach(() => {
+  invokeMock.mockReset();
+});
+
+describe("listDir", () => {
+  it("local вызывает fs_local_list", async () => {
+    invokeMock.mockResolvedValueOnce([entry]);
+    await expect(listDir(local, "/home")).resolves.toEqual([entry]);
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_list", { path: "/home" });
+  });
+
+  it("remote вызывает fs_remote_list с trustUnknown", async () => {
+    invokeMock.mockResolvedValueOnce([entry]);
+    await listDir(remote, "/srv");
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_list", {
+      alias: "web",
+      path: "/srv",
+      trustUnknown: true,
+    });
+  });
+
+  it("бросает при некорректных данных", async () => {
+    invokeMock.mockResolvedValueOnce([{ bad: 1 }]);
+    await expect(listDir(local, "/x")).rejects.toThrow("неожиданного формата");
+  });
+
+  it("бросает при не-массиве", async () => {
+    invokeMock.mockResolvedValueOnce("nope");
+    await expect(listDir(local, "/x")).rejects.toThrow("неожиданного формата");
+  });
+});
+
+describe("mutating commands", () => {
+  it("makeDir local/remote", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await makeDir(local, "/d");
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_mkdir", { path: "/d" });
+    await makeDir(remote, "/d");
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_mkdir", { alias: "web", path: "/d" });
+  });
+
+  it("createFile", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await createFile("/f");
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_create_file", { path: "/f" });
+  });
+
+  it("renamePath local/remote", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await renamePath(local, "/a", "/b");
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_rename", { from: "/a", to: "/b" });
+    await renamePath(remote, "/a", "/b");
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_rename", {
+      alias: "web",
+      from: "/a",
+      to: "/b",
+    });
+  });
+
+  it("deletePath local/remote", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await deletePath(local, "/f", false);
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_delete", { path: "/f" });
+    await deletePath(remote, "/d", true);
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_delete", {
+      alias: "web",
+      path: "/d",
+      isDir: true,
+    });
+  });
+});
+
+describe("viewLocalFile", () => {
+  it("возвращает валидный контент", async () => {
+    invokeMock.mockResolvedValueOnce({ kind: "text", text: "hi" });
+    await expect(viewLocalFile("/f")).resolves.toEqual({ kind: "text", text: "hi" });
+  });
+
+  it("бросает при некорректном контенте", async () => {
+    invokeMock.mockResolvedValueOnce({ kind: "weird" });
+    await expect(viewLocalFile("/f")).rejects.toThrow("неожиданного формата");
+  });
+});
+
+describe("homeDir", () => {
+  it("возвращает строку", async () => {
+    invokeMock.mockResolvedValueOnce("/home/user");
+    await expect(homeDir()).resolves.toBe("/home/user");
+  });
+
+  it("null для не-строки", async () => {
+    invokeMock.mockResolvedValueOnce(42);
+    await expect(homeDir()).resolves.toBeNull();
+  });
+});
+
+describe("setAttrs", () => {
+  it("local вызывает fs_local_set_attrs", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await setAttrs(local, "/f", { mode: 0o644 });
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_set_attrs", {
+      path: "/f",
+      change: { mode: 0o644 },
+    });
+  });
+
+  it("remote вызывает fs_remote_set_attrs", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await setAttrs(remote, "/f", { uid: 0 });
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_set_attrs", {
+      alias: "web",
+      path: "/f",
+      change: { uid: 0 },
+    });
+  });
+});
+
+describe("readLink", () => {
+  it("local вызывает fs_local_read_link", async () => {
+    invokeMock.mockResolvedValueOnce("/target");
+    await expect(readLink(local, "/link")).resolves.toBe("/target");
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_read_link", { path: "/link" });
+  });
+
+  it("remote вызывает fs_remote_read_link", async () => {
+    invokeMock.mockResolvedValueOnce("/target");
+    await readLink(remote, "/link");
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_read_link", {
+      alias: "web",
+      path: "/link",
+    });
+  });
+
+  it("бросает при не-строке", async () => {
+    invokeMock.mockResolvedValueOnce(42);
+    await expect(readLink(local, "/link")).rejects.toThrow("неожиданного формата");
+  });
+});
+
+describe("endpointOf & copyEntry", () => {
+  it("endpointOf local", () => {
+    expect(endpointOf(local, "/f")).toEqual({ kind: "local", path: "/f" });
+  });
+
+  it("endpointOf remote", () => {
+    expect(endpointOf(remote, "/f")).toEqual({ kind: "remote", alias: "web", path: "/f" });
+  });
+
+  it("copyEntry передаёт спецификации и флаг move", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await copyEntry({ kind: "local", path: "/a" }, { kind: "local", path: "/b" }, true);
+    expect(invokeMock).toHaveBeenCalledWith("fs_copy_entry", {
+      from: { kind: "local", path: "/a" },
+      to: { kind: "local", path: "/b" },
+      moveEntry: true,
+    });
+  });
+});
