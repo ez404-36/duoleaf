@@ -22,7 +22,7 @@ coverage/
 
 # Rust
 target/
-Cargo.lock
+# Cargo.lock is committed for reproducible application builds
 **/*.rs.bk
 *.pdb
 
