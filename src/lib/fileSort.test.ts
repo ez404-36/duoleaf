@@ -9,7 +9,17 @@ import {
 } from "./fileSort";
 
 function entry(name: string, kind: FileEntry["kind"], size = 0, mtime = 0): FileEntry {
-  return { name, kind, size, uid: null, gid: null, permissions: null, atime: null, mtime };
+  return {
+    name,
+    kind,
+    size,
+    uid: null,
+    gid: null,
+    permissions: null,
+    atime: null,
+    mtime,
+    birthtime: null,
+  };
 }
 
 function withPerms(name: string, permissions: number | null): FileEntry {
@@ -116,16 +126,16 @@ describe("formatSize", () => {
     expect(formatSize(512, false)).toBe("512 Б");
   });
 
-  it("КиБ", () => {
-    expect(formatSize(2048, false)).toBe("2 КиБ");
+  it("Кб", () => {
+    expect(formatSize(2048, false)).toBe("2 Кб");
   });
 
-  it("МиБ с округлением", () => {
-    expect(formatSize(1_572_864, false)).toBe("1.5 МиБ");
+  it("Мб с округлением", () => {
+    expect(formatSize(1_572_864, false)).toBe("1.5 Мб");
   });
 
-  it("большие единицы (ГиБ)", () => {
-    expect(formatSize(3 * 1024 * 1024 * 1024, false)).toBe("3 ГиБ");
+  it("большие единицы (Гб)", () => {
+    expect(formatSize(3 * 1024 * 1024 * 1024, false)).toBe("3 Гб");
   });
 });
 

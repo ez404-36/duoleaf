@@ -67,7 +67,7 @@ export function formatSize(size: number | null, isDir: boolean): string {
   if (size === null) {
     return "";
   }
-  const units = ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ"];
+  const units = ["Б", "Кб", "Мб", "Гб", "Тб"];
   let value = size;
   let unit = 0;
   while (value >= 1024 && unit < units.length - 1) {

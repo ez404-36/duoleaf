@@ -15,6 +15,7 @@ function dir(name: string): FileEntry {
     permissions: null,
     atime: null,
     mtime: null,
+    birthtime: null,
   };
 }
 

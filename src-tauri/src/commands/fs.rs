@@ -163,6 +163,28 @@ pub async fn fs_remote_list(
     session.sftp().list_dir(&path).await.map_err(|e| e.to_string())
 }
 
+/// Домашняя директория remote-пользователя на хосте `alias` (стартовый путь
+/// панели при переключении на этот источник).
+///
+/// SFTP-протокол не имеет отдельной команды «получить home», но сервер
+/// разворачивает `.` относительно стартовой директории пользователя при
+/// `SSH_FXP_REALPATH` (`canonicalize`) — тот же приём использует интерактивный
+/// `sftp`-клиент OpenSSH для показа `pwd` сразу после логина. Требует уже
+/// открытой сессии (вызывается после успешного `ssh_connect`), иначе — ошибка
+/// «нет активной сессии», аналогично `fs_remote_count_entries`.
+#[tauri::command]
+pub async fn fs_remote_home_dir(
+    state: tauri::State<'_, AppState>,
+    alias: String,
+) -> Result<String, String> {
+    let session = state
+        .manager
+        .get(&alias)
+        .await
+        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
+    session.sftp().canonicalize(".").await.map_err(|e| e.to_string())
+}
+
 /// Считает количество записей в remote-директории по SFTP (для колонки
 /// «Размер» у директорий в UI). Требует уже открытой сессии (после
 /// `fs_remote_list`) — вызывается лениво, по требованию для видимой строки.

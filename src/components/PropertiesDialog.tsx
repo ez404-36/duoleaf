@@ -12,6 +12,8 @@ import {
   ROLES,
   toggleBit,
 } from "@/lib/mode";
+import { formatDateTimeFull } from "@/lib/dateTime";
+import { useSettings } from "@/settings/useSettings";
 import styles from "./PropertiesDialog.module.css";
 
 function cx(...classes: Array<string | undefined | false>): string {
@@ -23,10 +25,11 @@ const ROLE_LABEL: Record<Role, string> = {
   group: "Группа",
   other: "Остальные",
 };
+/** Человекочитаемые названия прав (не "r"/"w"/"x") — заголовки матрицы и aria-label. */
 const PERM_LABEL: Record<Perm, string> = {
-  read: "r",
-  write: "w",
-  execute: "x",
+  read: "Чтение",
+  write: "Запись",
+  execute: "Выполнение",
 };
 
 export interface PropertiesDialogProps {
@@ -61,6 +64,7 @@ export function PropertiesDialog({
   onApply,
   onClose,
 }: PropertiesDialogProps): JSX.Element {
+  const { locale } = useSettings();
   // mode доступен только если известны права (на Windows-local — null).
   const modeAvailable = entry.permissions !== null;
   const initialMode = entry.permissions ?? 0;
@@ -241,6 +245,20 @@ export function PropertiesDialog({
 
         <div className={styles.section}>
           <p className={styles.sectionTitle}>Время</p>
+          <div className={styles.field}>
+            <span className={styles.label}>Создан</span>
+            <span className={styles.readonlyValue} data-testid="birthtime-display">
+              {entry.birthtime !== null ? formatDateTimeFull(entry.birthtime, locale) : "—"}
+            </span>
+          </div>
+          <div className={styles.field}>
+            <span className={styles.label}>Изменён</span>
+            <span className={styles.readonlyValue} data-testid="mtime-display">
+              {mtimeParsed !== null && mtimeParsed !== undefined
+                ? formatDateTimeFull(mtimeParsed, locale)
+                : "—"}
+            </span>
+          </div>
           <div className={styles.field}>
             <span className={styles.label}>mtime</span>
             <input

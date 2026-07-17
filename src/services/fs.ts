@@ -130,6 +130,19 @@ export async function homeDir(): Promise<string | null> {
   return typeof result === "string" ? result : null;
 }
 
+/**
+ * Домашняя директория remote-пользователя на хосте `alias` (стартовый путь
+ * панели при переключении на этот источник). Требует уже открытой сессии
+ * (вызывается после успешного `sshInventory.connect`).
+ */
+export async function remoteHomeDir(alias: string): Promise<string> {
+  const result = await invoke("fs_remote_home_dir", { alias });
+  if (typeof result !== "string") {
+    throw new Error("fs_remote_home_dir вернул данные неожиданного формата");
+  }
+  return result;
+}
+
 /** Спецификация конечной точки копирования (зеркало `EndpointSpec`). */
 export type EndpointSpec =
   | { readonly kind: "local"; readonly path: string }

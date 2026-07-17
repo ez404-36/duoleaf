@@ -8,7 +8,17 @@ const invokeMock = vi.mocked(invoke);
 const local: PanelSource = { kind: "local" };
 
 function file(name: string, kind: FileEntry["kind"] = "file"): FileEntry {
-  return { name, kind, size: 1, uid: null, gid: null, permissions: null, atime: null, mtime: null };
+  return {
+    name,
+    kind,
+    size: 1,
+    uid: null,
+    gid: null,
+    permissions: null,
+    atime: null,
+    mtime: null,
+    birthtime: null,
+  };
 }
 
 beforeEach(() => {
@@ -140,13 +150,37 @@ describe("makeDefaultPanelDeps", () => {
   });
 
   it("connect делегирует в ssh_connect", async () => {
-    invokeMock.mockResolvedValueOnce({ connected: true, hostKeyDecision: null });
+    invokeMock.mockResolvedValueOnce({
+      connected: true,
+      hostKeyDecision: null,
+      needsPassword: false,
+    });
     const deps = makeDefaultPanelDeps();
     expect(deps.connect).toBeDefined();
     await expect(deps.connect!("web", true)).resolves.toEqual({
       connected: true,
       hostKeyDecision: null,
+      needsPassword: false,
     });
     expect(invokeMock).toHaveBeenCalledWith("ssh_connect", { alias: "web", trustUnknown: true });
+  });
+
+  it("setPassword делегирует в ssh_set_password", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    const deps = makeDefaultPanelDeps();
+    expect(deps.setPassword).toBeDefined();
+    await deps.setPassword!("web", "s3cret");
+    expect(invokeMock).toHaveBeenCalledWith("ssh_set_password", {
+      alias: "web",
+      password: "s3cret",
+    });
+  });
+
+  it("remoteHomeDir делегирует в fs_remote_home_dir", async () => {
+    invokeMock.mockResolvedValueOnce("/home/e.zenkin");
+    const deps = makeDefaultPanelDeps();
+    expect(deps.remoteHomeDir).toBeDefined();
+    await expect(deps.remoteHomeDir!("eist_cruiser")).resolves.toBe("/home/e.zenkin");
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_home_dir", { alias: "eist_cruiser" });
   });
 });

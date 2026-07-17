@@ -2,13 +2,23 @@ import { describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
-import type { LoadDir } from "./usePanel";
+import type { LoadDir, PanelController } from "./usePanel";
 import { usePanel } from "./usePanel";
 
 const local: PanelSource = { kind: "local" };
 
 function file(name: string, kind: FileEntry["kind"] = "file"): FileEntry {
-  return { name, kind, size: 0, uid: null, gid: null, permissions: null, atime: null, mtime: null };
+  return {
+    name,
+    kind,
+    size: 0,
+    uid: null,
+    gid: null,
+    permissions: null,
+    atime: null,
+    mtime: null,
+    birthtime: null,
+  };
 }
 
 function makeLoader(map: Readonly<Record<string, readonly FileEntry[]>>): LoadDir {
@@ -240,5 +250,267 @@ describe("usePanel", () => {
       await result.current.reload();
     });
     expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  describe("история навигации (назад/вперёд)", () => {
+    it("изначально canGoBack/canGoForward — false", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+      expect(result.current.canGoBack).toBe(false);
+      expect(result.current.canGoForward).toBe(false);
+    });
+
+    it("navigateInto включает canGoBack; navigateBack возвращает и включает canGoForward", async () => {
+      const load = makeLoader({
+        "/home": [file("sub", "directory")],
+        "/home/sub": [file("inner")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+
+      await act(async () => {
+        await result.current.navigateInto(file("sub", "directory"));
+      });
+      expect(result.current.path).toBe("/home/sub");
+      expect(result.current.canGoBack).toBe(true);
+      expect(result.current.canGoForward).toBe(false);
+
+      await act(async () => {
+        await result.current.navigateBack();
+      });
+      expect(result.current.path).toBe("/home");
+      expect(result.current.canGoBack).toBe(false);
+      expect(result.current.canGoForward).toBe(true);
+    });
+
+    it("navigateForward возвращает в директорию, из которой ушли назад", async () => {
+      const load = makeLoader({
+        "/home": [file("sub", "directory")],
+        "/home/sub": [file("inner")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+
+      await act(async () => {
+        await result.current.navigateInto(file("sub", "directory"));
+      });
+      await act(async () => {
+        await result.current.navigateBack();
+      });
+      expect(result.current.path).toBe("/home");
+
+      await act(async () => {
+        await result.current.navigateForward();
+      });
+      expect(result.current.path).toBe("/home/sub");
+      expect(result.current.canGoBack).toBe(true);
+      expect(result.current.canGoForward).toBe(false);
+    });
+
+    it("navigateBack на пустой истории — no-op", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+      await act(async () => {
+        await result.current.navigateBack();
+      });
+      expect(result.current.path).toBe("/home");
+      expect(load).toHaveBeenCalledTimes(1);
+    });
+
+    it("navigateForward на пустой истории — no-op", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+      await act(async () => {
+        await result.current.navigateForward();
+      });
+      expect(result.current.path).toBe("/home");
+      expect(load).toHaveBeenCalledTimes(1);
+    });
+
+    it("новая явная навигация после navigateBack стирает forwardStack", async () => {
+      const load = makeLoader({
+        "/home": [file("sub", "directory"), file("other", "directory")],
+        "/home/sub": [file("inner")],
+        "/home/other": [file("thing")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+
+      await act(async () => {
+        await result.current.navigateInto(file("sub", "directory"));
+      });
+      await act(async () => {
+        await result.current.navigateBack();
+      });
+      expect(result.current.canGoForward).toBe(true);
+
+      // Новый явный переход (не back/forward) должен стереть "вперёд".
+      await act(async () => {
+        await result.current.navigateInto(file("other", "directory"));
+      });
+      expect(result.current.path).toBe("/home/other");
+      expect(result.current.canGoForward).toBe(false);
+      expect(result.current.canGoBack).toBe(true);
+    });
+
+    it("navigateUp пушит в backStack и работает вместе с navigateBack", async () => {
+      const load = makeLoader({
+        "/home/user": [file("a")],
+        "/home": [file("user", "directory")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home/user", load));
+      await waitFor(() => expect(result.current.path).toBe("/home/user"));
+
+      await act(async () => {
+        await result.current.navigateUp();
+      });
+      expect(result.current.path).toBe("/home");
+      expect(result.current.canGoBack).toBe(true);
+
+      await act(async () => {
+        await result.current.navigateBack();
+      });
+      expect(result.current.path).toBe("/home/user");
+    });
+
+    it("navigateTo(тот же путь) — no-op, не трогает историю", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+      await act(async () => {
+        await result.current.navigateTo("/home");
+      });
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(result.current.canGoBack).toBe(false);
+    });
+
+    it("смена source сбрасывает историю навигации", async () => {
+      const load = makeLoader({
+        "/home": [file("sub", "directory")],
+        "/home/sub": [file("inner")],
+      });
+      const remote: PanelSource = { kind: "remote", alias: "web" };
+      const { result, rerender } = renderHook<
+        PanelController,
+        { source: PanelSource }
+      >(({ source }) => usePanel(source, "/home", load), { initialProps: { source: local } });
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+      await act(async () => {
+        await result.current.navigateInto(file("sub", "directory"));
+      });
+      expect(result.current.canGoBack).toBe(true);
+
+      rerender({ source: remote });
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+      expect(result.current.canGoBack).toBe(false);
+      expect(result.current.canGoForward).toBe(false);
+    });
+  });
+
+  describe("resolveInitialPath (remote home directory при смене source)", () => {
+    it("без resolveInitialPath использует фиксированный initialPath (прежнее поведение)", async () => {
+      const load = makeLoader({ "/home/egor": [file("a")] });
+      const { result } = renderHook(() => usePanel(local, "/home/egor", load));
+      await waitFor(() => expect(result.current.path).toBe("/home/egor"));
+      expect(result.current.entries).toHaveLength(1);
+    });
+
+    it("с resolveInitialPath грузит путь, который он вернул, а не initialPath", async () => {
+      const load = makeLoader({
+        "/home/egor": [file("local-file")],
+        "/home/e.zenkin": [file("remote-file")],
+      });
+      const remote: PanelSource = { kind: "remote", alias: "eist_cruiser" };
+      const resolveInitialPath = vi.fn(() => Promise.resolve("/home/e.zenkin"));
+      const { result } = renderHook(() =>
+        usePanel(remote, "/home/egor", load, resolveInitialPath),
+      );
+      await waitFor(() => expect(result.current.path).toBe("/home/e.zenkin"));
+      expect(resolveInitialPath).toHaveBeenCalledWith(remote);
+      expect(result.current.entries).toEqual([file("remote-file")]);
+      // Локальный initialPath НЕ запрашивался у loadDir — регрессия была бы
+      // здесь: панель пыталась бы листить "/home/egor" на remote-хосте.
+      expect(load).not.toHaveBeenCalledWith(remote, "/home/egor");
+    });
+
+    it("resolveInitialPath вызывается заново при каждой смене source", async () => {
+      const load = makeLoader({
+        "/home/local": [file("a")],
+        "/home/remote-1": [file("b")],
+        "/home/remote-2": [file("c")],
+      });
+      const remote1: PanelSource = { kind: "remote", alias: "host1" };
+      const remote2: PanelSource = { kind: "remote", alias: "host2" };
+      const resolveInitialPath = vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? `/home/remote-${source.alias === "host1" ? "1" : "2"}` : "/home/local",
+        ),
+      );
+      const { result, rerender } = renderHook<PanelController, { source: PanelSource }>(
+        ({ source }) => usePanel(source, "/home/local", load, resolveInitialPath),
+        { initialProps: { source: remote1 } },
+      );
+      await waitFor(() => expect(result.current.path).toBe("/home/remote-1"));
+
+      rerender({ source: remote2 });
+      await waitFor(() => expect(result.current.path).toBe("/home/remote-2"));
+      expect(resolveInitialPath).toHaveBeenCalledWith(remote1);
+      expect(resolveInitialPath).toHaveBeenCalledWith(remote2);
+    });
+
+    it("ошибка resolveInitialPath репортится через error, не роняет хук", async () => {
+      const load = makeLoader({ "/home/local": [file("a")] });
+      const remote: PanelSource = { kind: "remote", alias: "eist_cruiser" };
+      const resolveInitialPath = vi.fn(() =>
+        Promise.reject(new Error("нет активной сессии для eist_cruiser")),
+      );
+      const { result } = renderHook(() =>
+        usePanel(remote, "/home/local", load, resolveInitialPath),
+      );
+      await waitFor(() => expect(result.current.error).toBe("нет активной сессии для eist_cruiser"));
+      expect(result.current.entries).toEqual([]);
+      expect(result.current.loading).toBe(false);
+    });
+
+    it("устаревший результат resolveInitialPath после повторной смены source игнорируется", async () => {
+      const load = makeLoader({
+        "/home/slow-host": [file("stale")],
+        "/home/fast-host": [file("fresh")],
+      });
+      const slowSource: PanelSource = { kind: "remote", alias: "slow" };
+      const fastSource: PanelSource = { kind: "remote", alias: "fast" };
+      let resolveSlow: (path: string) => void = () => {
+        throw new Error("resolveSlow не переопределён");
+      };
+      const resolveInitialPath = vi.fn((source: PanelSource) => {
+        if (source.kind === "remote" && source.alias === "slow") {
+          return new Promise<string>((resolve) => {
+            resolveSlow = resolve;
+          });
+        }
+        return Promise.resolve("/home/fast-host");
+      });
+      const { result, rerender } = renderHook<PanelController, { source: PanelSource }>(
+        ({ source }) => usePanel(source, "/home/local", load, resolveInitialPath),
+        { initialProps: { source: slowSource } },
+      );
+
+      // Пока slow-резолвер ещё не ответил, переключаемся на другой source.
+      rerender({ source: fastSource });
+      await waitFor(() => expect(result.current.path).toBe("/home/fast-host"));
+
+      // Теперь slow-резолвер наконец отвечает — его результат должен быть
+      // проигнорирован (source уже сменился), иначе он бы затёр актуальный
+      // путь/список устаревшими данными от предыдущего source.
+      await act(async () => {
+        resolveSlow("/home/slow-host");
+        await Promise.resolve();
+      });
+      expect(result.current.path).toBe("/home/fast-host");
+      expect(result.current.entries).toEqual([file("fresh")]);
+    });
   });
 });

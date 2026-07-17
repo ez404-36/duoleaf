@@ -13,7 +13,17 @@ import type { DualPanelDeps } from "./DualPanelManager";
 import { DualPanelManager } from "./DualPanelManager";
 
 function file(name: string, kind: FileEntry["kind"] = "file"): FileEntry {
-  return { name, kind, size: 10, uid: 1000, gid: 1000, permissions: 0o644, atime: 0, mtime: 0 };
+  return {
+    name,
+    kind,
+    size: 10,
+    uid: 1000,
+    gid: 1000,
+    permissions: 0o644,
+    atime: 0,
+    mtime: 0,
+    birthtime: 0,
+  };
 }
 
 function makeDeps(overrides?: Partial<DualPanelDeps>): DualPanelDeps {
@@ -624,24 +634,40 @@ describe("DualPanelManager — тулбар кнопок (направленны
     );
   });
 
-  it("переместить из левой панели: move=true", async () => {
+  it("тулбар не содержит кнопку «Переместить» (дубликат «Копировать»; F6/меню — для перемещения)", async () => {
+    await ready(makeDeps());
+    expect(screen.queryByTestId("action-move")).not.toBeInTheDocument();
+  });
+
+  it("кнопки «Назад»/«Вперёд» отключены без истории навигации", async () => {
+    await ready(makeDeps());
+    const backButtons = screen.getAllByTestId("action-back");
+    const forwardButtons = screen.getAllByTestId("action-forward");
+    expect(backButtons[0]).toBeDisabled();
+    expect(forwardButtons[0]).toBeDisabled();
+  });
+
+  it("«Назад» после захода в директорию возвращает в предыдущую (левая панель)", async () => {
     const user = userEvent.setup();
-    const deps = makeDeps();
-    await ready(deps);
-    const rows = screen.getAllByTestId("panel-row-a.txt");
-    await user.click(rows[0]!);
-    const moveButtons = screen.getAllByTestId("action-move");
-    await user.click(moveButtons[0]!);
-    await waitFor(() =>
-      expect(deps.copyEntries).toHaveBeenCalledWith(
-        { kind: "local" },
-        { kind: "local" },
-        "/home",
-        "/home",
-        expect.any(Array),
-        true,
+    const deps = makeDeps({
+      loadDir: vi.fn((_source, path: string) =>
+        Promise.resolve(
+          path === "/home/dir" ? [file("inner")] : [file("a.txt"), file("dir", "directory")],
+        ),
       ),
-    );
+    });
+    await ready(deps);
+    const dirRows = screen.getAllByTestId("panel-row-dir");
+    await user.dblClick(dirRows[0]!);
+    await screen.findAllByTestId("panel-row-inner");
+
+    const backButtons = screen.getAllByTestId("action-back");
+    expect(backButtons[0]).toBeEnabled();
+    await user.click(backButtons[0]!);
+    await screen.findAllByTestId("panel-row-a.txt");
+
+    const forwardButtons = screen.getAllByTestId("action-forward");
+    expect(forwardButtons[0]).toBeEnabled();
   });
 
   it("новая папка из тулбара правой панели создаёт папку в правой", async () => {
@@ -941,7 +967,9 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
 
   it("успешное подключение (connected: true) переключает панель на remote", async () => {
     const user = userEvent.setup();
-    const connect = vi.fn(() => Promise.resolve({ connected: true, hostKeyDecision: null }));
+    const connect = vi.fn(() =>
+      Promise.resolve({ connected: true, hostKeyDecision: null, needsPassword: false }),
+    );
     const deps = makeDeps({
       connect,
       loadDir: vi.fn((source: PanelSource) =>
@@ -959,12 +987,48 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     );
   });
 
+  it("успешное подключение с deps.remoteHomeDir грузит домашнюю директорию remote-пользователя, не старый local-путь", async () => {
+    // Regression test: без этого фикса панель после подключения к remote
+    // оставалась на initialPath (домашняя директория ЛОКАЛЬНОГО пользователя,
+    // напр. "/home/egor") и получала "No such file" от SFTP-сервера, где
+    // такого пути нет — см. историю задачи (eist_cruiser, remote user
+    // e.zenkin, ожидаемый путь "/home/e.zenkin").
+    const user = userEvent.setup();
+    const connect = vi.fn(() =>
+      Promise.resolve({ connected: true, hostKeyDecision: null, needsPassword: false }),
+    );
+    const remoteHomeDir = vi.fn(() => Promise.resolve("/home/e.zenkin"));
+    const deps = makeDeps({
+      connect,
+      remoteHomeDir,
+      loadDir: vi.fn((source: PanelSource, path: string) =>
+        Promise.resolve(
+          source.kind === "remote" && path === "/home/e.zenkin"
+            ? [file("remote-file")]
+            : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    expect(connect).toHaveBeenCalledWith("web", false);
+    await waitFor(() => expect(remoteHomeDir).toHaveBeenCalledWith("web"));
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home/e.zenkin"),
+    );
+    // Старый local-путь панели НЕ должен запрашиваться у remote-источника.
+    expect(deps.loadDir).not.toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home");
+    expect(await screen.findByTestId("path-input-left")).toHaveValue("/home/e.zenkin");
+  });
+
   it("host-key unknown — показывает HostKeyPrompt вместо немедленного переключения", async () => {
     const user = userEvent.setup();
     const connect = vi.fn(() =>
       Promise.resolve({
         connected: false,
         hostKeyDecision: { decision: "unknown" as const, fingerprint: "SHA256:abc" },
+        needsPassword: false,
       }),
     );
     const deps = makeDeps({ connect });
@@ -982,10 +1046,11 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     const connect = vi.fn((_alias: string, trustUnknown: boolean) =>
       Promise.resolve(
         trustUnknown
-          ? { connected: true, hostKeyDecision: null }
+          ? { connected: true, hostKeyDecision: null, needsPassword: false }
           : {
               connected: false,
               hostKeyDecision: { decision: "unknown" as const, fingerprint: "SHA256:abc" },
+              needsPassword: false,
             },
       ),
     );
@@ -1015,6 +1080,7 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
       Promise.resolve({
         connected: false,
         hostKeyDecision: { decision: "unknown" as const, fingerprint: "SHA256:abc" },
+        needsPassword: false,
       }),
     );
     const deps = makeDeps({ connect });
@@ -1042,10 +1108,161 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     expect(screen.queryByTestId("host-key-prompt")).not.toBeInTheDocument();
   });
 
+  it("needsPassword: true — показывает PasswordPrompt вместо ошибки", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn(() =>
+      Promise.resolve({ connected: false, hostKeyDecision: null, needsPassword: true }),
+    );
+    const deps = makeDeps({ connect });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    expect(await screen.findByTestId("password-prompt")).toBeInTheDocument();
+    expect(deps.loadDir).not.toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home");
+  });
+
+  it("ввод пароля сохраняет его через setPassword и повторяет connect с trustUnknown=true", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn((_alias: string, trustUnknown: boolean) =>
+      Promise.resolve(
+        trustUnknown
+          ? { connected: true, hostKeyDecision: null, needsPassword: false }
+          : { connected: false, hostKeyDecision: null, needsPassword: true },
+      ),
+    );
+    const setPassword = vi.fn(() => Promise.resolve());
+    const deps = makeDeps({
+      connect,
+      setPassword,
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await screen.findByTestId("password-prompt");
+    await user.type(screen.getByTestId("password-prompt-input"), "s3cret");
+    await user.click(screen.getByTestId("password-prompt-submit"));
+    expect(setPassword).toHaveBeenCalledWith("web", "s3cret");
+    expect(connect).toHaveBeenCalledWith("web", true);
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home"),
+    );
+    expect(screen.queryByTestId("password-prompt")).not.toBeInTheDocument();
+  });
+
+  it("неверный пароль — PasswordPrompt остаётся открытым с inline-ошибкой", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn(() =>
+      Promise.resolve({ connected: false, hostKeyDecision: null, needsPassword: true }),
+    );
+    const deps = makeDeps({ connect, setPassword: vi.fn(() => Promise.resolve()) });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await screen.findByTestId("password-prompt");
+    await user.type(screen.getByTestId("password-prompt-input"), "wrong");
+    await user.click(screen.getByTestId("password-prompt-submit"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Пароль не подошёл");
+    expect(screen.getByTestId("password-prompt")).toBeInTheDocument();
+  });
+
+  it("отмена PasswordPrompt не переключает панель", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn(() =>
+      Promise.resolve({ connected: false, hostKeyDecision: null, needsPassword: true }),
+    );
+    const deps = makeDeps({ connect });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await screen.findByTestId("password-prompt");
+    await user.click(screen.getByTestId("password-prompt-cancel"));
+    expect(screen.queryByTestId("password-prompt")).not.toBeInTheDocument();
+    expect(deps.loadDir).not.toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home");
+  });
+
+  it("submit без deps.setPassword всё равно повторяет connect (пропускает сохранение)", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn((_alias: string, trustUnknown: boolean) =>
+      Promise.resolve(
+        trustUnknown
+          ? { connected: true, hostKeyDecision: null, needsPassword: false }
+          : { connected: false, hostKeyDecision: null, needsPassword: true },
+      ),
+    );
+    // deps без setPassword — тестируем ветку, где сохранение просто пропускается.
+    const { setPassword: _unused, ...depsWithoutSetPassword } = makeDeps({
+      connect,
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    await renderReady(depsWithoutSetPassword);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await screen.findByTestId("password-prompt");
+    await user.type(screen.getByTestId("password-prompt-input"), "s3cret");
+    await user.click(screen.getByTestId("password-prompt-submit"));
+    expect(connect).toHaveBeenCalledWith("web", true);
+    await waitFor(() =>
+      expect(depsWithoutSetPassword.loadDir).toHaveBeenCalledWith(
+        { kind: "remote", alias: "web" },
+        "/home",
+      ),
+    );
+  });
+
+  it("сетевая ошибка при submit пароля — PasswordPrompt остаётся открытым с сообщением ошибки", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn()
+      .mockResolvedValueOnce({ connected: false, hostKeyDecision: null, needsPassword: true })
+      .mockRejectedValueOnce(new Error("сеть недоступна"));
+    const deps = makeDeps({ connect, setPassword: vi.fn(() => Promise.resolve()) });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await screen.findByTestId("password-prompt");
+    await user.type(screen.getByTestId("password-prompt-input"), "s3cret");
+    await user.click(screen.getByTestId("password-prompt-submit"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("сеть недоступна");
+    expect(screen.getByTestId("password-prompt")).toBeInTheDocument();
+  });
+
+  it("подтверждение HostKeyPrompt: если после принятия ключа аутентификация не удалась — показывает PasswordPrompt", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn((_alias: string, trustUnknown: boolean) =>
+      Promise.resolve(
+        trustUnknown
+          ? { connected: false, hostKeyDecision: null, needsPassword: true }
+          : {
+              connected: false,
+              hostKeyDecision: { decision: "unknown" as const, fingerprint: "SHA256:abc" },
+              needsPassword: false,
+            },
+      ),
+    );
+    const deps = makeDeps({ connect });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await screen.findByTestId("host-key-prompt");
+    await user.click(screen.getByText("Доверять и подключиться"));
+    expect(await screen.findByTestId("password-prompt")).toBeInTheDocument();
+    expect(screen.queryByTestId("host-key-prompt")).not.toBeInTheDocument();
+  });
+
   it("хост-селектор правой панели независим от левой", async () => {
     const user = userEvent.setup();
     const deps = makeDeps({
-      connect: vi.fn(() => Promise.resolve({ connected: true, hostKeyDecision: null })),
+      connect: vi.fn(() =>
+        Promise.resolve({ connected: true, hostKeyDecision: null, needsPassword: false }),
+      ),
       loadDir: vi.fn((source: PanelSource) =>
         Promise.resolve(
           source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],

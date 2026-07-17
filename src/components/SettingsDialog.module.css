@@ -67,6 +67,18 @@
   color: var(--color-text-inverse);
 }
 
+/*
+ * Явный override поверх `.option:hover` (та же специфичность 0,2,0, но идёт
+ * позже в исходнике — побеждает по каскаду). Без этого правила hover на
+ * выбранной опции затирал акцентный фон бледным `--color-bg-hover`, оставляя
+ * белый (`--color-text-inverse`) текст почти нечитаемым на светлом фоне.
+ */
+.optionActive:hover {
+  background: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
+  color: var(--color-text-inverse);
+}
+
 .actions {
   display: flex;
   justify-content: flex-end;

@@ -71,6 +71,13 @@
   font-weight: 600;
 }
 
+/* Override поверх `.item:hover` (см. аналогичный fix в SettingsDialog) —
+   иначе hover на выбранном источнике панели затирал акцентную подсветку
+   бледным `--color-bg-hover`, и текущий источник переставал быть заметен. */
+.itemActive:hover {
+  background: var(--color-bg-selected);
+}
+
 .empty,
 .error {
   padding: var(--space-2) var(--space-3);

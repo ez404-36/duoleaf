@@ -29,6 +29,7 @@ import type { ArchiveMode } from "./ArchiveDialog";
 import { PromptDialog } from "./PromptDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { HostKeyPrompt } from "./HostKeyPrompt";
+import { PasswordPrompt } from "./PasswordPrompt";
 import type { PanelActions } from "./PanelActionsBar";
 import type { ContextMenuItem } from "./ContextMenu";
 import styles from "./DualPanelManager.module.css";
@@ -101,6 +102,23 @@ export interface DualPanelDeps {
    * DI-тестов, которым не важен реальный коннект).
    */
   readonly connect?: (alias: string, trustUnknown: boolean) => Promise<ConnectResult>;
+  /**
+   * Сохраняет пароль хоста `alias` в системном keychain. Вызывается перед
+   * повторным `connect`, когда предыдущая попытка вернула
+   * `needsPassword: true` (см. {@link PasswordPrompt}). Необязателен: без
+   * `connect` (DI-тесты без реального подключения) не используется.
+   */
+  readonly setPassword?: (alias: string, password: string) => Promise<void>;
+  /**
+   * Домашняя директория remote-пользователя на хосте `alias` — используется
+   * как стартовый путь панели при переключении на этот источник (иначе
+   * панель осталась бы на пути, который был у неё до переключения — обычно
+   * локальный домашний каталог, которого не существует на сервере). Требует
+   * уже открытой сессии (вызывается сразу после успешного `connect`).
+   * Необязателен: без него панель после переключения на remote остаётся на
+   * прежнем пути (текущее поведение для DI-тестов без реального backend).
+   */
+  readonly remoteHomeDir?: (alias: string) => Promise<string>;
 }
 
 export interface DualPanelManagerProps {
@@ -137,8 +155,23 @@ export function DualPanelManager({
   // usePanel сам перезагружает листинг при смене source (эффект внутри хука).
   const [leftSource, setLeftSource] = useState<PanelSource>(initialLeftSource);
   const [rightSource, setRightSource] = useState<PanelSource>(initialRightSource);
-  const left = usePanel(leftSource, initialPath, deps.loadDir);
-  const right = usePanel(rightSource, initialPath, deps.loadDir);
+  // Стартовый путь для нового source панели: для local — фиксированный
+  // `initialPath` (домашняя директория текущего ОС-пользователя, вычисленная
+  // один раз в AppShell); для remote — домашняя директория пользователя на
+  // сервере (`deps.remoteHomeDir`), т.к. `initialPath` почти наверняка не
+  // существует на удалённой машине. Без `deps.remoteHomeDir` (DI-тесты) —
+  // фолбэк на `initialPath`, как раньше.
+  const resolveInitialPath = useCallback(
+    (source: PanelSource): Promise<string> => {
+      if (source.kind === "local" || deps.remoteHomeDir === undefined) {
+        return Promise.resolve(initialPath);
+      }
+      return deps.remoteHomeDir(source.alias);
+    },
+    [deps, initialPath],
+  );
+  const left = usePanel(leftSource, initialPath, deps.loadDir, resolveInitialPath);
+  const right = usePanel(rightSource, initialPath, deps.loadDir, resolveInitialPath);
   const [activeId, setActiveId] = useState<PanelId>("left");
   const [viewer, setViewer] = useState<ViewerState | null>(null);
   const [propsState, setPropsState] = useState<PropsState | null>(null);
@@ -152,6 +185,15 @@ export function DualPanelManager({
     readonly side: PanelId;
     readonly alias: string;
     readonly decision: HostKeyDecision;
+  } | null>(null);
+  // Ожидающий ввода пароля запрос (agent/ключ не сработали) для смены
+  // источника панели `side` на `alias`. `busy`/`error` — состояние текущей
+  // попытки подключения с введённым паролем (см. submitPendingPassword).
+  const [pendingPassword, setPendingPassword] = useState<{
+    readonly side: PanelId;
+    readonly alias: string;
+    readonly busy: boolean;
+    readonly error: string | null;
   } | null>(null);
 
   const { t } = useSettings();
@@ -260,8 +302,9 @@ export function DualPanelManager({
   // немедленно (не требует подключения). Remote — двухфазный TOFU-флоу:
   // если deps.connect не предоставлен (DI-тест), переключаем сразу без
   // подключения; иначе сначала пробуем с trustUnknown=false — если host-key
-  // требует подтверждения, показываем HostKeyPrompt и ждём решения
-  // пользователя, прежде чем менять источник панели.
+  // требует подтверждения, показываем HostKeyPrompt; если аутентификация не
+  // удалась (agent/ключ не сработали), показываем PasswordPrompt — прежде чем
+  // менять источник панели.
   const changeSource = useCallback(
     async (side: PanelId, source: PanelSource) => {
       if (source.kind === "local" || deps.connect === undefined) {
@@ -276,6 +319,8 @@ export function DualPanelManager({
         }
         if (result.hostKeyDecision !== null) {
           setPendingHostKey({ side, alias: source.alias, decision: result.hostKeyDecision });
+        } else if (result.needsPassword) {
+          setPendingPassword({ side, alias: source.alias, busy: false, error: null });
         }
       } catch (e) {
         reportError(e);
@@ -286,7 +331,8 @@ export function DualPanelManager({
 
   // Пользователь подтвердил TOFU-запрос (unknown/changed) — повторяем
   // подключение с trustUnknown=true (принимает и сохраняет ключ в
-  // known_hosts) и, при успехе, переключаем источник панели.
+  // known_hosts). При успехе переключаем источник панели; если host-key
+  // принят, но аутентификация не удалась — показываем PasswordPrompt.
   const confirmPendingHostKey = useCallback(async () => {
     if (pendingHostKey === null || deps.connect === undefined) {
       setPendingHostKey(null);
@@ -298,6 +344,8 @@ export function DualPanelManager({
       const result = await deps.connect(alias, true);
       if (result.connected) {
         setSourceOf(side, { kind: "remote", alias });
+      } else if (result.needsPassword) {
+        setPendingPassword({ side, alias, busy: false, error: null });
       }
     } catch (e) {
       reportError(e);
@@ -306,6 +354,52 @@ export function DualPanelManager({
 
   const rejectPendingHostKey = useCallback(() => {
     setPendingHostKey(null);
+  }, []);
+
+  // Пользователь ввёл пароль в PasswordPrompt: сохраняем его в keychain
+  // (deps.setPassword), затем повторяем connect с trustUnknown=true (host-key
+  // для этого alias уже был принят на предыдущем шаге — Password-метод
+  // цепочки теперь найдёт сохранённый пароль). Неверный пароль — сервер
+  // снова вернёт needsPassword: true, диалог остаётся открытым с ошибкой
+  // (позволяя попробовать другой пароль), а не закрывается с toast.
+  const submitPendingPassword = useCallback(
+    async (password: string) => {
+      if (pendingPassword === null || deps.connect === undefined) {
+        setPendingPassword(null);
+        return;
+      }
+      const { side, alias } = pendingPassword;
+      setPendingPassword((cur) => (cur === null ? null : { ...cur, busy: true, error: null }));
+      try {
+        if (deps.setPassword !== undefined) {
+          await deps.setPassword(alias, password);
+        }
+        const result = await deps.connect(alias, true);
+        if (result.connected) {
+          setSourceOf(side, { kind: "remote", alias });
+          setPendingPassword(null);
+          return;
+        }
+        if (result.needsPassword) {
+          setPendingPassword({ side, alias, busy: false, error: t("passwordPrompt.authFailed") });
+          return;
+        }
+        // host-key внезапно снова требует подтверждения (напр. сменился
+        // между попытками) — переключаемся на TOFU-флоу вместо зависания.
+        setPendingPassword(null);
+        if (result.hostKeyDecision !== null) {
+          setPendingHostKey({ side, alias, decision: result.hostKeyDecision });
+        }
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        setPendingPassword({ side, alias, busy: false, error: message });
+      }
+    },
+    [pendingPassword, deps, setSourceOf, t],
+  );
+
+  const cancelPendingPassword = useCallback(() => {
+    setPendingPassword(null);
   }, []);
 
   // Копирование/перемещение из панели `fromId` в противоположную. Кнопки
@@ -632,29 +726,38 @@ export function DualPanelManager({
   // (консистентность с курсором/выделением), затем выполняет направленную
   // операцию. `hasTarget` — есть ли что копировать/перемещать/удалять в панели.
   const actionsFor = useCallback(
-    (side: PanelId): PanelActions => ({
-      onMkdir: () => {
-        setActiveId(side);
-        void mkdirIn(side);
-      },
-      onCopy: () => {
-        setActiveId(side);
-        void copyOrMoveFrom(side, false);
-      },
-      onMove: () => {
-        setActiveId(side);
-        void copyOrMoveFrom(side, true);
-      },
-      onDelete: () => {
-        setActiveId(side);
-        void deleteIn(side);
-      },
-      onRename: () => {
-        setActiveId(side);
-        void renameIn(side);
-      },
-      hasTarget: targetsOfPanel(panelOf(side)).length > 0,
-    }),
+    (side: PanelId): PanelActions => {
+      const panel = panelOf(side);
+      return {
+        onBack: () => {
+          setActiveId(side);
+          void panel.navigateBack();
+        },
+        onForward: () => {
+          setActiveId(side);
+          void panel.navigateForward();
+        },
+        canGoBack: panel.canGoBack,
+        canGoForward: panel.canGoForward,
+        onMkdir: () => {
+          setActiveId(side);
+          void mkdirIn(side);
+        },
+        onCopy: () => {
+          setActiveId(side);
+          void copyOrMoveFrom(side, false);
+        },
+        onDelete: () => {
+          setActiveId(side);
+          void deleteIn(side);
+        },
+        onRename: () => {
+          setActiveId(side);
+          void renameIn(side);
+        },
+        hasTarget: targetsOfPanel(panel).length > 0,
+      };
+    },
     [mkdirIn, copyOrMoveFrom, deleteIn, renameIn, targetsOfPanel, panelOf],
   );
 
@@ -727,6 +830,7 @@ export function DualPanelManager({
         permissions: null,
         atime: null,
         mtime: null,
+        birthtime: null,
       }));
       void (async () => {
         try {
@@ -780,6 +884,15 @@ export function DualPanelManager({
           decision={pendingHostKey.decision}
           onConfirm={() => void confirmPendingHostKey()}
           onReject={rejectPendingHostKey}
+        />
+      )}
+      {pendingPassword !== null && (
+        <PasswordPrompt
+          host={pendingPassword.alias}
+          busy={pendingPassword.busy}
+          error={pendingPassword.error}
+          onSubmit={(password) => void submitPendingPassword(password)}
+          onCancel={cancelPendingPassword}
         />
       )}
       {viewer !== null && (

@@ -23,10 +23,18 @@ export interface PanelController {
   readonly loading: boolean;
   readonly error: string | null;
   readonly cursor: string | null;
+  /** Есть ли директория, в которую можно вернуться (история навигации назад). */
+  readonly canGoBack: boolean;
+  /** Есть ли директория, в которую можно перейти вперёд (после `navigateBack`). */
+  readonly canGoForward: boolean;
   reload: () => Promise<void>;
   navigateInto: (entry: FileEntry) => Promise<void>;
   navigateUp: () => Promise<void>;
   navigateTo: (path: string) => Promise<void>;
+  /** Возврат в предыдущую директорию из истории навигации панели. */
+  navigateBack: () => Promise<void>;
+  /** Переход вперёд в директорию, из которой был выполнен `navigateBack`. */
+  navigateForward: () => Promise<void>;
   setSort: (key: SortKey) => void;
   setCursor: (name: string | null) => void;
   /** Toggle одного имени (Ctrl+клик — выделение по одному, не трогая остальные). */
@@ -52,6 +60,16 @@ export function usePanel(
   source: PanelSource,
   initialPath: string,
   loadDir: LoadDir,
+  /**
+   * Резолвер стартового пути для конкретного `source`, вызывается при каждой
+   * смене источника (включая первый маунт). Если не задан — используется
+   * фиксированный `initialPath` (как раньше). Нужен для того, чтобы при
+   * переключении панели на remote-хост стартовым путём была домашняя
+   * директория *remote*-пользователя, а не путь, который был у панели до
+   * переключения (иначе SFTP-листинг локального `/home/<user>` на сервере,
+   * где такого пути нет, падает с «No such file»).
+   */
+  resolveInitialPath?: (source: PanelSource) => Promise<string>,
 ): PanelController {
   const [path, setPath] = useState(initialPath);
   const [entries, setEntries] = useState<FileEntry[]>([]);
@@ -62,6 +80,23 @@ export function usePanel(
   const [cursor, setCursor] = useState<string | null>(null);
   /** Якорь для Shift-диапазона (последняя точка одиночного выбора). */
   const anchorRef = useRef<string | null>(null);
+  /**
+   * История навигации панели (аналог "назад"/"вперёд" в проводниках ОС).
+   * `backStack` — пути, из которых пришли (верх стека — ближайший предыдущий);
+   * `forwardStack` — пути, отменённые `navigateBack`, доступные для возврата
+   * `navigateForward`. Явная навигация (внутрь/вверх/по пути) пушит текущий
+   * путь в `backStack` и обнуляет `forwardStack` (как в браузере: новый переход
+   * стирает "вперёд"). Текущий путь читается через ref, а не замыканием на
+   * `path`, чтобы избежать гонок между несколькими последовательными вызовами.
+   */
+  const [backStack, setBackStack] = useState<string[]>([]);
+  const [forwardStack, setForwardStack] = useState<string[]>([]);
+  const pathRef = useRef(path);
+  // Ref обновляется эффектом, а не во время рендера (React запрещает мутацию
+  // ref-значений в теле компонента/хука — только в эффектах/обработчиках).
+  useEffect(() => {
+    pathRef.current = path;
+  }, [path]);
 
   const loadPath = useCallback(
     async (target: string) => {
@@ -86,33 +121,100 @@ export function usePanel(
   // Перезагрузка при смене источника панели. Загрузка листинга — синхронизация
   // с внешней системой (ФС/SSH), это допустимое использование эффекта для
   // data fetching; initialPath намеренно не в зависимостях (берётся только на
-  // старте нового источника).
+  // старте нового источника). Смена источника — новый контекст навигации,
+  // история очищается (как переход на другой сайт стирает историю вкладки).
+  //
+  // Стартовый путь для нового `source` — либо результат `resolveInitialPath`
+  // (напр. домашняя директория remote-пользователя для SSH-хоста), либо
+  // фиксированный `initialPath`, если резолвер не задан. `cancelled` защищает
+  // от гонки: если source сменится ещё раз, пока резолвер асинхронно ждёт
+  // ответа backend-а (напр. пользователь быстро переключил панель дважды),
+  // устаревший результат не должен перезаписать уже актуальное состояние.
   /* eslint-disable react-hooks/exhaustive-deps, react-hooks/set-state-in-effect */
   useEffect(() => {
-    void loadPath(initialPath);
+    let cancelled = false;
+    setBackStack([]);
+    setForwardStack([]);
+    if (resolveInitialPath === undefined) {
+      void loadPath(initialPath);
+    } else {
+      setLoading(true);
+      setError(null);
+      void resolveInitialPath(source)
+        .then((target) => {
+          if (!cancelled) {
+            return loadPath(target);
+          }
+          return undefined;
+        })
+        .catch((e: unknown) => {
+          if (!cancelled) {
+            setError(e instanceof Error ? e.message : String(e));
+            setEntries([]);
+            setLoading(false);
+          }
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
   }, [source]);
   /* eslint-enable react-hooks/exhaustive-deps, react-hooks/set-state-in-effect */
 
   const reload = useCallback(() => loadPath(path), [loadPath, path]);
+
+  /** Явная навигация (не назад/вперёд): пушит текущий путь в историю назад. */
+  const navigateExplicit = useCallback(
+    async (target: string) => {
+      const from = pathRef.current;
+      if (target === from) {
+        return;
+      }
+      setBackStack((cur) => [...cur, from]);
+      setForwardStack([]);
+      await loadPath(target);
+    },
+    [loadPath],
+  );
 
   const navigateInto = useCallback(
     async (entry: FileEntry) => {
       if (entry.kind !== "directory") {
         return;
       }
-      await loadPath(joinPath(path, entry.name));
+      await navigateExplicit(joinPath(path, entry.name));
     },
-    [loadPath, path],
+    [navigateExplicit, path],
   );
 
   const navigateUp = useCallback(async () => {
     if (isRoot(path)) {
       return;
     }
-    await loadPath(parentPath(path));
-  }, [loadPath, path]);
+    await navigateExplicit(parentPath(path));
+  }, [navigateExplicit, path]);
 
-  const navigateTo = useCallback((target: string) => loadPath(target), [loadPath]);
+  const navigateTo = useCallback((target: string) => navigateExplicit(target), [navigateExplicit]);
+
+  const navigateBack = useCallback(async () => {
+    const prev = backStack.at(-1);
+    if (prev === undefined) {
+      return;
+    }
+    setBackStack((cur) => cur.slice(0, -1));
+    setForwardStack((cur) => [...cur, pathRef.current]);
+    await loadPath(prev);
+  }, [backStack, loadPath]);
+
+  const navigateForward = useCallback(async () => {
+    const next = forwardStack.at(-1);
+    if (next === undefined) {
+      return;
+    }
+    setForwardStack((cur) => cur.slice(0, -1));
+    setBackStack((cur) => [...cur, pathRef.current]);
+    await loadPath(next);
+  }, [forwardStack, loadPath]);
 
   const setSort = useCallback((key: SortKey) => {
     setSortState((cur) => toggleSort(cur, key));
@@ -193,10 +295,14 @@ export function usePanel(
     loading,
     error,
     cursor,
+    canGoBack: backStack.length > 0,
+    canGoForward: forwardStack.length > 0,
     reload,
     navigateInto,
     navigateUp,
     navigateTo,
+    navigateBack,
+    navigateForward,
     setSort,
     setCursor,
     toggleSelected,

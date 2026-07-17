@@ -12,6 +12,7 @@ import {
   listDir,
   makeDir,
   readLink,
+  remoteHomeDir,
   renamePath,
   setAttrs,
   trashPath,
@@ -31,6 +32,7 @@ const entry: FileEntry = {
   permissions: null,
   atime: null,
   mtime: null,
+  birthtime: null,
 };
 
 beforeEach(() => {
@@ -164,6 +166,24 @@ describe("homeDir", () => {
   it("null для не-строки", async () => {
     invokeMock.mockResolvedValueOnce(42);
     await expect(homeDir()).resolves.toBeNull();
+  });
+});
+
+describe("remoteHomeDir", () => {
+  it("вызывает fs_remote_home_dir с alias и возвращает строку", async () => {
+    invokeMock.mockResolvedValueOnce("/home/e.zenkin");
+    await expect(remoteHomeDir("eist_cruiser")).resolves.toBe("/home/e.zenkin");
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_home_dir", { alias: "eist_cruiser" });
+  });
+
+  it("бросает при не-строке", async () => {
+    invokeMock.mockResolvedValueOnce(42);
+    await expect(remoteHomeDir("eist_cruiser")).rejects.toThrow("неожиданного формата");
+  });
+
+  it("пробрасывает ошибку backend (напр. нет активной сессии)", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("нет активной сессии для eist_cruiser"));
+    await expect(remoteHomeDir("eist_cruiser")).rejects.toThrow("нет активной сессии");
   });
 });
 

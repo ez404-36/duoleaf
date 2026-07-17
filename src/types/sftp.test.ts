@@ -11,6 +11,7 @@ const dir: FileEntry = {
   permissions: 0o755,
   atime: 1,
   mtime: 2,
+  birthtime: 3,
 };
 
 describe("transferFraction", () => {
@@ -57,6 +58,7 @@ describe("isFileEntry", () => {
         permissions: null,
         atime: null,
         mtime: null,
+        birthtime: null,
       }),
     ).toBe(true);
   });
@@ -80,5 +82,9 @@ describe("isFileEntry", () => {
 
   it("отклоняет неверный тип permissions", () => {
     expect(isFileEntry({ ...dir, permissions: "755" })).toBe(false);
+  });
+
+  it("отклоняет неверный тип birthtime", () => {
+    expect(isFileEntry({ ...dir, birthtime: "3" })).toBe(false);
   });
 });

@@ -57,6 +57,8 @@
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);
   color: var(--color-text);
+  /* Просмотрщик — читаемый текстовый контент, копирование должно работать. */
+  user-select: text;
 }
 
 .image {
@@ -72,6 +74,7 @@
   color: var(--color-text-muted);
   white-space: pre-wrap;
   word-break: break-all;
+  user-select: text;
 }
 
 .notice {

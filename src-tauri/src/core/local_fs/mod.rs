@@ -105,6 +105,10 @@ fn entry_from_metadata(name: String, meta: &fs::Metadata, file_type: &fs::FileTy
         permissions: permissions_of(meta),
         atime: system_time_to_unix(meta.accessed()),
         mtime: system_time_to_unix(meta.modified()),
+        // `created()` недоступен на части файловых систем Linux (напр. ext4 без
+        // поддержки inode-полей) — деградирует в `None`, как и на прочих ОС при
+        // ошибке (см. AGENTS.md — ожидаемые ошибки не должны падать крашем).
+        birthtime: system_time_to_unix(meta.created()),
     }
 }
 
@@ -469,6 +473,20 @@ mod tests {
         assert_eq!(entry.name, "s.txt");
         assert_eq!(entry.size, Some(5));
         assert_eq!(entry.kind, FileKind::File);
+    }
+
+    #[test]
+    fn stat_and_list_dir_agree_on_birthtime_support() {
+        // `created()` не гарантирован на всех ФС (напр. некоторые Linux-ФС) —
+        // проверяем не конкретное значение, а то, что оба пути листинга ведут
+        // себя одинаково для одного и того же файла (либо оба Some, либо оба
+        // None), т.е. деградация консистентна, а не краш/паника.
+        let td = TempDir::new("birthtime");
+        let file = td.path.join("b.txt");
+        write_file(&file, b"x");
+        let via_stat = stat(&file).unwrap().birthtime;
+        let via_list = list_dir(&td.path).unwrap()[0].birthtime;
+        assert_eq!(via_stat.is_some(), via_list.is_some());
     }
 
     #[test]

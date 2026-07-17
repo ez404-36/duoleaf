@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Bookmark } from "@/types/bookmarks";
 import type { BookmarksBarDeps } from "./BookmarksBar";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import { BookmarksBar } from "./BookmarksBar";
 
 function local(id: string, name: string): Bookmark {
@@ -27,7 +28,7 @@ describe("BookmarksBar", () => {
     const deps = makeDeps({
       list: vi.fn(() => Promise.resolve([local("1", "home"), remote("2", "srv", "web")])),
     });
-    render(
+    renderWithProviders(
       <BookmarksBar
         currentTarget={{ kind: "local", path: "/home" }}
         onOpen={vi.fn()}
@@ -44,7 +45,7 @@ describe("BookmarksBar", () => {
     const user = userEvent.setup();
     const onOpen = vi.fn();
     const deps = makeDeps({ list: vi.fn(() => Promise.resolve([local("1", "home")])) });
-    render(
+    renderWithProviders(
       <BookmarksBar
         currentTarget={{ kind: "local", path: "/x" }}
         onOpen={onOpen}
@@ -56,14 +57,14 @@ describe("BookmarksBar", () => {
     expect(onOpen).toHaveBeenCalledWith(local("1", "home"));
   });
 
-  it("«+» добавляет текущий путь и перезагружает список", async () => {
+  it("кнопка добавления закладки добавляет текущий путь и перезагружает список", async () => {
     const user = userEvent.setup();
     const add = vi.fn(() => Promise.resolve("bm-new"));
     const list = vi
       .fn<() => Promise<Bookmark[]>>()
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([local("bm-new", "proj")]);
-    render(
+    renderWithProviders(
       <BookmarksBar
         currentTarget={{ kind: "local", path: "/home/proj" }}
         onOpen={vi.fn()}
@@ -76,6 +77,38 @@ describe("BookmarksBar", () => {
     expect(await screen.findByTestId("bookmark-bm-new")).toBeInTheDocument();
   });
 
+  it("кнопка добавления имеет доступную метку (не голая иконка без описания)", async () => {
+    renderWithProviders(
+      <BookmarksBar currentTarget={{ kind: "local", path: "/x" }} onOpen={vi.fn()} deps={makeDeps()} />,
+    );
+    expect(await screen.findByTestId("bookmark-add")).toHaveAccessibleName(
+      "Добавить текущий путь в закладки",
+    );
+  });
+
+  it("повторное добавление уже существующей закладки показывает info-toast, не создаёт дубликат", async () => {
+    const user = userEvent.setup();
+    // Backend идемпотентен: add для уже сохранённой цели возвращает id
+    // существующей записи, а не создаёт новую (см. BookmarkStore::add).
+    const add = vi.fn(() => Promise.resolve("1"));
+    const list = vi.fn(() => Promise.resolve([local("1", "proj")]));
+    renderWithProviders(
+      <BookmarksBar
+        currentTarget={{ kind: "local", path: "/home/proj" }}
+        onOpen={vi.fn()}
+        deps={makeDeps({ add, list })}
+      />,
+    );
+    await screen.findByTestId("bookmark-1");
+    await user.click(screen.getByTestId("bookmark-add"));
+    expect(await screen.findByTestId("toast-info")).toHaveTextContent(
+      "Путь уже есть в закладках: «proj»",
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument(); // не error-баннер
+    expect(screen.getAllByTestId("bookmark-1")).toHaveLength(1); // не задублировалось
+    expect(list).toHaveBeenCalledTimes(1); // reload не вызывается — нет новых данных
+  });
+
   it("«×» удаляет закладку и перезагружает список", async () => {
     const user = userEvent.setup();
     const remove = vi.fn(() => Promise.resolve(true));
@@ -83,7 +116,7 @@ describe("BookmarksBar", () => {
       .fn<() => Promise<Bookmark[]>>()
       .mockResolvedValueOnce([local("1", "home")])
       .mockResolvedValueOnce([]);
-    render(
+    renderWithProviders(
       <BookmarksBar
         currentTarget={{ kind: "local", path: "/x" }}
         onOpen={vi.fn()}
@@ -100,7 +133,7 @@ describe("BookmarksBar", () => {
 
   it("показывает ошибку загрузки списка", async () => {
     const deps = makeDeps({ list: vi.fn(() => Promise.reject(new Error("сбой загрузки"))) });
-    render(
+    renderWithProviders(
       <BookmarksBar
         currentTarget={{ kind: "local", path: "/x" }}
         onOpen={vi.fn()}
@@ -113,7 +146,7 @@ describe("BookmarksBar", () => {
   it("показывает ошибку добавления", async () => {
     const user = userEvent.setup();
     const deps = makeDeps({ add: vi.fn(() => Promise.reject(new Error("нельзя добавить"))) });
-    render(
+    renderWithProviders(
       <BookmarksBar
         currentTarget={{ kind: "local", path: "/x" }}
         onOpen={vi.fn()}
@@ -130,7 +163,7 @@ describe("BookmarksBar", () => {
       list: vi.fn(() => Promise.resolve([local("1", "home")])),
       remove: vi.fn(() => Promise.reject(new Error("нельзя удалить"))),
     });
-    render(
+    renderWithProviders(
       <BookmarksBar
         currentTarget={{ kind: "local", path: "/x" }}
         onOpen={vi.fn()}
@@ -141,4 +174,40 @@ describe("BookmarksBar", () => {
     await user.click(screen.getByTestId("bookmark-remove-1"));
     expect(await screen.findByRole("alert")).toHaveTextContent("нельзя удалить");
   });
+
+  it("не-Error сбой добавления приводится к строке", async () => {
+    const user = userEvent.setup();
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+    const deps = makeDeps({ add: vi.fn(() => Promise.reject("строковый сбой добавления")) });
+    renderWithProviders(
+      <BookmarksBar currentTarget={{ kind: "local", path: "/x" }} onOpen={vi.fn()} deps={deps} />,
+    );
+    await user.click(screen.getByTestId("bookmark-add"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("строковый сбой добавления");
+  });
+
+  it("не-Error сбой загрузки списка приводится к строке", async () => {
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+    const deps = makeDeps({ list: vi.fn(() => Promise.reject("строковый сбой")) });
+    renderWithProviders(
+      <BookmarksBar currentTarget={{ kind: "local", path: "/x" }} onOpen={vi.fn()} deps={deps} />,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("строковый сбой");
+  });
+
+  it("не-Error сбой удаления приводится к строке", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      list: vi.fn(() => Promise.resolve([local("1", "home")])),
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+      remove: vi.fn(() => Promise.reject("строковый сбой удаления")),
+    });
+    renderWithProviders(
+      <BookmarksBar currentTarget={{ kind: "local", path: "/x" }} onOpen={vi.fn()} deps={deps} />,
+    );
+    await screen.findByTestId("bookmark-1");
+    await user.click(screen.getByTestId("bookmark-remove-1"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("строковый сбой удаления");
+  });
+
 });

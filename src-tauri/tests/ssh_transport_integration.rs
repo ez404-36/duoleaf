@@ -180,6 +180,28 @@ async fn count_entries_counts_children_over_sftp() {
 }
 
 #[tokio::test]
+async fn canonicalize_dot_returns_home_directory() {
+    // `internal-sftp` тестового sshd работает от имени текущего ОС-пользователя
+    // (без chroot) — `canonicalize(".")` обязан развернуться в его реальную
+    // домашнюю директорию, тот же приём, что использует `fs_remote_home_dir`
+    // для подстановки стартового пути панели при переключении на remote-хост
+    // (regression test: до фикса панель показывала прежний local-путь и
+    // получала "No such file" от сервера).
+    let Some(sshd) = TestSshd::try_start() else {
+        eprintln!("SKIP: sshd недоступен");
+        return;
+    };
+    let conn = connect(&sshd, HostKeyVerifier::default()).await;
+    let sftp = SftpClient::open(&conn).await.expect("SFTP open");
+
+    let home = sftp.canonicalize(".").await.expect("canonicalize");
+    let expected = dirs::home_dir().expect("локальная home директория для сравнения");
+    assert_eq!(home, expected.to_string_lossy());
+
+    conn.disconnect().await.ok();
+}
+
+#[tokio::test]
 async fn stat_reports_accurate_metadata() {
     let Some(sshd) = TestSshd::try_start() else {
         eprintln!("SKIP: sshd недоступен");

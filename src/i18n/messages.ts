@@ -50,9 +50,10 @@ export const ru = {
   "panel.empty": "Директория пуста.",
 
   // Функциональные кнопки панели
+  "actions.back": "Назад",
+  "actions.forward": "Вперёд",
   "actions.mkdir": "Новая папка",
   "actions.copy": "Копировать в соседнюю панель",
-  "actions.move": "Переместить в соседнюю панель",
   "actions.delete": "Удалить безвозвратно",
   "actions.rename": "Переименовать",
 
@@ -94,6 +95,7 @@ export const ru = {
 
   // Закладки
   "bookmarks.add": "Добавить текущий путь в закладки",
+  "bookmarks.addDuplicate": "Путь уже есть в закладках: «{name}»",
   "bookmarks.remove": "Удалить закладку {name}",
   "bookmarks.open": "Открыть {path}",
 
@@ -149,6 +151,16 @@ export const ru = {
   "hostSelector.connecting": "Подключение к {alias}…",
   "hostSelector.connectError": "Не удалось подключиться к {alias}: {message}",
 
+  // Запрос пароля SSH-хоста (agent/ключ не сработали)
+  "passwordPrompt.title": "Пароль для {host}",
+  "passwordPrompt.hint":
+    "Не удалось войти по ключу/агенту. Введите пароль — он будет сохранён в системном хранилище и использован автоматически при следующих подключениях.",
+  "passwordPrompt.inputLabel": "Пароль",
+  "passwordPrompt.connect": "Подключиться",
+  "passwordPrompt.connecting": "Подключение…",
+  "passwordPrompt.saveError": "Не удалось сохранить пароль: {message}",
+  "passwordPrompt.authFailed": "Пароль не подошёл. Попробуйте снова.",
+
   // Toast
   "toast.dismiss": "Закрыть уведомление",
 } as const;
@@ -186,9 +198,10 @@ export const en: Record<MessageKey, string> = {
     "Trash is unavailable on this platform/environment: {message}. Use permanent delete (F8) instead.",
   "panel.empty": "Directory is empty.",
 
+  "actions.back": "Back",
+  "actions.forward": "Forward",
   "actions.mkdir": "New folder",
   "actions.copy": "Copy to the other panel",
-  "actions.move": "Move to the other panel",
   "actions.delete": "Delete permanently",
   "actions.rename": "Rename",
 
@@ -223,6 +236,7 @@ export const en: Record<MessageKey, string> = {
   "viewer.tooLarge": "File too large to view ({size} bytes, limit {limit}).",
 
   "bookmarks.add": "Add current path to bookmarks",
+  "bookmarks.addDuplicate": "Path is already bookmarked: “{name}”",
   "bookmarks.remove": "Remove bookmark {name}",
   "bookmarks.open": "Open {path}",
 
@@ -271,6 +285,15 @@ export const en: Record<MessageKey, string> = {
   "hostSelector.empty": "No SSH hosts — add an entry to ~/.ssh/config.",
   "hostSelector.connecting": "Connecting to {alias}…",
   "hostSelector.connectError": "Failed to connect to {alias}: {message}",
+
+  "passwordPrompt.title": "Password for {host}",
+  "passwordPrompt.hint":
+    "Key/agent authentication failed. Enter a password — it will be saved in the system keychain and used automatically for future connections.",
+  "passwordPrompt.inputLabel": "Password",
+  "passwordPrompt.connect": "Connect",
+  "passwordPrompt.connecting": "Connecting…",
+  "passwordPrompt.saveError": "Failed to save password: {message}",
+  "passwordPrompt.authFailed": "Password rejected. Please try again.",
 
   "toast.dismiss": "Dismiss notification",
 };

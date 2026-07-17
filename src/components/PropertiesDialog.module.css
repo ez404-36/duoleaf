@@ -26,6 +26,7 @@
   font-weight: 600;
   font-family: var(--font-mono);
   word-break: break-all;
+  user-select: text;
 }
 
 .section {
@@ -83,6 +84,12 @@
   font-size: var(--font-size-sm);
 }
 
+.readonlyValue {
+  flex: 1;
+  color: var(--color-text);
+  user-select: text;
+}
+
 .input {
   flex: 1;
   padding: var(--space-2) var(--space-3);
@@ -107,6 +114,7 @@
   font-family: var(--font-mono);
   color: var(--color-text);
   word-break: break-all;
+  user-select: text;
 }
 
 .degraded {

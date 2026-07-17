@@ -5,7 +5,6 @@ import { LOCAL_SOURCE } from "@/types/panel";
 import type { SshHost } from "@/types/sshHost";
 import * as sshInventory from "@/services/sshInventory";
 import { useSettings } from "@/settings/useSettings";
-import { Tooltip } from "./Tooltip";
 import styles from "./HostSelector.module.css";
 
 /** Инъекция зависимостей — для тестируемости без Tauri. */
@@ -106,22 +105,20 @@ export function HostSelector({ source, onSelect, deps = defaultDeps }: HostSelec
 
   return (
     <div ref={rootRef} className={styles.root}>
-      <Tooltip label={t("hostSelector.open")}>
-        <button
-          type="button"
-          className={styles.trigger}
-          aria-label={t("hostSelector.open")}
-          aria-haspopup="true"
-          aria-expanded={open}
-          data-testid="host-selector-trigger"
-          onClick={(e) => {
-            e.stopPropagation();
-            setOpen((v) => !v);
-          }}
-        >
-          {currentLabel}
-        </button>
-      </Tooltip>
+      <button
+        type="button"
+        className={styles.trigger}
+        aria-label={t("hostSelector.open")}
+        aria-haspopup="true"
+        aria-expanded={open}
+        data-testid="host-selector-trigger"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+      >
+        {currentLabel}
+      </button>
       {open && (
         <div className={styles.menu} role="menu" data-testid="host-selector-menu">
           {error !== null && (

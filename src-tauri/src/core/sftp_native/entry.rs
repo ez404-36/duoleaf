@@ -46,6 +46,10 @@ pub struct FileEntry {
     pub atime: Option<u32>,
     /// Время последней модификации (unix, секунды).
     pub mtime: Option<u32>,
+    /// Время создания (unix, секунды). SFTP-протокол (draft-02, используемый
+    /// OpenSSH) не передаёт время создания — всегда `None` для remote-записей
+    /// (деградация, аналогичная uid/gid на Windows-local, см. AGENTS.md).
+    pub birthtime: Option<u32>,
 }
 
 impl FileEntry {
@@ -61,6 +65,8 @@ impl FileEntry {
             permissions: attrs.permissions.map(|p| p & 0o7777),
             atime: attrs.atime,
             mtime: attrs.mtime,
+            // Протокол SFTP не предоставляет время создания.
+            birthtime: None,
         }
     }
 
@@ -155,6 +161,14 @@ mod tests {
     }
 
     #[test]
+    fn from_attrs_always_has_no_birthtime() {
+        // Протокол SFTP не передаёт время создания — деградация для всех
+        // remote-записей, независимо от прочих атрибутов.
+        let entry = FileEntry::from_attrs("f".into(), &attrs(0o644, false));
+        assert_eq!(entry.birthtime, None);
+    }
+
+    #[test]
     fn file_kind_from_all_file_types() {
         assert_eq!(FileKind::from(FileType::Dir), FileKind::Directory);
         assert_eq!(FileKind::from(FileType::File), FileKind::File);
@@ -181,9 +195,11 @@ mod tests {
             permissions: Some(0o644),
             atime: None,
             mtime: None,
+            birthtime: None,
         };
         let json = serde_json::to_string(&entry).unwrap();
-        assert!(json.contains(r#""kind":"file""#));
+        assert!(json.contains(r#""kind":"file"#));
+        assert!(json.contains(r#""birthtime":null"#));
         let back: FileEntry = serde_json::from_str(&json).unwrap();
         assert_eq!(entry, back);
     }

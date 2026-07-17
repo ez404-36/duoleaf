@@ -17,6 +17,7 @@ function file(name: string, kind: FileEntry["kind"] = "file"): FileEntry {
     permissions: 0o644,
     atime: 100,
     mtime: 1_609_459_200,
+    birthtime: 1_609_459_200,
   };
 }
 
@@ -32,10 +33,14 @@ function makeController(overrides?: Partial<PanelController>): PanelController {
     loading: false,
     error: overrides?.error ?? null,
     cursor: overrides?.cursor ?? null,
+    canGoBack: false,
+    canGoForward: false,
     reload: vi.fn(() => Promise.resolve()),
     navigateInto: vi.fn(() => Promise.resolve()),
     navigateUp: vi.fn(() => Promise.resolve()),
     navigateTo: vi.fn(() => Promise.resolve()),
+    navigateBack: vi.fn(() => Promise.resolve()),
+    navigateForward: vi.fn(() => Promise.resolve()),
     setSort: vi.fn(),
     setCursor: vi.fn(),
     toggleSelected: vi.fn(),
@@ -62,7 +67,7 @@ describe("FilePanel", () => {
 
   it("показывает размер, права, дату", () => {
     renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />);
-    expect(screen.getByText("1 КиБ")).toBeInTheDocument();
+    expect(screen.getByText("1 Кб")).toBeInTheDocument();
     expect(screen.getAllByText("rw-r--r--").length).toBeGreaterThan(0);
   });
 

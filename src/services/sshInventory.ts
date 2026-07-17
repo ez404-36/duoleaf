@@ -61,10 +61,17 @@ function isReachabilityResult(value: unknown): value is Reachability {
   return v.status === "unreachable" && typeof v.reason === "string";
 }
 
-/** Результат попытки подключения (зеркало Rust `ConnectResult`). */
+/**
+ * Результат попытки подключения (зеркало Rust `ConnectResult`).
+ *
+ * `needsPassword: true` (при `connected: false`) означает, что host-key был
+ * принят (или уже доверен), но ни один метод аутентификации не сработал —
+ * UI должен показать {@link PasswordPrompt}, а не просто toast с ошибкой.
+ */
 export interface ConnectResult {
   readonly connected: boolean;
   readonly hostKeyDecision: HostKeyDecision | null;
+  readonly needsPassword: boolean;
 }
 
 function isConnectResult(value: unknown): value is ConnectResult {
@@ -74,6 +81,7 @@ function isConnectResult(value: unknown): value is ConnectResult {
   const v = value as Record<string, unknown>;
   return (
     typeof v.connected === "boolean" &&
+    typeof v.needsPassword === "boolean" &&
     (v.hostKeyDecision === undefined ||
       v.hostKeyDecision === null ||
       isHostKeyDecision(v.hostKeyDecision))
@@ -88,6 +96,11 @@ function isConnectResult(value: unknown): value is ConnectResult {
  * {@link HostKeyDecision} для показа {@link HostKeyPrompt}. После подтверждения
  * пользователем — повторный вызов с `trustUnknown=true` подключается и
  * сохраняет ключ в `known_hosts` (следующие подключения уже не спросят).
+ *
+ * Если аутентификация (agent/ключ/пароль из keychain) не сработала —
+ * возвращает `connected: false, needsPassword: true`: UI должен показать
+ * {@link PasswordPrompt}, сохранить введённый пароль через {@link setPassword}
+ * и повторить `connect`.
  */
 export async function connect(alias: string, trustUnknown: boolean): Promise<ConnectResult> {
   const result = await invoke("ssh_connect", { alias, trustUnknown });
@@ -95,4 +108,17 @@ export async function connect(alias: string, trustUnknown: boolean): Promise<Con
     throw new Error("ssh_connect вернул данные неожиданного формата");
   }
   return result;
+}
+
+/**
+ * Сохраняет пароль хоста `alias` в системном keychain. Вызывается после
+ * ввода пароля в {@link PasswordPrompt}, перед повторным {@link connect}.
+ */
+export async function setPassword(alias: string, password: string): Promise<void> {
+  await invoke("ssh_set_password", { alias, password });
+}
+
+/** Удаляет сохранённый пароль хоста `alias` из keychain. */
+export async function deletePassword(alias: string): Promise<void> {
+  await invoke("ssh_delete_password", { alias });
 }

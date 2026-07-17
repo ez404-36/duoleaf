@@ -24,6 +24,12 @@ export interface FileEntry {
   readonly atime: number | null;
   /** Время последней модификации (unix, секунды). */
   readonly mtime: number | null;
+  /**
+   * Время создания (unix, секунды). Всегда `null` для remote-записей —
+   * протокол SFTP не передаёт время создания. Для локальной ФС может быть
+   * `null`, если платформа/ФС не поддерживает `created()` (деградация).
+   */
+  readonly birthtime: number | null;
 }
 
 /** Прогресс передачи файла (зеркало `Progress`). */
@@ -67,6 +73,7 @@ export function isFileEntry(value: unknown): value is FileEntry {
     nullableNumber(v.gid) &&
     nullableNumber(v.permissions) &&
     nullableNumber(v.atime) &&
-    nullableNumber(v.mtime)
+    nullableNumber(v.mtime) &&
+    nullableNumber(v.birthtime)
   );
 }

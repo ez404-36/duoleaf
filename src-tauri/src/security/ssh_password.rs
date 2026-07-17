@@ -54,6 +54,17 @@ pub trait PasswordStore {
     fn delete_password(&self, alias: &str) -> Result<(), PasswordError>;
 }
 
+/// Сериализует доступ к системному keychain между тестами в этом и других
+/// модулях (`commands::ssh`), которые реально бьют в один и тот же
+/// headless-демон (gnome-keyring/Secret Service через D-Bus). Без этого
+/// параллельные `cargo test` потоки конкурируют за общее соединение с
+/// демоном и изредка ловят гонку на `Entry::new`/`set_password`, что не
+/// связано с логикой самого кода — только с общим внешним ресурсом теста.
+/// `#[cfg(test)]`-приватность недостаточна: `commands::ssh` — отдельный
+/// модуль, поэтому лок объявлен `pub(crate)`.
+#[cfg(test)]
+pub(crate) static KEYCHAIN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Реализация [`PasswordStore`] поверх системного keychain (`keyring`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct KeyringStore;
@@ -167,7 +178,11 @@ mod tests {
     #[test]
     fn keyring_store_entry_builds_for_valid_alias() {
         // Проверяем только конструирование Entry — set/get требуют нативный
-        // keychain, недоступный в headless-CI.
+        // keychain, недоступный в headless-CI. Сериализовано через
+        // KEYCHAIN_TEST_LOCK — конкурентный доступ к headless-демону из
+        // разных тестовых модулей (см. commands::ssh) вызывает гонку в
+        // самом D-Bus backend-е, не в тестируемом коде.
+        let _guard = KEYCHAIN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         assert!(KeyringStore::entry("web").is_ok());
     }
 

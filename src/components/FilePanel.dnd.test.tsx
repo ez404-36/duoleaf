@@ -25,7 +25,17 @@ function fakeDataTransfer(initial?: Record<string, string>) {
 }
 
 function file(name: string, kind: FileEntry["kind"] = "file"): FileEntry {
-  return { name, kind, size: 1, uid: null, gid: null, permissions: null, atime: null, mtime: null };
+  return {
+    name,
+    kind,
+    size: 1,
+    uid: null,
+    gid: null,
+    permissions: null,
+    atime: null,
+    mtime: null,
+    birthtime: null,
+  };
 }
 
 function makeController(over?: Partial<PanelController>): PanelController {
@@ -40,10 +50,14 @@ function makeController(over?: Partial<PanelController>): PanelController {
     loading: false,
     error: null,
     cursor: over?.cursor ?? null,
+    canGoBack: false,
+    canGoForward: false,
     reload: vi.fn(() => Promise.resolve()),
     navigateInto: vi.fn(() => Promise.resolve()),
     navigateUp: vi.fn(() => Promise.resolve()),
     navigateTo: vi.fn(() => Promise.resolve()),
+    navigateBack: vi.fn(() => Promise.resolve()),
+    navigateForward: vi.fn(() => Promise.resolve()),
     setSort: vi.fn(),
     setCursor: vi.fn(),
     toggleSelected: vi.fn(),

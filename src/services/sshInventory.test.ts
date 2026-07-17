@@ -6,9 +6,11 @@ import {
   connect,
   createHost,
   deleteHost,
+  deletePassword,
   editHost,
   listHosts,
   renameHost,
+  setPassword,
 } from "./sshInventory";
 
 const invokeMock = vi.mocked(invoke);
@@ -120,10 +122,15 @@ describe("checkReachability", () => {
 
 describe("connect", () => {
   it("успешное подключение — connected: true, без decision", async () => {
-    invokeMock.mockResolvedValueOnce({ connected: true, hostKeyDecision: null });
+    invokeMock.mockResolvedValueOnce({
+      connected: true,
+      hostKeyDecision: null,
+      needsPassword: false,
+    });
     await expect(connect("web", true)).resolves.toEqual({
       connected: true,
       hostKeyDecision: null,
+      needsPassword: false,
     });
     expect(invokeMock).toHaveBeenCalledWith("ssh_connect", {
       alias: "web",
@@ -135,10 +142,12 @@ describe("connect", () => {
     invokeMock.mockResolvedValueOnce({
       connected: false,
       hostKeyDecision: { decision: "unknown", fingerprint: "SHA256:abc" },
+      needsPassword: false,
     });
     const result = await connect("web", false);
     expect(result.connected).toBe(false);
     expect(result.hostKeyDecision).toEqual({ decision: "unknown", fingerprint: "SHA256:abc" });
+    expect(result.needsPassword).toBe(false);
   });
 
   it("host-key изменился — decision changed", async () => {
@@ -149,6 +158,7 @@ describe("connect", () => {
         fingerprint: "SHA256:def",
         knownKeyType: "ssh-ed25519",
       },
+      needsPassword: false,
     });
     const result = await connect("web", false);
     expect(result.hostKeyDecision).toEqual({
@@ -158,18 +168,63 @@ describe("connect", () => {
     });
   });
 
+  it("аутентификация не удалась — connected: false, needsPassword: true", async () => {
+    invokeMock.mockResolvedValueOnce({
+      connected: false,
+      hostKeyDecision: null,
+      needsPassword: true,
+    });
+    const result = await connect("web", true);
+    expect(result.connected).toBe(false);
+    expect(result.hostKeyDecision).toBeNull();
+    expect(result.needsPassword).toBe(true);
+  });
+
   it("бросает при некорректном формате результата", async () => {
     invokeMock.mockResolvedValueOnce({ connected: "yes" });
     await expect(connect("web", true)).rejects.toThrow("неожиданного формата");
   });
 
+  it("бросает при отсутствии needsPassword", async () => {
+    invokeMock.mockResolvedValueOnce({ connected: true, hostKeyDecision: null });
+    await expect(connect("web", true)).rejects.toThrow("неожиданного формата");
+  });
+
   it("бросает при некорректном hostKeyDecision", async () => {
-    invokeMock.mockResolvedValueOnce({ connected: false, hostKeyDecision: { decision: "weird" } });
+    invokeMock.mockResolvedValueOnce({
+      connected: false,
+      hostKeyDecision: { decision: "weird" },
+      needsPassword: false,
+    });
     await expect(connect("web", false)).rejects.toThrow("неожиданного формата");
   });
 
   it("пробрасывает ошибку backend (напр. хост не найден)", async () => {
     invokeMock.mockRejectedValueOnce(new Error("хост не найден в инвентаре: ghost"));
     await expect(connect("ghost", true)).rejects.toThrow("не найден");
+  });
+});
+
+describe("setPassword", () => {
+  it("передаёт alias и password", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await setPassword("web", "s3cret");
+    expect(invokeMock).toHaveBeenCalledWith("ssh_set_password", {
+      alias: "web",
+      password: "s3cret",
+    });
+  });
+
+  it("пробрасывает ошибку backend (напр. keychain недоступен)", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("ошибка keychain: dbus down"));
+    await expect(setPassword("web", "s3cret")).rejects.toThrow("keychain");
+  });
+});
+
+describe("deletePassword", () => {
+  it("передаёт alias", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await deletePassword("web");
+    expect(invokeMock).toHaveBeenCalledWith("ssh_delete_password", { alias: "web" });
   });
 });
