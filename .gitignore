@@ -3,6 +3,7 @@
 .closecode/
 docs/
 AGENTS.md
+.uploads/
 
 # Node
 node_modules/

@@ -17,8 +17,10 @@ export interface AppShellProps {
 }
 
 /**
- * App-shell: заголовок с кнопкой настроек, двухпанельный менеджер, статус-бар.
- * Стартовый путь панелей — домашняя директория пользователя. Текст — через i18n.
+ * App-shell: заголовок с кнопкой настроек и двухпанельный менеджер. Статус-бар
+ * (сводка активной панели) и строка функциональных клавиш живут внутри
+ * `DualPanelManager` — там доступно состояние активной панели. Стартовый путь
+ * панелей — домашняя директория пользователя. Текст — через i18n.
  */
 export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX.Element {
   const { t } = useSettings();
@@ -64,7 +66,6 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
           <div className={styles.panelBody}>{t("app.status.initializing")}</div>
         )}
       </main>
-      <footer className={styles.statusBar}>{t("app.status.ready")}</footer>
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
     </div>
   );

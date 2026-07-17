@@ -17,6 +17,7 @@ import { targetOf } from "@/types/bookmarks";
 import type { Bookmark } from "@/types/bookmarks";
 import type { SearchHit } from "@/types/search";
 import type { ArchiveSource } from "@/services/archive";
+import type { DiskUsage } from "@/services/fs";
 import type { ConnectResult } from "@/services/sshInventory";
 import type { HostKeyDecision } from "@/types/hostKey";
 import { FilePanel } from "./FilePanel";
@@ -30,6 +31,10 @@ import { PromptDialog } from "./PromptDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { HostKeyPrompt } from "./HostKeyPrompt";
 import { PasswordPrompt } from "./PasswordPrompt";
+import { FunctionKeyBar } from "./FunctionKeyBar";
+import type { FunctionKeyActions } from "./FunctionKeyBar";
+import { StatusBar } from "./StatusBar";
+import { computePanelStats } from "@/lib/panelStats";
 import type { PanelActions } from "./PanelActionsBar";
 import type { ContextMenuItem } from "./ContextMenu";
 import styles from "./DualPanelManager.module.css";
@@ -90,7 +95,14 @@ export interface DualPanelDeps {
    * в {@link FilePanel}). Необязателен: если не задан, директории показывают
    * `<DIR>` как раньше. Вызывается лениво, точечно на видимую директорию.
    */
-  readonly countEntries?: (source: PanelSource, path: string) => Promise<number>;
+   readonly countEntries?: (source: PanelSource, path: string) => Promise<number>;
+  /**
+   * Свободное/общее место ФС источника (показатель в шапке {@link FilePanel}).
+   * Необязателен: если не задан, показатель не отображается. Возвращает `null`,
+   * когда статистика недоступна (Windows-ФС / сервер без `statvfs@openssh.com`)
+   * — тогда показатель тоже скрыт. Вызывается лениво при смене пути/источника.
+   */
+  readonly diskUsage?: (source: PanelSource, path: string) => Promise<DiskUsage | null>;
   /**
    * Подключается (или переиспользует сессию) к SSH-хосту `alias` для смены
    * источника панели через {@link HostSelector}. Двухфазный TOFU-флоу:
@@ -697,6 +709,11 @@ export function DualPanelManager({
         case "selectAll":
           runSelectAll();
           break;
+        case "filter":
+          // Ctrl+F — фокус поля inline-фильтра активной панели (мост через
+          // счётчик-сигнал requestFilterFocus, FilePanel реагирует эффектом).
+          activePanel.requestFilterFocus();
+          break;
       }
     };
     window.addEventListener("keydown", onKey);
@@ -764,6 +781,23 @@ export function DualPanelManager({
   const leftActions = actionsFor("left");
   const rightActions = actionsFor("right");
 
+  // Действия строки функциональных клавиш (F-bar) — «из активной панели»,
+  // переиспользуют те же run*, что и клавиатурные шорткаты (без дублирования
+  // логики). hasTarget завязан на targetsOf() (активная панель).
+  const functionKeyActions: FunctionKeyActions = {
+    onView: () => void runView(),
+    onCopy: () => void runCopyOrMove(false),
+    onMove: () => void runCopyOrMove(true),
+    onMkdir: () => void runMkdir(),
+    onDelete: () => void runDelete(),
+    hasTarget: targetsOf().length > 0,
+  };
+
+  // Сводка активной панели для статус-бара (в стиле Total Commander):
+  // выделено/всего файлов и папок, размер выделенных/всех файлов. Чистое
+  // вычисление из уже существующего состояния панели (computePanelStats).
+  const activeStats = computePanelStats(activePanel.sortedEntries, activePanel.selected);
+
   // Обёртки countDir «из этой панели» — привязывают countEntries к source
   // конкретной панели. undefined, если deps не предоставляет countEntries
   // (тогда FilePanel не считает объекты, директории показывают <DIR>).
@@ -779,6 +813,22 @@ export function DualPanelManager({
   );
   const leftCountDir = countDirFor(left);
   const rightCountDir = countDirFor(right);
+
+  // Обёртки diskUsage «из этой панели» — привязывают загрузчик места к source
+  // конкретной панели. undefined, если deps не предоставляет diskUsage (тогда
+  // FilePanel не показывает индикатор свободного места).
+  const diskUsageFor = useCallback(
+    (panel: PanelController): ((dir: string) => Promise<DiskUsage | null>) | undefined => {
+      const diskUsage = deps.diskUsage;
+      if (diskUsage === undefined) {
+        return undefined;
+      }
+      return (dir: string) => diskUsage(panel.source, dir);
+    },
+    [deps],
+  );
+  const leftDiskUsage = diskUsageFor(left);
+  const rightDiskUsage = diskUsageFor(right);
 
   // Пункты контекстного меню (ПКМ) для записи панели `side`: Переименовать /
   // В корзину / Удалить безвозвратно / Свойства. Клик ПКМ уже выделил ровно
@@ -864,6 +914,7 @@ export function DualPanelManager({
         contextMenuItems={contextMenuItemsFor("left")}
         onSourceChange={(source) => void changeSource("left", source)}
         {...(leftCountDir !== undefined ? { countDir: leftCountDir } : {})}
+        {...(leftDiskUsage !== undefined ? { diskUsage: leftDiskUsage } : {})}
       />
       <FilePanel
         panel={right}
@@ -877,7 +928,14 @@ export function DualPanelManager({
         contextMenuItems={contextMenuItemsFor("right")}
         onSourceChange={(source) => void changeSource("right", source)}
         {...(rightCountDir !== undefined ? { countDir: rightCountDir } : {})}
+        {...(rightDiskUsage !== undefined ? { diskUsage: rightDiskUsage } : {})}
       />
+      <div className={styles.functionKeys}>
+        <FunctionKeyBar actions={functionKeyActions} />
+      </div>
+      <div className={styles.statusBar}>
+        <StatusBar stats={activeStats} />
+      </div>
       {pendingHostKey !== null && (
         <HostKeyPrompt
           host={pendingHostKey.alias}

@@ -1,0 +1,21 @@
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-muted);
+}
+
+.icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Цветной ассет Material Icon Theme (многоцветный, не наследует тему). */
+.img {
+  width: 16px;
+  height: 16px;
+  display: block;
+}

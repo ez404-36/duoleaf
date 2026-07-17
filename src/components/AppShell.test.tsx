@@ -70,11 +70,26 @@ describe("AppShell", () => {
     expect(screen.getByTestId("settings-dialog")).toBeInTheDocument();
   });
 
-  it("локализуется на EN при английской локали", () => {
+  it("локализуется на EN при английской локали (кнопка настроек)", () => {
     renderWithProviders(
       <AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />,
       { locale: "en" },
     );
-    expect(screen.getByText("Ready")).toBeInTheDocument();
+    // Статус-бар «Готово/Ready» из футера убран (Задача B) — статус-бар теперь
+    // живёт в DualPanelManager и показывает сводку активной панели. Локализацию
+    // оболочки проверяем по кнопке настроек.
+    expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
+  });
+
+  it("показывает статус-бар (сводку активной панели) внизу", async () => {
+    renderWithProviders(
+      <AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />,
+      { locale: "en" },
+    );
+    await screen.findByTestId("dual-panel");
+    // Пустая директория → всё нулевое.
+    expect(screen.getByTestId("status-bar")).toHaveTextContent(
+      "files: 0 of 0, folders: 0 of 0",
+    );
   });
 });

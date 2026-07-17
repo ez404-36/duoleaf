@@ -11,6 +11,7 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::core::attrs::AttrChange;
+use crate::core::disk_usage::DiskUsage;
 use crate::core::fileops;
 use crate::core::local_fs;
 use crate::core::sftp_native::entry::FileEntry;
@@ -57,6 +58,14 @@ pub fn fs_local_list(path: String) -> Result<Vec<FileEntry>, String> {
 #[tauri::command]
 pub fn fs_local_count_entries(path: String) -> Result<u64, String> {
     local_fs::count_entries(&PathBuf::from(path)).map_err(|e| e.to_string())
+}
+
+/// Свободное/общее место на локальной ФС, содержащей `path` (показатель в
+/// шапке панели). `Ok(None)` — ФС/платформа не предоставляют статистику
+/// (Windows-деградация); `Err` — реальный сбой (напр. путь не существует).
+#[tauri::command]
+pub fn fs_local_disk_usage(path: String) -> Result<Option<DiskUsage>, String> {
+    local_fs::disk_usage(&PathBuf::from(path)).map_err(|e| e.to_string())
 }
 
 /// Создаёт локальную директорию.
@@ -200,6 +209,24 @@ pub async fn fs_remote_count_entries(
         .await
         .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
     session.sftp().count_entries(&path).await.map_err(|e| e.to_string())
+}
+
+/// Свободное/общее место на remote-ФС, содержащей `path`, через расширение
+/// `statvfs@openssh.com` (показатель в шапке панели). Требует уже открытой
+/// сессии (после `fs_remote_list`). `Ok(None)` — сервер не поддерживает
+/// расширение (деградация); `Err` — реальный сбой запроса/нет сессии.
+#[tauri::command]
+pub async fn fs_remote_disk_usage(
+    state: tauri::State<'_, AppState>,
+    alias: String,
+    path: String,
+) -> Result<Option<DiskUsage>, String> {
+    let session = state
+        .manager
+        .get(&alias)
+        .await
+        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
+    session.sftp().disk_usage(&path).await.map_err(|e| e.to_string())
 }
 
 /// Создаёт remote-директорию.
@@ -517,6 +544,34 @@ mod tests {
     fn local_count_entries_error_maps_to_string() {
         let err = fs_local_count_entries("/nonexistent/duoleaf/xyz".into()).unwrap_err();
         assert!(!err.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_disk_usage_returns_some_on_unix() {
+        let td = TempDir::new("disk-usage-cmd");
+        let usage = fs_local_disk_usage(td.path.to_string_lossy().into_owned())
+            .unwrap()
+            .expect("Unix: statvfs даёт данные");
+        assert!(usage.total_bytes > 0);
+        assert!(usage.free_bytes <= usage.total_bytes);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_disk_usage_error_maps_to_string() {
+        let err = fs_local_disk_usage("/nonexistent/duoleaf/xyz".into()).unwrap_err();
+        assert!(!err.is_empty());
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn local_disk_usage_none_on_non_unix() {
+        let td = TempDir::new("disk-usage-cmd-nonunix");
+        assert_eq!(
+            fs_local_disk_usage(td.path.to_string_lossy().into_owned()).unwrap(),
+            None
+        );
     }
 
     #[test]

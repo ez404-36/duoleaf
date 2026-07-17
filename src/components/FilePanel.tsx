@@ -2,9 +2,10 @@ import type {
   CSSProperties,
   DragEvent as ReactDragEvent,
   JSX,
+  KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
 } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelController } from "@/hooks/usePanel";
 import type { DragEntry, DragPayload } from "@/lib/dragPayload";
@@ -22,6 +23,8 @@ import type { MessageKey } from "@/i18n";
 import type { ListDir } from "@/hooks/usePathSuggestions";
 import type { CountDir } from "@/hooks/useDirCounts";
 import { useDirCounts } from "@/hooks/useDirCounts";
+import type { LoadDiskUsage } from "@/hooks/useDiskUsage";
+import { useDiskUsage } from "@/hooks/useDiskUsage";
 import { ColumnMenu } from "./ColumnMenu";
 import { PathInput } from "./PathInput";
 import { PanelActionsBar } from "./PanelActionsBar";
@@ -29,6 +32,7 @@ import type { PanelActions } from "./PanelActionsBar";
 import { ContextMenu } from "./ContextMenu";
 import type { ContextMenuItem } from "./ContextMenu";
 import { HostSelector } from "./HostSelector";
+import { FileTypeIcon } from "./fileIcon";
 import styles from "./FilePanel.module.css";
 
 /** Объединяет CSS-классы, отбрасывая пустые/undefined. */
@@ -88,7 +92,13 @@ export interface FilePanelProps {
    * Смена источника панели (local ↔ SSH-хост) через хост-селектор,
    * рендерящийся над тулбаром. Если не задан — селектор не отображается.
    */
-  readonly onSourceChange?: (source: PanelSource) => void;
+   readonly onSourceChange?: (source: PanelSource) => void;
+  /**
+   * Загрузчик свободного/общего места ФС источника (показатель в шапке,
+   * привязан к source панели). Если не задан — индикатор не отображается.
+   * Возвращает `null`, когда статистика недоступна (тогда индикатор скрыт).
+   */
+  readonly diskUsage?: LoadDiskUsage;
 }
 
 const COLUMN_LABEL: Record<ColumnKey, MessageKey> = {
@@ -112,7 +122,7 @@ function cellValue(
 ): string {
   switch (col) {
     case "name":
-      return `${isDir ? "/" : ""}${entry.name}`;
+      return entry.name;
     case "size":
       if (isDir && dirItemCount !== undefined) {
         return itemCountLabel(dirItemCount);
@@ -137,6 +147,7 @@ export function FilePanel({
   contextMenuItems,
   countDir,
   onSourceChange,
+  diskUsage,
 }: FilePanelProps): JSX.Element {
   const { t } = useSettings();
   const columns = usePanelColumns(panel.source);
@@ -161,6 +172,36 @@ export function FilePanel({
     : [];
   const dirCounts = useDirCounts(countDir, panel.path, visibleDirNames);
   const itemCountLabel = (count: number): string => t("column.itemCount", { count });
+
+  // Свободное/общее место ФС текущей директории источника (показатель в шапке).
+  // `null` = не задан загрузчик, недоступно или ошибка — индикатор скрыт.
+  const usage = useDiskUsage(diskUsage, panel.path);
+
+  // Поле inline-фильтра: фокусируется по запросу из менеджера (Ctrl+F). Мост
+  // фокуса — через счётчик-сигнал panel.filterFocusRequest (без императивного
+  // ref через границу компонентов): растёт при requestFilterFocus, эффект
+  // реагирует и фокусирует input активной панели.
+  const filterInputRef = useRef<HTMLInputElement>(null);
+  const filterFocusRequest = panel.filterFocusRequest;
+  useEffect(() => {
+    if (filterFocusRequest > 0) {
+      filterInputRef.current?.focus();
+      filterInputRef.current?.select();
+    }
+  }, [filterFocusRequest]);
+
+  // Escape в поле фильтра: очищает фильтр (если непустой) и возвращает фокус
+  // списку. Обрабатывается локально на input, т.к. глобальный keydown-хендлер
+  // менеджера игнорирует editable-таргеты (см. isEditableTarget).
+  const onFilterKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>): void => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      if (panel.filter !== "") {
+        panel.clearFilter();
+      }
+      filterInputRef.current?.blur();
+    }
+  };
 
   const activate = (): void => {
     if (!active) {
@@ -275,9 +316,19 @@ export function FilePanel({
       aria-label={`Панель: ${describeSource(panel.source)}`}
       onClick={activate}
     >
-      {onSourceChange !== undefined && (
+      {(onSourceChange !== undefined || usage !== null) && (
         <div className={styles.sourceBar}>
-          <HostSelector source={panel.source} onSelect={onSourceChange} />
+          {onSourceChange !== undefined && (
+            <HostSelector source={panel.source} onSelect={onSourceChange} />
+          )}
+          {usage !== null && (
+            <span className={styles.diskUsage} data-testid="disk-usage">
+              {t("disk.usage", {
+                free: formatSize(usage.freeBytes, false),
+                total: formatSize(usage.totalBytes, false),
+              })}
+            </span>
+          )}
         </div>
       )}
       <div className={styles.header}>
@@ -289,6 +340,20 @@ export function FilePanel({
           idSuffix={idSuffix ?? panel.source.kind}
         />
         <ColumnMenu config={columns.config} onToggle={columns.toggle} />
+      </div>
+      <div className={styles.filterBar}>
+        <input
+          ref={filterInputRef}
+          type="text"
+          className={styles.filterInput}
+          value={panel.filter}
+          placeholder={t("filter.placeholder")}
+          aria-label={t("filter.label")}
+          data-testid={`panel-filter-${idSuffix ?? panel.source.kind}`}
+          onChange={(e) => panel.setFilter(e.target.value)}
+          onKeyDown={onFilterKeyDown}
+          onClick={(e) => e.stopPropagation()}
+        />
       </div>
       <div className={styles.columns} style={gridStyle}>
         {cols.map((col) => {
@@ -388,23 +453,28 @@ export function FilePanel({
                 onDoubleClick={() => onRowDouble(entry)}
                 onContextMenu={(e) => onRowContextMenu(entry, e)}
               >
-                {cols.map((col) => (
-                  <span
-                    key={col}
-                    className={cx(
-                      col === "name" ? styles.name : styles.mono,
-                      col === "name" && isDir && styles.dirName,
-                    )}
-                  >
-                    {cellValue(
-                      entry,
-                      col,
-                      isDir,
-                      isDir ? dirCounts.get(joinPath(panel.path, entry.name)) : undefined,
-                      itemCountLabel,
-                    )}
-                  </span>
-                ))}
+                {cols.map((col) => {
+                  const value = cellValue(
+                    entry,
+                    col,
+                    isDir,
+                    isDir ? dirCounts.get(joinPath(panel.path, entry.name)) : undefined,
+                    itemCountLabel,
+                  );
+                  if (col === "name") {
+                    return (
+                      <span key={col} className={styles.nameCell}>
+                        <FileTypeIcon entry={entry} />
+                        <span className={cx(styles.name, isDir && styles.dirName)}>{value}</span>
+                      </span>
+                    );
+                  }
+                  return (
+                    <span key={col} className={styles.mono}>
+                      {value}
+                    </span>
+                  );
+                })}
               </li>
             );
           })}

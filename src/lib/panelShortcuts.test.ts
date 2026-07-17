@@ -28,6 +28,17 @@ describe("actionForEvent", () => {
     expect(actionForEvent("a", true, false, true)).toBeNull();
   });
 
+  it("Ctrl+F → filter (не конфликтует с Ctrl+A)", () => {
+    expect(actionForEvent("f", false, false, true)).toBe("filter");
+    expect(actionForEvent("F", false, false, true)).toBe("filter");
+    // Ctrl+A остаётся selectAll — не перехвачен фильтром.
+    expect(actionForEvent("a", false, false, true)).toBe("selectAll");
+    // Без Ctrl — не привязано.
+    expect(actionForEvent("f", false, false, false)).toBeNull();
+    // Ctrl+Alt+F — Alt-ветка, не фильтр.
+    expect(actionForEvent("f", true, false, true)).toBeNull();
+  });
+
   it("Alt+Enter → properties", () => {
     expect(actionForEvent("Enter", true)).toBe("properties");
   });
@@ -77,12 +88,13 @@ describe("requiresTarget", () => {
     expect(requiresTarget("extract")).toBe(true);
   });
 
-  it("mkdir/up/refresh/search/selectAll не требуют цель", () => {
+  it("mkdir/up/refresh/search/selectAll/filter не требуют цель", () => {
     expect(requiresTarget("mkdir")).toBe(false);
     expect(requiresTarget("up")).toBe(false);
     expect(requiresTarget("refresh")).toBe(false);
     expect(requiresTarget("search")).toBe(false);
     expect(requiresTarget("selectAll")).toBe(false);
+    expect(requiresTarget("filter")).toBe(false);
   });
 });
 

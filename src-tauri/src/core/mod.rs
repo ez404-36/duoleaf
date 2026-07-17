@@ -10,6 +10,7 @@
 
 pub mod archive;
 pub mod attrs;
+pub mod disk_usage;
 pub mod fileops;
 pub mod local_fs;
 pub mod search;

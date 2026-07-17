@@ -513,4 +513,146 @@ describe("usePanel", () => {
       expect(result.current.entries).toEqual([file("fresh")]);
     });
   });
+
+  describe("inline-фильтр", () => {
+    it("setFilter сужает sortedEntries по подстроке имени", async () => {
+      const load = makeLoader({
+        "/home": [file("readme.md"), file("index.ts"), file("main.rs")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(3));
+
+      act(() => {
+        result.current.setFilter("ind");
+      });
+      expect(result.current.filter).toBe("ind");
+      expect(result.current.sortedEntries.map((e) => e.name)).toEqual(["index.ts"]);
+    });
+
+    it("пустой фильтр / clearFilter возвращают весь список", async () => {
+      const load = makeLoader({ "/home": [file("a"), file("b")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(2));
+
+      act(() => {
+        result.current.setFilter("a");
+      });
+      expect(result.current.sortedEntries).toHaveLength(1);
+      act(() => {
+        result.current.clearFilter();
+      });
+      expect(result.current.filter).toBe("");
+      expect(result.current.sortedEntries).toHaveLength(2);
+    });
+
+    it("смена директории (navigateTo) сбрасывает фильтр", async () => {
+      const load = makeLoader({
+        "/home": [file("apple"), file("banana")],
+        "/var": [file("cherry")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(2));
+      act(() => {
+        result.current.setFilter("apple");
+      });
+      expect(result.current.sortedEntries).toHaveLength(1);
+
+      await act(async () => {
+        await result.current.navigateTo("/var");
+      });
+      expect(result.current.filter).toBe("");
+      expect(result.current.sortedEntries.map((e) => e.name)).toEqual(["cherry"]);
+    });
+
+    it("navigateInto / navigateUp сбрасывают фильтр", async () => {
+      const load = makeLoader({
+        "/home": [file("sub", "directory"), file("skip")],
+        "/home/sub": [file("inner")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(2));
+      act(() => {
+        result.current.setFilter("sub");
+      });
+      await act(async () => {
+        await result.current.navigateInto(file("sub", "directory"));
+      });
+      expect(result.current.filter).toBe("");
+      await act(async () => {
+        await result.current.navigateUp();
+      });
+      expect(result.current.filter).toBe("");
+    });
+
+    it("navigateBack / navigateForward сбрасывают фильтр", async () => {
+      const load = makeLoader({
+        "/home": [file("a")],
+        "/var": [file("b")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+      await act(async () => {
+        await result.current.navigateTo("/var");
+      });
+      act(() => {
+        result.current.setFilter("b");
+      });
+      await act(async () => {
+        await result.current.navigateBack();
+      });
+      expect(result.current.filter).toBe("");
+      act(() => {
+        result.current.setFilter("x");
+      });
+      await act(async () => {
+        await result.current.navigateForward();
+      });
+      expect(result.current.filter).toBe("");
+    });
+
+    it("reload СОХРАНЯЕТ фильтр (та же директория, не навигация)", async () => {
+      const load = makeLoader({ "/home": [file("keep"), file("drop")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(2));
+      act(() => {
+        result.current.setFilter("keep");
+      });
+      await act(async () => {
+        await result.current.reload();
+      });
+      // reload — обновление текущей директории, а не переход: фильтр остаётся.
+      expect(result.current.filter).toBe("keep");
+      expect(result.current.sortedEntries.map((e) => e.name)).toEqual(["keep"]);
+    });
+
+    it("selectAll с активным фильтром выделяет только отфильтрованное", async () => {
+      const load = makeLoader({
+        "/home": [file("alpha"), file("alto"), file("beta")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(3));
+      act(() => {
+        result.current.setFilter("al");
+      });
+      act(() => {
+        result.current.selectAll();
+      });
+      expect([...result.current.selected].sort()).toEqual(["alpha", "alto"]);
+    });
+
+    it("requestFilterFocus увеличивает счётчик-сигнал", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(1));
+      expect(result.current.filterFocusRequest).toBe(0);
+      act(() => {
+        result.current.requestFilterFocus();
+      });
+      expect(result.current.filterFocusRequest).toBe(1);
+      act(() => {
+        result.current.requestFilterFocus();
+      });
+      expect(result.current.filterFocusRequest).toBe(2);
+    });
+  });
 });

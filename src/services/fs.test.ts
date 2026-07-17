@@ -7,6 +7,7 @@ import {
   countEntries,
   createFile,
   deletePath,
+  diskUsage,
   endpointOf,
   homeDir,
   listDir,
@@ -91,6 +92,43 @@ describe("countEntries", () => {
   it("пробрасывает ошибку backend", async () => {
     invokeMock.mockRejectedValueOnce(new Error("нет доступа"));
     await expect(countEntries(local, "/x")).rejects.toThrow("нет доступа");
+  });
+});
+
+describe("diskUsage", () => {
+  it("local вызывает fs_local_disk_usage и возвращает объект", async () => {
+    invokeMock.mockResolvedValueOnce({ freeBytes: 10, totalBytes: 20 });
+    await expect(diskUsage(local, "/home")).resolves.toEqual({ freeBytes: 10, totalBytes: 20 });
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_disk_usage", { path: "/home" });
+  });
+
+  it("remote вызывает fs_remote_disk_usage", async () => {
+    invokeMock.mockResolvedValueOnce({ freeBytes: 1, totalBytes: 2 });
+    await expect(diskUsage(remote, "/srv")).resolves.toEqual({ freeBytes: 1, totalBytes: 2 });
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_disk_usage", {
+      alias: "web",
+      path: "/srv",
+    });
+  });
+
+  it("null (недоступно/не поддерживается) проходит как null, не бросает", async () => {
+    invokeMock.mockResolvedValueOnce(null);
+    await expect(diskUsage(local, "/x")).resolves.toBeNull();
+  });
+
+  it("бросает при неожиданной форме результата", async () => {
+    invokeMock.mockResolvedValueOnce({ freeBytes: "x", totalBytes: 2 });
+    await expect(diskUsage(local, "/x")).rejects.toThrow("неожиданного формата");
+  });
+
+  it("бросает при отсутствии одного из полей", async () => {
+    invokeMock.mockResolvedValueOnce({ totalBytes: 2 });
+    await expect(diskUsage(local, "/x")).rejects.toThrow("неожиданного формата");
+  });
+
+  it("пробрасывает ошибку backend (напр. нет активной сессии)", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("нет активной сессии для web"));
+    await expect(diskUsage(remote, "/x")).rejects.toThrow("нет активной сессии");
   });
 });
 

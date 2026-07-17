@@ -13,6 +13,7 @@ use std::fmt;
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{FileAttributes, OpenFlags};
 
+use crate::core::disk_usage::DiskUsage;
 use crate::core::ssh_transport::SshConnection;
 
 pub use entry::{is_dot_entry, FileEntry, FileKind};
@@ -109,6 +110,23 @@ impl SftpClient {
             count += 1;
         }
         Ok(count)
+    }
+
+    /// Свободное/общее место на файловой системе сервера, содержащей `path`,
+    /// через расширение `statvfs@openssh.com` (`SSH_FXP_EXTENDED`).
+    ///
+    /// Возвращает `Ok(None)`, если сервер **не** объявил поддержку расширения
+    /// (`russh-sftp` сам проверяет `features.statvfs` в `fs_info`) — тогда
+    /// показатель в UI просто деградирует, а не ошибка. `Ok(Some(..))` —
+    /// когда статистика получена. `Err` — реальный сбой запроса.
+    ///
+    /// # Errors
+    /// [`SftpError::Protocol`] при сбое SFTP-запроса статистики.
+    pub async fn disk_usage(&self, path: &str) -> Result<Option<DiskUsage>, SftpError> {
+        let info = self.session.fs_info(path).await?;
+        Ok(info.map(|stat| {
+            DiskUsage::from_statvfs_parts(stat.fragment_size, stat.blocks, stat.blocks_avail)
+        }))
     }
 
     /// Метаданные файла/директории (follow symlinks).

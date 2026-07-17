@@ -18,7 +18,8 @@ export type PanelAction =
   | "search"
   | "archive"
   | "extract"
-  | "selectAll";
+  | "selectAll"
+  | "filter";
 
 /**
  * Сопоставляет событие клавиатуры с действием TC/ОС:
@@ -27,7 +28,10 @@ export type PanelAction =
  * - Shift+Delete → delete (безвозвратно, минуя корзину — как в проводниках ОС),
  * - Backspace → up, F2 → refresh, Alt+Enter → properties,
  * - Alt+F7 → search, Alt+F5 → archive (упаковка), Alt+F9 → extract (распаковка),
- * - Ctrl+A → selectAll (выделить всё).
+ * - Ctrl+A → selectAll (выделить всё), Ctrl+F → filter (фокус поля inline-фильтра).
+ *
+ * Ctrl+F выбран для фильтра (стандарт «найти»), а не Ctrl+S — последний
+ * перехватывается ОС/браузером как «сохранить».
  *
  * Возвращает `null`, если сочетание не привязано.
  */
@@ -39,6 +43,9 @@ export function actionForEvent(
 ): PanelAction | null {
   if (ctrlKey && !altKey && (key === "a" || key === "A")) {
     return "selectAll";
+  }
+  if (ctrlKey && !altKey && (key === "f" || key === "F")) {
+    return "filter";
   }
   if (altKey && key === "Enter") {
     return "properties";

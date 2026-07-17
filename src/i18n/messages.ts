@@ -22,6 +22,10 @@ export const ru = {
   "app.status.ready": "Готово",
   "app.status.initializing": "Инициализация…",
 
+  // Статус-бар (сводка активной панели)
+  "status.summary":
+    "{selSize} из {totalSize}, файлов: {selFiles} из {totalFiles}, папок: {selDirs} из {totalDirs}",
+
   // Настройки
   "settings.title": "Настройки",
   "settings.open": "Настройки",
@@ -49,6 +53,13 @@ export const ru = {
     "Корзина недоступна на этой платформе/окружении: {message}. Используйте безвозвратное удаление (F8).",
   "panel.empty": "Директория пуста.",
 
+  // Свободное/общее место ФС источника (показатель в шапке панели)
+  "disk.usage": "свободно {free} из {total}",
+
+  // Быстрый inline-фильтр списка (по имени)
+  "filter.placeholder": "Фильтр (по имени)",
+  "filter.label": "Фильтр списка по имени",
+
   // Функциональные кнопки панели
   "actions.back": "Назад",
   "actions.forward": "Вперёд",
@@ -56,6 +67,14 @@ export const ru = {
   "actions.copy": "Копировать в соседнюю панель",
   "actions.delete": "Удалить безвозвратно",
   "actions.rename": "Переименовать",
+
+  // Строка функциональных клавиш (F-bar внизу менеджера).
+  // Клавиша (F3/F5/…) рендерится отдельным badge — переводится только слово действия.
+  "fkeys.view": "Просмотр",
+  "fkeys.copy": "Копировать",
+  "fkeys.move": "Переместить",
+  "fkeys.mkdir": "Новая папка",
+  "fkeys.delete": "Удалить",
 
   // Контекстное меню (ПКМ по записи)
   "contextMenu.rename": "Переименовать",
@@ -174,6 +193,9 @@ export const en: Record<MessageKey, string> = {
   "app.status.ready": "Ready",
   "app.status.initializing": "Initializing…",
 
+  "status.summary":
+    "{selSize} of {totalSize}, files: {selFiles} of {totalFiles}, folders: {selDirs} of {totalDirs}",
+
   "settings.title": "Settings",
   "settings.open": "Settings",
   "settings.language": "Language",
@@ -198,12 +220,23 @@ export const en: Record<MessageKey, string> = {
     "Trash is unavailable on this platform/environment: {message}. Use permanent delete (F8) instead.",
   "panel.empty": "Directory is empty.",
 
+  "disk.usage": "{free} free of {total}",
+
+  "filter.placeholder": "Filter (by name)",
+  "filter.label": "Filter list by name",
+
   "actions.back": "Back",
   "actions.forward": "Forward",
   "actions.mkdir": "New folder",
   "actions.copy": "Copy to the other panel",
   "actions.delete": "Delete permanently",
   "actions.rename": "Rename",
+
+  "fkeys.view": "View",
+  "fkeys.copy": "Copy",
+  "fkeys.move": "Move",
+  "fkeys.mkdir": "New folder",
+  "fkeys.delete": "Delete",
 
   "contextMenu.rename": "Rename",
   "contextMenu.trash": "Move to trash",

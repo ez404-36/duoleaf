@@ -11,6 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::core::disk_usage::DiskUsage;
 use crate::core::sftp_native::entry::{is_dot_entry, FileEntry, FileKind};
 
 /// Ошибка локальной файловой операции.
@@ -157,6 +158,54 @@ pub fn count_entries(path: &Path) -> Result<u64, LocalFsError> {
         count += 1;
     }
     Ok(count)
+}
+
+/// Свободное/общее место на файловой системе, содержащей `path`.
+///
+/// - Unix: через `statvfs(2)` (крейт `nix`) → `Some(DiskUsage)`.
+/// - Не-Unix (Windows): `None` — местная ФС не опрашивается (чистая
+///   деградация, как uid/gid/mode; добавлять winapi-зависимость ради этого
+///   показателя не оправдано). `None` означает «нет данных», НЕ ошибку.
+///
+/// Различие важно: реальный сбой обращения к пути (напр. путь не существует)
+/// возвращается как `Err`, а не маскируется в `None` — вызывающий (UI)
+/// трактует `None` как «показатель недоступен» и просто его скрывает.
+///
+/// # Errors
+/// [`LocalFsError::Io`] при сбое `statvfs` (напр. путь не существует).
+#[cfg(unix)]
+pub fn disk_usage(path: &Path) -> Result<Option<DiskUsage>, LocalFsError> {
+    let stat = nix::sys::statvfs::statvfs(path)
+        .map_err(|e| LocalFsError::Io(std::io::Error::from_raw_os_error(e as i32)))?;
+    // Размер фрагмента × число блоков. Типы `c_ulong`/`fsblkcnt_t` зависят от
+    // платформы (на одних u64, на других u32) — расширяем до u64 обобщённо
+    // (`Into<u64>`-совместимо через промежуточный u128-фолбэк не нужен, т.к.
+    // все они беззнаковые ≤ u64). Насыщение недостижимо для реальных значений,
+    // но try_from унифицирует ветки платформ без `as`-каста.
+    let frag = widen_u64(stat.fragment_size());
+    let blocks = widen_u64(stat.blocks());
+    let avail = widen_u64(stat.blocks_available());
+    Ok(Some(DiskUsage::from_statvfs_parts(frag, blocks, avail)))
+}
+
+/// Расширяет беззнаковое целое `statvfs` до `u64`, независимо от того, какой
+/// шириной (`u32`/`u64`) `c_ulong`/`fsblkcnt_t` определены на данной платформе.
+/// `TryInto` покрывает оба случая одним выражением (для u64→u64 — тождество,
+/// для u32→u64 — расширение); ошибка недостижима для беззнаковых ≤ u64, но
+/// на неё насыщаем до `u64::MAX` вместо паники.
+#[cfg(unix)]
+fn widen_u64<T: TryInto<u64>>(v: T) -> u64 {
+    v.try_into().unwrap_or(u64::MAX)
+}
+
+/// Свободное/общее место на файловой системе (не-Unix): деградация в `None`.
+///
+/// # Errors
+/// Не возвращает ошибок на не-Unix (сигнатура унифицирована с Unix-веткой).
+#[cfg(not(unix))]
+pub fn disk_usage(_path: &Path) -> Result<Option<DiskUsage>, LocalFsError> {
+    // Windows: местная ФС не опрашивается — показатель деградирует (None).
+    Ok(None)
 }
 
 /// Метаданные одной записи (следует по симлинкам).
@@ -360,6 +409,34 @@ mod tests {
     fn count_entries_empty_dir_is_zero() {
         let td = TempDir::new("count-empty");
         assert_eq!(count_entries(&td.path).unwrap(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn disk_usage_reports_some_on_existing_dir() {
+        let td = TempDir::new("disk-usage");
+        let usage = disk_usage(&td.path).unwrap().expect("Unix: statvfs даёт данные");
+        assert!(usage.total_bytes > 0, "общий размер ФС должен быть > 0");
+        assert!(
+            usage.free_bytes <= usage.total_bytes,
+            "свободно не может превышать общий размер"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn disk_usage_missing_path_is_err_not_none() {
+        // Реальная ошибка (путь не существует) должна быть Err, а не None:
+        // None зарезервировано за «ФС не поддерживает» (не Unix-случай здесь).
+        let missing = std::env::temp_dir().join("duoleaf-disk-usage-missing-xyz-123");
+        assert!(matches!(disk_usage(&missing), Err(LocalFsError::Io(_))));
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn disk_usage_degrades_to_none_on_non_unix() {
+        let td = TempDir::new("disk-usage-nonunix");
+        assert_eq!(disk_usage(&td.path).unwrap(), None);
     }
 
     #[test]

@@ -205,6 +205,26 @@ describe("DualPanelManager", () => {
     expect(deps.deletePath).toHaveBeenCalledWith({ kind: "local" }, "/home/dir", true);
   });
 
+  it("Ctrl+F фокусирует поле фильтра активной панели", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    const leftFilter = screen.getByTestId("panel-filter-left");
+    expect(leftFilter).not.toHaveFocus();
+    await user.keyboard("{Control>}f{/Control}");
+    await waitFor(() => expect(leftFilter).toHaveFocus());
+  });
+
+  it("Ctrl+F фокусирует поле фильтра правой панели, когда она активна", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    // Активируем правую панель кликом, затем Ctrl+F.
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[1]!);
+    await user.keyboard("{Control>}f{/Control}");
+    await waitFor(() => expect(screen.getByTestId("panel-filter-right")).toHaveFocus());
+  });
+
   it("F5 копирует выделенное в другую панель", async () => {
     const user = userEvent.setup();
     const deps = makeDeps();
@@ -1278,5 +1298,131 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     );
     // Левая панель осталась local.
     expect(screen.getAllByTestId("host-selector-trigger")[0]!).toHaveTextContent("Локальная ФС");
+  });
+});
+
+describe("DualPanelManager — строка функциональных клавиш (F-bar)", () => {
+  it("рендерит F-bar внизу менеджера", async () => {
+    await renderReady(makeDeps());
+    expect(screen.getByTestId("function-key-bar")).toBeInTheDocument();
+    expect(screen.getByTestId("fkey-copy")).toBeInTheDocument();
+  });
+
+  it("клик по F5 копирует цель активной (левой) панели в правую (move=false) + reload правой", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!); // выделяем в левой
+    (deps.loadDir as ReturnType<typeof vi.fn>).mockClear();
+    await user.click(screen.getByTestId("fkey-copy"));
+    await waitFor(() =>
+      expect(deps.copyEntries).toHaveBeenCalledWith(
+        { kind: "local" },
+        { kind: "local" },
+        "/home",
+        "/home",
+        expect.arrayContaining([expect.objectContaining({ name: "a.txt" })]),
+        false,
+      ),
+    );
+    // Приёмник (правая) перезагружается после копирования.
+    await waitFor(() => expect(deps.loadDir).toHaveBeenCalled());
+  });
+
+  it("клик по F6 перемещает (move=true)", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.click(screen.getByTestId("fkey-move"));
+    await waitFor(() => expect(deps.copyEntries).toHaveBeenCalled());
+    const call = vi.mocked(deps.copyEntries).mock.calls[0]!;
+    expect(call[5]).toBe(true);
+  });
+
+  it("клик по F7 создаёт директорию через prompt", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    await user.click(screen.getByTestId("fkey-mkdir"));
+    await waitFor(() =>
+      expect(deps.makeDir).toHaveBeenCalledWith({ kind: "local" }, "/home/newdir"),
+    );
+  });
+
+  it("клик по F8 удаляет выделенное после подтверждения", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.click(screen.getByTestId("fkey-delete"));
+    await waitFor(() =>
+      expect(deps.deletePath).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt", false),
+    );
+  });
+
+  it("клик по F3 открывает просмотрщик для выделенного файла", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.click(screen.getByTestId("fkey-view"));
+    expect(await screen.findByTestId("file-viewer")).toBeInTheDocument();
+  });
+
+  it("без цели view/copy/move/delete отключены, mkdir доступна", async () => {
+    await renderReady(makeDeps());
+    // Ничего не выделено, курсора нет → hasTarget=false.
+    expect(screen.getByTestId("fkey-view")).toBeDisabled();
+    expect(screen.getByTestId("fkey-copy")).toBeDisabled();
+    expect(screen.getByTestId("fkey-move")).toBeDisabled();
+    expect(screen.getByTestId("fkey-delete")).toBeDisabled();
+    expect(screen.getByTestId("fkey-mkdir")).toBeEnabled();
+  });
+});
+
+describe("DualPanelManager — статус-бар (сводка активной панели)", () => {
+  it("рендерит статус-бар внизу менеджера", async () => {
+    await renderReady(makeDeps());
+    expect(screen.getByTestId("status-bar")).toBeInTheDocument();
+  });
+
+  it("без выделения показывает итоги активной панели (1 файл, 1 папка)", async () => {
+    // makeDeps().loadDir → [a.txt (file, size 10), dir (directory)].
+    await renderReady(makeDeps());
+    // Активна левая панель по умолчанию. Ничего не выделено.
+    expect(screen.getByTestId("status-bar")).toHaveTextContent(
+      "0 Б из 10 Б, файлов: 0 из 1, папок: 0 из 1",
+    );
+  });
+
+  it("выделение файла в активной панели отражается в статус-баре", async () => {
+    const user = userEvent.setup();
+    await renderReady(makeDeps());
+    // Клик по a.txt в левой (активной) панели.
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await waitFor(() =>
+      expect(screen.getByTestId("status-bar")).toHaveTextContent(
+        "10 Б из 10 Б, файлов: 1 из 1, папок: 0 из 1",
+      ),
+    );
+  });
+
+  it("переключение активной панели меняет статистику на её выделение", async () => {
+    const user = userEvent.setup();
+    await renderReady(makeDeps());
+    const fileRows = screen.getAllByTestId("panel-row-a.txt");
+    // Выделяем в левой панели.
+    await user.click(fileRows[0]!);
+    await waitFor(() =>
+      expect(screen.getByTestId("status-bar")).toHaveTextContent("файлов: 1 из 1"),
+    );
+    // Кликаем строку правой панели → активной становится правая (её выделение).
+    await user.click(fileRows[1]!);
+    await waitFor(() =>
+      expect(screen.getByTestId("status-bar")).toHaveTextContent(
+        "10 Б из 10 Б, файлов: 1 из 1, папок: 0 из 1",
+      ),
+    );
   });
 });

@@ -1,7 +1,7 @@
 .manager {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto 1fr auto auto;
   gap: 1px;
   height: 100%;
   min-height: 0;
@@ -9,5 +9,13 @@
 }
 
 .bookmarks {
+  grid-column: 1 / -1;
+}
+
+.functionKeys {
+  grid-column: 1 / -1;
+}
+
+.statusBar {
   grid-column: 1 / -1;
 }

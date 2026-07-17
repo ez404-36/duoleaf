@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FileEntry } from "@/types/sftp";
 import {
+  filterEntries,
   formatMtime,
   formatPermissions,
   formatSize,
@@ -99,6 +100,46 @@ describe("sortEntries", () => {
     const b = entry("b", "file", 0, 5);
     const sorted = sortEntries([b, a], { key: "mtime", dir: "asc" });
     expect(sorted.map((e) => e.name)).toEqual(["a", "b"]);
+  });
+});
+
+describe("filterEntries", () => {
+  it("матчит подстроку в начале/середине/конце имени", () => {
+    const list = [entry("readme.md", "file"), entry("index.ts", "file"), entry("main.rs", "file")];
+    expect(filterEntries(list, "read").map((e) => e.name)).toEqual(["readme.md"]);
+    expect(filterEntries(list, "dex").map((e) => e.name)).toEqual(["index.ts"]);
+    expect(filterEntries(list, ".rs").map((e) => e.name)).toEqual(["main.rs"]);
+  });
+
+  it("регистронезависим", () => {
+    const list = [entry("ReadMe", "file"), entry("Other", "file")];
+    expect(filterEntries(list, "readme").map((e) => e.name)).toEqual(["ReadMe"]);
+    expect(filterEntries(list, "OTHER").map((e) => e.name)).toEqual(["Other"]);
+  });
+
+  it("пустой/пробельный query возвращает весь список в том же порядке", () => {
+    const list = [entry("c", "file"), entry("a", "directory"), entry("b", "file")];
+    expect(filterEntries(list, "").map((e) => e.name)).toEqual(["c", "a", "b"]);
+    expect(filterEntries(list, "   ").map((e) => e.name)).toEqual(["c", "a", "b"]);
+  });
+
+  it("нет совпадений → пустой массив", () => {
+    const list = [entry("a", "file"), entry("b", "file")];
+    expect(filterEntries(list, "zzz")).toEqual([]);
+  });
+
+  it("трактует спецсимволы как литералы, а не regex", () => {
+    const list = [entry("a.txt", "file"), entry("axtxt", "file"), entry("data*", "file")];
+    // Точка — литерал: ".txt" не матчит "axtxt" (где вместо точки — 'x').
+    expect(filterEntries(list, ".txt").map((e) => e.name)).toEqual(["a.txt"]);
+    // Звёздочка — литерал, а не «любой символ».
+    expect(filterEntries(list, "*").map((e) => e.name)).toEqual(["data*"]);
+  });
+
+  it("не мутирует исходный массив", () => {
+    const list = [entry("a", "file"), entry("b", "file")];
+    filterEntries(list, "a");
+    expect(list.map((e) => e.name)).toEqual(["a", "b"]);
   });
 });
 

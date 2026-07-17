@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import type { SortKey, SortState } from "@/lib/fileSort";
-import { sortEntries, toggleSort } from "@/lib/fileSort";
+import { filterEntries, sortEntries, toggleSort } from "@/lib/fileSort";
 import { isRoot, joinPath, parentPath } from "@/lib/fsPath";
 
 /** Функция загрузки листинга директории (инъекция). */
@@ -17,12 +17,26 @@ export interface PanelController {
   readonly source: PanelSource;
   readonly path: string;
   readonly entries: FileEntry[];
+  /**
+   * Записи текущей директории после применения inline-фильтра ({@link filter})
+   * и сортировки: `sort(filter(entries))`. Фильтр применяется до сортировки,
+   * поэтому все производные (статус-бар, счётчики объектов, выделение,
+   * рендер списка, DnD) честно отражают отфильтрованный вид.
+   */
   readonly sortedEntries: FileEntry[];
   readonly sort: SortState;
   readonly selected: ReadonlySet<string>;
   readonly loading: boolean;
   readonly error: string | null;
   readonly cursor: string | null;
+  /** Текущая строка inline-фильтра списка (по подстроке имени). Пустая = без фильтра. */
+  readonly filter: string;
+  /**
+   * Счётчик запросов на фокус поля фильтра. Растёт при каждом
+   * {@link requestFilterFocus}; `FilePanel` реагирует на изменение, фокусируя
+   * input (мост фокуса без императивных ref через границы компонентов).
+   */
+  readonly filterFocusRequest: number;
   /** Есть ли директория, в которую можно вернуться (история навигации назад). */
   readonly canGoBack: boolean;
   /** Есть ли директория, в которую можно перейти вперёд (после `navigateBack`). */
@@ -37,6 +51,12 @@ export interface PanelController {
   navigateForward: () => Promise<void>;
   setSort: (key: SortKey) => void;
   setCursor: (name: string | null) => void;
+  /** Задаёт строку inline-фильтра списка (сужает {@link sortedEntries}). */
+  setFilter: (value: string) => void;
+  /** Сбрасывает inline-фильтр (эквивалент `setFilter("")`). */
+  clearFilter: () => void;
+  /** Запрашивает фокус поля фильтра активной панели (инкремент счётчика-сигнала). */
+  requestFilterFocus: () => void;
   /** Toggle одного имени (Ctrl+клик — выделение по одному, не трогая остальные). */
   toggleSelected: (name: string) => void;
   /** Заменяет выделение единственной записью (обычный клик без модификаторов). */
@@ -78,6 +98,12 @@ export function usePanel(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
+  // Inline-фильтр списка (по подстроке имени). Сбрасывается при смене
+  // директории (навигация), но сохраняется при reload (F2) — см. ниже.
+  const [filter, setFilterState] = useState("");
+  // Счётчик-сигнал запроса фокуса поля фильтра (FilePanel фокусирует input при
+  // изменении). Мост фокуса через границу компонентов без императивного ref.
+  const [filterFocusRequest, setFilterFocusRequest] = useState(0);
   /** Якорь для Shift-диапазона (последняя точка одиночного выбора). */
   const anchorRef = useRef<string | null>(null);
   /**
@@ -135,6 +161,7 @@ export function usePanel(
     let cancelled = false;
     setBackStack([]);
     setForwardStack([]);
+    setFilterState(""); // новый источник — новый контекст, фильтр сбрасывается
     if (resolveInitialPath === undefined) {
       void loadPath(initialPath);
     } else {
@@ -172,6 +199,10 @@ export function usePanel(
       }
       setBackStack((cur) => [...cur, from]);
       setForwardStack([]);
+      // Смена директории сбрасывает фильтр (как в TC/проводниках). Сброс —
+      // на границе смены директории (навигация), а не в общем loadPath,
+      // чтобы reload (F2) сохранял активный фильтр.
+      setFilterState("");
       await loadPath(target);
     },
     [loadPath],
@@ -203,6 +234,7 @@ export function usePanel(
     }
     setBackStack((cur) => cur.slice(0, -1));
     setForwardStack((cur) => [...cur, pathRef.current]);
+    setFilterState(""); // смена директории — сброс фильтра
     await loadPath(prev);
   }, [backStack, loadPath]);
 
@@ -213,6 +245,7 @@ export function usePanel(
     }
     setForwardStack((cur) => cur.slice(0, -1));
     setBackStack((cur) => [...cur, pathRef.current]);
+    setFilterState(""); // смена директории — сброс фильтра
     await loadPath(next);
   }, [forwardStack, loadPath]);
 
@@ -247,7 +280,13 @@ export function usePanel(
     anchorRef.current = null;
   }, []);
 
-  const sortedEntries = useMemo(() => sortEntries(entries, sort), [entries, sort]);
+  // sort(filter(entries)): фильтр применяется до сортировки. Все потребители
+  // sortedEntries (статус-бар, счётчики, выделение, рендер, DnD) видят один и
+  // тот же отфильтрованный список — единый источник истины для «видимого».
+  const sortedEntries = useMemo(
+    () => sortEntries(filterEntries(entries, filter), sort),
+    [entries, filter, sort],
+  );
 
   // Shift+клик: диапазон от якоря до `name` в порядке отображения
   // (sortedEntries). Если якоря ещё нет (первый клик — сразу Shift), диапазон
@@ -285,6 +324,10 @@ export function usePanel(
     [entries, selected],
   );
 
+  const setFilter = useCallback((value: string) => setFilterState(value), []);
+  const clearFilter = useCallback(() => setFilterState(""), []);
+  const requestFilterFocus = useCallback(() => setFilterFocusRequest((n) => n + 1), []);
+
   return {
     source,
     path,
@@ -295,6 +338,8 @@ export function usePanel(
     loading,
     error,
     cursor,
+    filter,
+    filterFocusRequest,
     canGoBack: backStack.length > 0,
     canGoForward: forwardStack.length > 0,
     reload,
@@ -305,6 +350,9 @@ export function usePanel(
     navigateForward,
     setSort,
     setCursor,
+    setFilter,
+    clearFilter,
+    requestFilterFocus,
     toggleSelected,
     selectOnly,
     selectRange,

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelController } from "@/hooks/usePanel";
@@ -33,6 +33,8 @@ function makeController(overrides?: Partial<PanelController>): PanelController {
     loading: false,
     error: overrides?.error ?? null,
     cursor: overrides?.cursor ?? null,
+    filter: overrides?.filter ?? "",
+    filterFocusRequest: overrides?.filterFocusRequest ?? 0,
     canGoBack: false,
     canGoForward: false,
     reload: vi.fn(() => Promise.resolve()),
@@ -43,6 +45,9 @@ function makeController(overrides?: Partial<PanelController>): PanelController {
     navigateForward: vi.fn(() => Promise.resolve()),
     setSort: vi.fn(),
     setCursor: vi.fn(),
+    setFilter: vi.fn(),
+    clearFilter: vi.fn(),
+    requestFilterFocus: vi.fn(),
     toggleSelected: vi.fn(),
     selectOnly: vi.fn(),
     selectRange: vi.fn(),
@@ -69,6 +74,41 @@ describe("FilePanel", () => {
     renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />);
     expect(screen.getByText("1 Кб")).toBeInTheDocument();
     expect(screen.getAllByText("rw-r--r--").length).toBeGreaterThan(0);
+  });
+
+  it("рендерит kind-фолбэк иконку для записей без известного расширения", () => {
+    // Имена без расширения (и не спец-имена) → монохромный kind-фолбэк.
+    const entries = [
+      file("noext", "file"),
+      file("dir", "directory"),
+      file("link", "symlink"),
+      file("sock", "other"),
+    ];
+    renderWithProviders(
+      <FilePanel panel={makeController({ entries })} active onActivate={vi.fn()} />,
+    );
+    expect(screen.getByTestId("file-icon-file")).toBeInTheDocument();
+    expect(screen.getByTestId("file-icon-directory")).toBeInTheDocument();
+    expect(screen.getByTestId("file-icon-symlink")).toBeInTheDocument();
+    expect(screen.getByTestId("file-icon-other")).toBeInTheDocument();
+  });
+
+  it("рендерит цветную иконку по расширению; файл без расширения — фолбэк", () => {
+    const entries = [file("main.ts", "file"), file("plain", "file")];
+    renderWithProviders(
+      <FilePanel panel={makeController({ entries })} active onActivate={vi.fn()} />,
+    );
+    // main.ts → цветной ассет (typescript); plain → монохромный фолбэк file.
+    expect(screen.getByTestId("file-icon-ext-typescript")).toBeInTheDocument();
+    expect(screen.getByTestId("file-icon-file")).toBeInTheDocument();
+  });
+
+  it("имя директории рендерится без префикса «/» (иконка заменила его)", () => {
+    renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />);
+    const dirRow = screen.getByTestId("panel-row-dir");
+    // Имя присутствует, но без ведущего слэша (иконка заменила текстовый префикс).
+    expect(dirRow).toHaveTextContent("dir");
+    expect(dirRow.textContent?.includes("/dir")).toBe(false);
   });
 
   it("директория показывает <DIR>, если countDir не задан", () => {
@@ -319,5 +359,117 @@ describe("FilePanel", () => {
     expect(screen.getByTestId("context-menu")).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+  });
+
+  describe("индикатор свободного места", () => {
+    it("показывает «свободно X из Y», когда diskUsage вернул данные (RU)", async () => {
+      const diskUsage = vi.fn(() => Promise.resolve({ freeBytes: 10240, totalBytes: 20480 }));
+      renderWithProviders(
+        <FilePanel panel={makeController()} active onActivate={vi.fn()} diskUsage={diskUsage} />,
+      );
+      const el = await screen.findByTestId("disk-usage");
+      expect(el).toHaveTextContent("свободно 10 Кб из 20 Кб");
+      expect(diskUsage).toHaveBeenCalledWith("/home");
+    });
+
+    it("локализует метку (EN)", async () => {
+      const diskUsage = vi.fn(() => Promise.resolve({ freeBytes: 10240, totalBytes: 20480 }));
+      renderWithProviders(
+        <FilePanel panel={makeController()} active onActivate={vi.fn()} diskUsage={diskUsage} />,
+        { locale: "en" },
+      );
+      // formatSize не локализует единицы (всегда «Кб»); локализуется только шаблон.
+      const el = await screen.findByTestId("disk-usage");
+      expect(el).toHaveTextContent("10 Кб free of 20 Кб");
+    });
+
+    it("не рендерит индикатор, когда diskUsage вернул null", async () => {
+      const diskUsage = vi.fn(() => Promise.resolve(null));
+      renderWithProviders(
+        <FilePanel panel={makeController()} active onActivate={vi.fn()} diskUsage={diskUsage} />,
+      );
+      await waitFor(() => expect(diskUsage).toHaveBeenCalled());
+      expect(screen.queryByTestId("disk-usage")).not.toBeInTheDocument();
+    });
+
+    it("не рендерит индикатор без пропа diskUsage", () => {
+      renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />);
+      expect(screen.queryByTestId("disk-usage")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("inline-фильтр", () => {
+    it("рендерит поле фильтра", () => {
+      renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />);
+      expect(screen.getByTestId("panel-filter-local")).toBeInTheDocument();
+    });
+
+    it("набор в поле фильтра вызывает setFilter", async () => {
+      const setFilter = vi.fn();
+      renderWithProviders(
+        <FilePanel panel={makeController({ setFilter })} active onActivate={vi.fn()} />,
+      );
+      const input = screen.getByTestId("panel-filter-local");
+      await userEvent.type(input, "z");
+      expect(setFilter).toHaveBeenCalledWith("z");
+    });
+
+    it("отфильтрованный sortedEntries сужает видимые строки, поле показывает значение", () => {
+      const entries = [file("apple"), file("banana")];
+      renderWithProviders(
+        <FilePanel
+          panel={makeController({ entries, sortedEntries: [file("apple")], filter: "app" })}
+          active
+          onActivate={vi.fn()}
+        />,
+      );
+      expect(screen.getByTestId("panel-filter-local")).toHaveValue("app");
+      expect(screen.getByTestId("panel-row-apple")).toBeInTheDocument();
+      expect(screen.queryByTestId("panel-row-banana")).not.toBeInTheDocument();
+    });
+
+    it("Escape в поле фильтра очищает фильтр", () => {
+      const clearFilter = vi.fn();
+      renderWithProviders(
+        <FilePanel
+          panel={makeController({ filter: "app", clearFilter })}
+          active
+          onActivate={vi.fn()}
+        />,
+      );
+      const input = screen.getByTestId("panel-filter-local");
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(clearFilter).toHaveBeenCalled();
+    });
+
+    it("Escape при пустом фильтре не зовёт clearFilter (просто blur)", () => {
+      const clearFilter = vi.fn();
+      renderWithProviders(
+        <FilePanel panel={makeController({ filter: "", clearFilter })} active onActivate={vi.fn()} />,
+      );
+      const input = screen.getByTestId("panel-filter-local");
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(clearFilter).not.toHaveBeenCalled();
+    });
+
+    it("фокусирует поле при росте filterFocusRequest", () => {
+      const { rerender } = renderWithProviders(
+        <FilePanel
+          panel={makeController({ filterFocusRequest: 0 })}
+          active
+          onActivate={vi.fn()}
+        />,
+      );
+      const input = screen.getByTestId("panel-filter-local");
+      expect(input).not.toHaveFocus();
+      rerender(
+        <FilePanel
+          panel={makeController({ filterFocusRequest: 1 })}
+          active
+          onActivate={vi.fn()}
+        />,
+      );
+      expect(input).toHaveFocus();
+    });
   });
 });

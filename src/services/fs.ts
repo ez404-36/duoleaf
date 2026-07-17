@@ -124,6 +124,44 @@ export async function viewLocalFile(path: string): Promise<ViewContent> {
   return result;
 }
 
+/** Свободное/общее место на файловой системе источника панели (в байтах). */
+export interface DiskUsage {
+  readonly freeBytes: number;
+  readonly totalBytes: number;
+}
+
+/** Type guard: провалидированный {@link DiskUsage} из invoke (граница). */
+function isDiskUsage(value: unknown): value is DiskUsage {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return typeof v.freeBytes === "number" && typeof v.totalBytes === "number";
+}
+
+/**
+ * Свободное/общее место ФС, содержащей `path`, для источника панели.
+ *
+ * Backend возвращает `null`, когда статистика недоступна (Windows-ФС;
+ * remote-сервер без `statvfs@openssh.com`) — это **легитимный** результат
+ * (показатель деградирует), а НЕ ошибка. Возвращаем `null` как есть. Любая
+ * иная неожиданная форма ответа — бросаем (валидация на границе, как в
+ * {@link listDir}).
+ */
+export async function diskUsage(source: PanelSource, path: string): Promise<DiskUsage | null> {
+  const result =
+    source.kind === "local"
+      ? await invoke("fs_local_disk_usage", { path })
+      : await invoke("fs_remote_disk_usage", { alias: source.alias, path });
+  if (result === null) {
+    return null;
+  }
+  if (!isDiskUsage(result)) {
+    throw new Error("disk_usage вернул данные неожиданного формата");
+  }
+  return result;
+}
+
 /** Домашняя директория (стартовый путь панели). */
 export async function homeDir(): Promise<string | null> {
   const result = await invoke("fs_home_dir");

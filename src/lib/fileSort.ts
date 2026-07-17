@@ -51,6 +51,21 @@ export function sortEntries(entries: readonly FileEntry[], sort: SortState): Fil
   return copy;
 }
 
+/**
+ * Фильтрует записи по подстроке имени (регистронезависимо, как литерал — не
+ * regex). Пустой/пробельный `query` возвращает исходный массив без изменений
+ * (тот же порядок). Используется inline-фильтром панели: применяется к
+ * `entries` до сортировки, поэтому все производные (статус-бар, счётчики,
+ * выделение) честно учитывают отфильтрованный вид.
+ */
+export function filterEntries(entries: readonly FileEntry[], query: string): FileEntry[] {
+  const needle = query.trim().toLocaleLowerCase();
+  if (needle === "") {
+    return [...entries];
+  }
+  return entries.filter((e) => e.name.toLocaleLowerCase().includes(needle));
+}
+
 /** Переключает направление сортировки для того же ключа или задаёт новый ключ (asc). */
 export function toggleSort(current: SortState, key: SortKey): SortState {
   if (current.key === key) {
