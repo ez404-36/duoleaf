@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionForEvent, requiresTarget } from "./panelShortcuts";
+import { actionForEvent, isEditableTarget, requiresTarget } from "./panelShortcuts";
 
 describe("actionForEvent", () => {
   it("сопоставляет функциональные клавиши TC", () => {
@@ -8,9 +8,24 @@ describe("actionForEvent", () => {
     expect(actionForEvent("F6", false)).toBe("move");
     expect(actionForEvent("F7", false)).toBe("mkdir");
     expect(actionForEvent("F8", false)).toBe("delete");
-    expect(actionForEvent("Delete", false)).toBe("delete");
+    expect(actionForEvent("Delete", false)).toBe("trash");
     expect(actionForEvent("Backspace", false)).toBe("up");
     expect(actionForEvent("F2", false)).toBe("refresh");
+  });
+
+  it("Shift+Delete → delete (безвозвратно, минуя корзину)", () => {
+    expect(actionForEvent("Delete", false, true)).toBe("delete");
+    // Обычный Delete без Shift — в корзину.
+    expect(actionForEvent("Delete", false, false)).toBe("trash");
+  });
+
+  it("Ctrl+A → selectAll", () => {
+    expect(actionForEvent("a", false, false, true)).toBe("selectAll");
+    expect(actionForEvent("A", false, false, true)).toBe("selectAll");
+    // Без Ctrl — не привязано.
+    expect(actionForEvent("a", false, false, false)).toBeNull();
+    // Ctrl+Alt+A — не должно срабатывать как selectAll (Alt-ветка).
+    expect(actionForEvent("a", true, false, true)).toBeNull();
   });
 
   it("Alt+Enter → properties", () => {
@@ -32,6 +47,13 @@ describe("actionForEvent", () => {
     expect(actionForEvent("F9", false)).toBeNull();
   });
 
+  it("Shift+F6 → rename, F6 без Shift → move", () => {
+    expect(actionForEvent("F6", false, true)).toBe("rename");
+    expect(actionForEvent("F6", false, false)).toBe("move");
+    // Shift без F6 не влияет на прочие клавиши.
+    expect(actionForEvent("F5", false, true)).toBe("copy");
+  });
+
   it("Enter без Alt не привязан", () => {
     expect(actionForEvent("Enter", false)).toBeNull();
   });
@@ -43,20 +65,46 @@ describe("actionForEvent", () => {
 });
 
 describe("requiresTarget", () => {
-  it("view/copy/move/delete/properties/archive/extract требуют цель", () => {
+  it("view/copy/move/delete/trash/rename/properties/archive/extract требуют цель", () => {
     expect(requiresTarget("view")).toBe(true);
     expect(requiresTarget("copy")).toBe(true);
     expect(requiresTarget("move")).toBe(true);
     expect(requiresTarget("delete")).toBe(true);
+    expect(requiresTarget("trash")).toBe(true);
+    expect(requiresTarget("rename")).toBe(true);
     expect(requiresTarget("properties")).toBe(true);
     expect(requiresTarget("archive")).toBe(true);
     expect(requiresTarget("extract")).toBe(true);
   });
 
-  it("mkdir/up/refresh/search не требуют цель", () => {
+  it("mkdir/up/refresh/search/selectAll не требуют цель", () => {
     expect(requiresTarget("mkdir")).toBe(false);
     expect(requiresTarget("up")).toBe(false);
     expect(requiresTarget("refresh")).toBe(false);
     expect(requiresTarget("search")).toBe(false);
+    expect(requiresTarget("selectAll")).toBe(false);
+  });
+});
+
+describe("isEditableTarget", () => {
+  it("input/textarea/select — редактируемые", () => {
+    expect(isEditableTarget(document.createElement("input"))).toBe(true);
+    expect(isEditableTarget(document.createElement("textarea"))).toBe(true);
+    expect(isEditableTarget(document.createElement("select"))).toBe(true);
+  });
+
+  it("contenteditable — редактируемый", () => {
+    // jsdom не вычисляет `isContentEditable` из атрибута, поэтому задаём флаг
+    // напрямую (в реальном браузере он выставляется движком). Проверяем именно
+    // ветку `isContentEditable === true`.
+    const div = document.createElement("div");
+    Object.defineProperty(div, "isContentEditable", { value: true });
+    expect(isEditableTarget(div)).toBe(true);
+  });
+
+  it("обычные элементы и null — не редактируемые", () => {
+    expect(isEditableTarget(document.createElement("div"))).toBe(false);
+    expect(isEditableTarget(document.createElement("button"))).toBe(false);
+    expect(isEditableTarget(null)).toBe(false);
   });
 });

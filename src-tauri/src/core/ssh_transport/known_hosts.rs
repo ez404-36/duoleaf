@@ -78,8 +78,12 @@ impl KnownHostsEntry {
 }
 
 /// Решение о доверии host-key.
+///
+/// `rename_all_fields = "camelCase"` — поля структурных вариантов (напр.
+/// `known_key_type`) сериализуются в camelCase, как того ожидает зеркальный
+/// TS-тип `HostKeyDecision` (`src/types/hostKey.ts`, поле `knownKeyType`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "decision", rename_all = "kebab-case")]
+#[serde(tag = "decision", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum HostKeyDecision {
     /// Ключ известен и совпадает — можно подключаться без вопросов.
     Trusted,
@@ -445,5 +449,31 @@ mod tests {
         .unwrap();
         assert!(unknown.contains(r#""decision":"unknown""#));
         assert!(unknown.contains(r#""fingerprint":"fp""#));
+    }
+
+    #[test]
+    fn changed_serializes_known_key_type_as_camel_case() {
+        // Регрессия: поле `known_key_type` обязано сериализоваться как
+        // `knownKeyType`, иначе фронтенд-тип `HostKeyDecision`
+        // (src/types/hostKey.ts) не распарсит ответ backend'а — там ожидается
+        // именно camelCase (как везде в проекте, см. `FileEntry`/`SshHost`).
+        let json = serde_json::to_string(&HostKeyDecision::Changed {
+            fingerprint: "fp".into(),
+            known_key_type: "ssh-ed25519".into(),
+        })
+        .unwrap();
+        assert!(json.contains(r#""knownKeyType":"ssh-ed25519""#));
+        assert!(!json.contains("known_key_type"));
+
+        // Деserialization в обратную сторону (frontend -> backend, если бы
+        // потребовалось) тоже должна работать с camelCase.
+        let back: HostKeyDecision = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            back,
+            HostKeyDecision::Changed {
+                fingerprint: "fp".into(),
+                known_key_type: "ssh-ed25519".into(),
+            }
+        );
     }
 }

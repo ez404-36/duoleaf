@@ -5,6 +5,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { HostDraft, Reachability, SshHost } from "@/types/sshHost";
 import { isSshHost } from "@/types/sshHost";
+import type { HostKeyDecision } from "@/types/hostKey";
+import { isHostKeyDecision } from "@/types/hostKey";
 
 /** Возвращает список хостов из `~/.ssh/config`. */
 export async function listHosts(): Promise<SshHost[]> {
@@ -57,4 +59,40 @@ function isReachabilityResult(value: unknown): value is Reachability {
     return true;
   }
   return v.status === "unreachable" && typeof v.reason === "string";
+}
+
+/** Результат попытки подключения (зеркало Rust `ConnectResult`). */
+export interface ConnectResult {
+  readonly connected: boolean;
+  readonly hostKeyDecision: HostKeyDecision | null;
+}
+
+function isConnectResult(value: unknown): value is ConnectResult {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.connected === "boolean" &&
+    (v.hostKeyDecision === undefined ||
+      v.hostKeyDecision === null ||
+      isHostKeyDecision(v.hostKeyDecision))
+  );
+}
+
+/**
+ * Подключается (или переиспользует существующую сессию) к remote-хосту.
+ *
+ * Двухфазный TOFU-флоу: первый вызов с `trustUnknown=false` — если host-key
+ * неизвестен/изменился, возвращает `connected: false` с
+ * {@link HostKeyDecision} для показа {@link HostKeyPrompt}. После подтверждения
+ * пользователем — повторный вызов с `trustUnknown=true` подключается и
+ * сохраняет ключ в `known_hosts` (следующие подключения уже не спросят).
+ */
+export async function connect(alias: string, trustUnknown: boolean): Promise<ConnectResult> {
+  const result = await invoke("ssh_connect", { alias, trustUnknown });
+  if (!isConnectResult(result)) {
+    throw new Error("ssh_connect вернул данные неожиданного формата");
+  }
+  return result;
 }

@@ -28,6 +28,22 @@ export async function listDir(source: PanelSource, path: string): Promise<FileEn
   );
 }
 
+/**
+ * Считает количество записей директории (для колонки «Размер» директорий).
+ * Точечный вызов по требованию для видимой строки — не вызывается при
+ * обычном листинге (см. AGENTS.md — избегать N+1 обхода дерева по SFTP).
+ */
+export async function countEntries(source: PanelSource, path: string): Promise<number> {
+  const result =
+    source.kind === "local"
+      ? await invoke("fs_local_count_entries", { path })
+      : await invoke("fs_remote_count_entries", { alias: source.alias, path });
+  if (typeof result !== "number") {
+    throw new Error("count_entries вернул данные неожиданного формата");
+  }
+  return result;
+}
+
 /** Создаёт директорию. */
 export async function makeDir(source: PanelSource, path: string): Promise<void> {
   if (source.kind === "local") {
@@ -51,7 +67,7 @@ export async function renamePath(source: PanelSource, from: string, to: string):
   }
 }
 
-/** Удаляет запись. */
+/** Удаляет запись безвозвратно. */
 export async function deletePath(
   source: PanelSource,
   path: string,
@@ -62,6 +78,16 @@ export async function deletePath(
   } else {
     await invoke("fs_remote_delete", { alias: source.alias, path, isDir });
   }
+}
+
+/**
+ * Перемещает запись в системную корзину (только local — remote-корзины по
+ * SFTP не существует). На платформах/окружениях без поддержки корзины
+ * бросает ошибку — вызывающий должен показать это как предупреждение и
+ * предложить безвозвратное удаление, а не падать.
+ */
+export async function trashPath(path: string): Promise<void> {
+  await invoke("fs_local_trash", { path });
 }
 
 /** Применяет изменение атрибутов к записи (chmod/chown/utimes). */

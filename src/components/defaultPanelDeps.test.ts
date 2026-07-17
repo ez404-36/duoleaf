@@ -80,15 +80,6 @@ describe("makeDefaultPanelDeps", () => {
     });
   });
 
-  it("promptName и confirm используют globalThis", async () => {
-    const deps = makeDefaultPanelDeps();
-    vi.stubGlobal("prompt", vi.fn(() => "имя"));
-    vi.stubGlobal("confirm", vi.fn(() => true));
-    await expect(deps.promptName("title")).resolves.toBe("имя");
-    await expect(deps.confirm("msg")).resolves.toBe(true);
-    vi.unstubAllGlobals();
-  });
-
   it("setAttrs делегирует", async () => {
     invokeMock.mockResolvedValueOnce(undefined);
     const deps = makeDefaultPanelDeps();
@@ -106,12 +97,56 @@ describe("makeDefaultPanelDeps", () => {
     expect(invokeMock).toHaveBeenCalledWith("fs_local_read_link", { path: "/link" });
   });
 
-  it("promptName=null и confirm=false при отсутствии диалогов", async () => {
+  it("renamePath делегирует (local и remote)", async () => {
     const deps = makeDefaultPanelDeps();
-    vi.stubGlobal("prompt", undefined);
-    vi.stubGlobal("confirm", undefined);
-    await expect(deps.promptName("title")).resolves.toBeNull();
-    await expect(deps.confirm("msg")).resolves.toBe(false);
-    vi.unstubAllGlobals();
+    invokeMock.mockResolvedValueOnce(undefined);
+    await deps.renamePath(local, "/a", "/b");
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_rename", { from: "/a", to: "/b" });
+    invokeMock.mockResolvedValueOnce(undefined);
+    await deps.renamePath({ kind: "remote", alias: "web" }, "/x", "/y");
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_rename", {
+      alias: "web",
+      from: "/x",
+      to: "/y",
+    });
+  });
+
+  it("не предоставляет prompt/confirm (их даёт менеджер через кастомные диалоги)", () => {
+    const deps = makeDefaultPanelDeps();
+    expect(deps.promptName).toBeUndefined();
+    expect(deps.confirm).toBeUndefined();
+  });
+
+  it("trashPath для local делегирует в fs_local_trash", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    const deps = makeDefaultPanelDeps();
+    await deps.trashPath(local, "/f");
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_trash", { path: "/f" });
+  });
+
+  it("trashPath для remote отклоняется (корзины по SFTP не существует)", async () => {
+    const deps = makeDefaultPanelDeps();
+    await expect(deps.trashPath({ kind: "remote", alias: "web" }, "/f")).rejects.toThrow(
+      "Корзина недоступна",
+    );
+  });
+
+  it("countEntries делегирует в fs_local_count_entries", async () => {
+    invokeMock.mockResolvedValueOnce(4);
+    const deps = makeDefaultPanelDeps();
+    expect(deps.countEntries).toBeDefined();
+    await expect(deps.countEntries!(local, "/home")).resolves.toBe(4);
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_count_entries", { path: "/home" });
+  });
+
+  it("connect делегирует в ssh_connect", async () => {
+    invokeMock.mockResolvedValueOnce({ connected: true, hostKeyDecision: null });
+    const deps = makeDefaultPanelDeps();
+    expect(deps.connect).toBeDefined();
+    await expect(deps.connect!("web", true)).resolves.toEqual({
+      connected: true,
+      hostKeyDecision: null,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("ssh_connect", { alias: "web", trustUnknown: true });
   });
 });

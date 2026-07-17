@@ -10,22 +10,36 @@ export type PanelAction =
   | "move"
   | "mkdir"
   | "delete"
+  | "trash"
+  | "rename"
   | "up"
   | "refresh"
   | "properties"
   | "search"
   | "archive"
-  | "extract";
+  | "extract"
+  | "selectAll";
 
 /**
- * Сопоставляет событие клавиатуры с действием TC:
- * - F3 → view, F5 → copy, F6 → move, F7 → mkdir, F8/Delete → delete,
- * - Backspace → up, F2 → refresh, Alt+Enter → properties, Alt+F7 → search,
- * - Alt+F5 → archive (упаковка), Alt+F9 → extract (распаковка).
+ * Сопоставляет событие клавиатуры с действием TC/ОС:
+ * - F3 → view, F5 → copy, F6 → move, Shift+F6 → rename, F7 → mkdir,
+ * - F8 → delete (безвозвратно, с подтверждением), Delete → trash (в корзину),
+ * - Shift+Delete → delete (безвозвратно, минуя корзину — как в проводниках ОС),
+ * - Backspace → up, F2 → refresh, Alt+Enter → properties,
+ * - Alt+F7 → search, Alt+F5 → archive (упаковка), Alt+F9 → extract (распаковка),
+ * - Ctrl+A → selectAll (выделить всё).
  *
  * Возвращает `null`, если сочетание не привязано.
  */
-export function actionForEvent(key: string, altKey: boolean): PanelAction | null {
+export function actionForEvent(
+  key: string,
+  altKey: boolean,
+  shiftKey = false,
+  ctrlKey = false,
+): PanelAction | null {
+  if (ctrlKey && !altKey && (key === "a" || key === "A")) {
+    return "selectAll";
+  }
   if (altKey && key === "Enter") {
     return "properties";
   }
@@ -38,6 +52,17 @@ export function actionForEvent(key: string, altKey: boolean): PanelAction | null
   if (altKey && key === "F9") {
     return "extract";
   }
+  // Shift+F6 — переименование по месту (TC). Обычный F6 — перемещение.
+  if (shiftKey && key === "F6") {
+    return "rename";
+  }
+  // Shift+Delete — безвозвратное удаление, минуя корзину (конвенция ОС).
+  if (shiftKey && key === "Delete") {
+    return "delete";
+  }
+  if (altKey) {
+    return null;
+  }
   switch (key) {
     case "F3":
       return "view";
@@ -48,8 +73,9 @@ export function actionForEvent(key: string, altKey: boolean): PanelAction | null
     case "F7":
       return "mkdir";
     case "F8":
-    case "Delete":
       return "delete";
+    case "Delete":
+      return "trash";
     case "Backspace":
       return "up";
     case "F2":
@@ -59,6 +85,22 @@ export function actionForEvent(key: string, altKey: boolean): PanelAction | null
   }
 }
 
+/**
+ * Является ли цель события редактируемым элементом (input/textarea/select или
+ * contenteditable). Пока фокус в таком элементе, шорткаты панели (Backspace →
+ * up, Delete → delete, Enter и т.п.) должны игнорироваться — иначе набор
+ * текста в строке пути будет конфликтовать с навигацией.
+ */
+export function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable === true
+  );
+}
+
 /** Требует ли действие непустого выделения/курсора. */
 export function requiresTarget(action: PanelAction): boolean {
   return (
@@ -66,6 +108,8 @@ export function requiresTarget(action: PanelAction): boolean {
     action === "copy" ||
     action === "move" ||
     action === "delete" ||
+    action === "trash" ||
+    action === "rename" ||
     action === "properties" ||
     action === "archive" ||
     action === "extract"

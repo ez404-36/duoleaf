@@ -12,6 +12,10 @@ function entry(name: string, kind: FileEntry["kind"], size = 0, mtime = 0): File
   return { name, kind, size, uid: null, gid: null, permissions: null, atime: null, mtime };
 }
 
+function withPerms(name: string, permissions: number | null): FileEntry {
+  return { ...entry(name, "file"), permissions };
+}
+
 describe("sortEntries", () => {
   it("группирует директории выше файлов", () => {
     const list = [entry("b.txt", "file"), entry("a-dir", "directory")];
@@ -46,6 +50,18 @@ describe("sortEntries", () => {
   it("сортирует по kind", () => {
     const list = [entry("a", "symlink"), entry("b", "file")];
     const sorted = sortEntries(list, { key: "kind", dir: "asc" });
+    expect(sorted.map((e) => e.name)).toEqual(["b", "a"]);
+  });
+
+  it("сортирует по perms (числовому mode), а не по типу", () => {
+    const list = [withPerms("a", 0o755), withPerms("b", 0o600), withPerms("c", 0o644)];
+    const sorted = sortEntries(list, { key: "perms", dir: "asc" });
+    expect(sorted.map((e) => e.name)).toEqual(["b", "c", "a"]);
+  });
+
+  it("perms: null трактуется ниже любого mode", () => {
+    const list = [withPerms("a", 0o000), withPerms("b", null)];
+    const sorted = sortEntries(list, { key: "perms", dir: "asc" });
     expect(sorted.map((e) => e.name)).toEqual(["b", "a"]);
   });
 

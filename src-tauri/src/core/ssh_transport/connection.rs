@@ -176,18 +176,28 @@ impl SshConnection {
             last_decision: Arc::clone(&last_decision),
         };
 
-        let mut handle = client::connect(config, addr, handler).await?;
+        let connect_result = client::connect(config, addr, handler).await;
 
         let decision = last_decision.lock().ok().and_then(|g| g.clone());
         let key = accepted_key.lock().ok().and_then(|g| g.clone());
 
-        // Если ключ не принят (политика отклонила) — connect уже завершится
-        // ошибкой, но подстрахуемся явной проверкой.
-        if key.is_none() {
-            if let Some(d) = decision {
-                return Err(ConnectionError::HostKeyRejected(d));
+        // Если политика отклонила host-key (Unknown/Changed без
+        // подтверждения), russh обрывает рукопожатие ошибкой транспорта —
+        // подменяем её на `HostKeyRejected(decision)`, чтобы вызывающий (UI)
+        // мог показать TOFU-подтверждение, а не голую сетевую ошибку.
+        let mut handle = match connect_result {
+            Ok(h) => h,
+            Err(e) => {
+                if key.is_none() {
+                    if let Some(d) = decision {
+                        if d.needs_confirmation() {
+                            return Err(ConnectionError::HostKeyRejected(d));
+                        }
+                    }
+                }
+                return Err(e.into());
             }
-        }
+        };
 
         authenticate(&mut handle, auth, password_provider).await?;
 

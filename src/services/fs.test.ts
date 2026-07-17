@@ -4,6 +4,7 @@ import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import {
   copyEntry,
+  countEntries,
   createFile,
   deletePath,
   endpointOf,
@@ -13,6 +14,7 @@ import {
   readLink,
   renamePath,
   setAttrs,
+  trashPath,
   viewLocalFile,
 } from "./fs";
 
@@ -63,6 +65,33 @@ describe("listDir", () => {
   });
 });
 
+describe("countEntries", () => {
+  it("local вызывает fs_local_count_entries", async () => {
+    invokeMock.mockResolvedValueOnce(3);
+    await expect(countEntries(local, "/home")).resolves.toBe(3);
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_count_entries", { path: "/home" });
+  });
+
+  it("remote вызывает fs_remote_count_entries", async () => {
+    invokeMock.mockResolvedValueOnce(5);
+    await expect(countEntries(remote, "/srv")).resolves.toBe(5);
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_count_entries", {
+      alias: "web",
+      path: "/srv",
+    });
+  });
+
+  it("бросает при некорректном формате результата", async () => {
+    invokeMock.mockResolvedValueOnce("not-a-number");
+    await expect(countEntries(local, "/x")).rejects.toThrow("неожиданного формата");
+  });
+
+  it("пробрасывает ошибку backend", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("нет доступа"));
+    await expect(countEntries(local, "/x")).rejects.toThrow("нет доступа");
+  });
+});
+
 describe("mutating commands", () => {
   it("makeDir local/remote", async () => {
     invokeMock.mockResolvedValue(undefined);
@@ -100,6 +129,17 @@ describe("mutating commands", () => {
       path: "/d",
       isDir: true,
     });
+  });
+
+  it("trashPath вызывает fs_local_trash", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await trashPath("/f");
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_trash", { path: "/f" });
+  });
+
+  it("trashPath пробрасывает ошибку (напр. нет поддержки корзины)", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("корзина недоступна"));
+    await expect(trashPath("/f")).rejects.toThrow("корзина недоступна");
   });
 });
 

@@ -22,3 +22,21 @@ export function needsConfirmation(d: HostKeyDecision): boolean {
 export function isKeyChanged(d: HostKeyDecision): boolean {
   return d.decision === "changed";
 }
+
+/** Type guard для {@link HostKeyDecision}, приходящего с backend. */
+export function isHostKeyDecision(value: unknown): value is HostKeyDecision {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  switch (v.decision) {
+    case "trusted":
+      return true;
+    case "unknown":
+      return typeof v.fingerprint === "string";
+    case "changed":
+      return typeof v.fingerprint === "string" && typeof v.knownKeyType === "string";
+    default:
+      return false;
+  }
+}

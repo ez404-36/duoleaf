@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HostKeyDecision } from "./hostKey";
-import { isKeyChanged, needsConfirmation } from "./hostKey";
+import { isHostKeyDecision, isKeyChanged, needsConfirmation } from "./hostKey";
 
 const trusted: HostKeyDecision = { decision: "trusted" };
 const unknown: HostKeyDecision = { decision: "unknown", fingerprint: "SHA256:x" };
@@ -29,5 +29,28 @@ describe("isKeyChanged", () => {
     expect(isKeyChanged(changed)).toBe(true);
     expect(isKeyChanged(unknown)).toBe(false);
     expect(isKeyChanged(trusted)).toBe(false);
+  });
+});
+
+describe("isHostKeyDecision", () => {
+  it("принимает валидные decision-объекты", () => {
+    expect(isHostKeyDecision(trusted)).toBe(true);
+    expect(isHostKeyDecision(unknown)).toBe(true);
+    expect(isHostKeyDecision(changed)).toBe(true);
+  });
+
+  it("отклоняет не-объекты и null", () => {
+    expect(isHostKeyDecision(null)).toBe(false);
+    expect(isHostKeyDecision("trusted")).toBe(false);
+    expect(isHostKeyDecision(42)).toBe(false);
+  });
+
+  it("отклоняет неизвестный decision", () => {
+    expect(isHostKeyDecision({ decision: "weird" })).toBe(false);
+  });
+
+  it("отклоняет unknown/changed без обязательных полей", () => {
+    expect(isHostKeyDecision({ decision: "unknown" })).toBe(false);
+    expect(isHostKeyDecision({ decision: "changed", fingerprint: "fp" })).toBe(false);
   });
 });

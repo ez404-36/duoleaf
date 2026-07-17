@@ -5,7 +5,7 @@
 import type { FileEntry } from "@/types/sftp";
 
 /** Ключ сортировки. */
-export type SortKey = "name" | "size" | "mtime" | "kind";
+export type SortKey = "name" | "size" | "mtime" | "perms" | "kind";
 /** Направление сортировки. */
 export type SortDir = "asc" | "desc";
 
@@ -26,6 +26,8 @@ function compareByKey(a: FileEntry, b: FileEntry, key: SortKey): number {
       return (a.size ?? 0) - (b.size ?? 0);
     case "mtime":
       return (a.mtime ?? 0) - (b.mtime ?? 0);
+    case "perms":
+      return (a.permissions ?? -1) - (b.permissions ?? -1);
     case "kind":
       return a.kind.localeCompare(b.kind);
   }

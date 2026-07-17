@@ -37,9 +37,11 @@ describe("translate", () => {
 
   it("подставляет параметры при переводе", () => {
     expect(translate("ru", "panel.delete.confirm", { count: 5 })).toBe(
-      "Удалить 5 объект(ов)?",
+      "Удалить безвозвратно 5 объект(ов)?",
     );
-    expect(translate("en", "panel.delete.confirm", { count: 5 })).toBe("Delete 5 item(s)?");
+    expect(translate("en", "panel.delete.confirm", { count: 5 })).toBe(
+      "Permanently delete 5 item(s)?",
+    );
   });
 });
 

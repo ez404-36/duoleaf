@@ -1,13 +1,14 @@
 /**
  * Дефолтные зависимости DualPanelManager, связывающие UI с fs-сервисом (Tauri).
- * Prompt/confirm — временные реализации до появления кастомных диалогов
- * (кандидаты в docs/ui-conventions.md). НЕ импортируется в тестах компонента —
- * тесты подают собственные фейки.
+ * Prompt/confirm НЕ входят: их предоставляет сам менеджер через кастомные
+ * `PromptDialog`/`ConfirmDialog` (нативные window.* не используются). НЕ
+ * импортируется в тестах компонента — тесты подают собственные фейки.
  */
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import type { DualPanelDeps } from "./DualPanelManager";
 import * as fs from "@/services/fs";
+import * as sshInventory from "@/services/sshInventory";
 import { joinPath } from "@/lib/fsPath";
 
 /**
@@ -57,10 +58,17 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
     },
     makeDir: (source, path) => fs.makeDir(source, path),
     deletePath: (source, path, isDir) => fs.deletePath(source, path, isDir),
+    trashPath: (source, path) => {
+      if (source.kind === "local") {
+        return fs.trashPath(path);
+      }
+      return Promise.reject(new Error("Корзина недоступна для remote-источников"));
+    },
+    renamePath: (source, from, to) => fs.renamePath(source, from, to),
     copyEntries,
     setAttrs: (source, path, change) => fs.setAttrs(source, path, change),
     readLink: (source, path) => fs.readLink(source, path),
-    promptName: (title) => Promise.resolve(globalThis.prompt?.(title) ?? null),
-    confirm: (message) => Promise.resolve(globalThis.confirm?.(message) ?? false),
+    countEntries: (source, path) => fs.countEntries(source, path),
+    connect: (alias, trustUnknown) => sshInventory.connect(alias, trustUnknown),
   };
 }

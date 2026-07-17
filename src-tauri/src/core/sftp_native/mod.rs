@@ -92,6 +92,25 @@ impl SftpClient {
         Ok(entries)
     }
 
+    /// Считает количество непосредственных дочерних записей директории по
+    /// SFTP (`.`/`..` не считаются). Ленивая точечная операция для колонки
+    /// «Размер» директории в UI — **не** вызывается при обычном листинге
+    /// (иначе N+1 SFTP round-trip на каждую видимую директорию, см. AGENTS.md).
+    ///
+    /// # Errors
+    /// [`SftpError::Protocol`] при сбое чтения директории.
+    pub async fn count_entries(&self, path: &str) -> Result<u64, SftpError> {
+        let read_dir = self.session.read_dir(path).await?;
+        let mut count = 0u64;
+        for dir_entry in read_dir {
+            if is_dot_entry(&dir_entry.file_name()) {
+                continue;
+            }
+            count += 1;
+        }
+        Ok(count)
+    }
+
     /// Метаданные файла/директории (follow symlinks).
     ///
     /// # Errors

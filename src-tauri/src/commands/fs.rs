@@ -51,6 +51,14 @@ pub fn fs_local_list(path: String) -> Result<Vec<FileEntry>, String> {
     local_fs::list_dir(&PathBuf::from(path)).map_err(|e| e.to_string())
 }
 
+/// Считает количество записей в локальной директории (для колонки «Размер»
+/// у директорий в UI). Вызывается лениво, по требованию для видимой строки —
+/// не при обычном листинге.
+#[tauri::command]
+pub fn fs_local_count_entries(path: String) -> Result<u64, String> {
+    local_fs::count_entries(&PathBuf::from(path)).map_err(|e| e.to_string())
+}
+
 /// Создаёт локальную директорию.
 #[tauri::command]
 pub fn fs_local_mkdir(path: String) -> Result<(), String> {
@@ -74,6 +82,17 @@ pub fn fs_local_rename(from: String, to: String) -> Result<(), String> {
 pub fn fs_local_delete(path: String) -> Result<(), String> {
     let home = local_fs::home_dir();
     fileops::delete_local_guarded(&PathBuf::from(path), home.as_deref()).map_err(|e| e.to_string())
+}
+
+/// Перемещает локальную запись в системную корзину (с защитой корня/дома).
+///
+/// На платформах/окружениях без поддержки корзины (напр. Linux без
+/// freedesktop-совместимого DE) возвращает ошибку — UI должен показать её как
+/// предупреждение и предложить безвозвратное удаление, а не падать.
+#[tauri::command]
+pub fn fs_local_trash(path: String) -> Result<(), String> {
+    let home = local_fs::home_dir();
+    fileops::trash_local_guarded(&PathBuf::from(path), home.as_deref()).map_err(|e| e.to_string())
 }
 
 /// Возвращает домашнюю директорию (стартовый путь панели).
@@ -142,6 +161,23 @@ pub async fn fs_remote_list(
         .await
         .map_err(|e| e.to_string())?;
     session.sftp().list_dir(&path).await.map_err(|e| e.to_string())
+}
+
+/// Считает количество записей в remote-директории по SFTP (для колонки
+/// «Размер» у директорий в UI). Требует уже открытой сессии (после
+/// `fs_remote_list`) — вызывается лениво, по требованию для видимой строки.
+#[tauri::command]
+pub async fn fs_remote_count_entries(
+    state: tauri::State<'_, AppState>,
+    alias: String,
+    path: String,
+) -> Result<u64, String> {
+    let session = state
+        .manager
+        .get(&alias)
+        .await
+        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
+    session.sftp().count_entries(&path).await.map_err(|e| e.to_string())
 }
 
 /// Создаёт remote-директорию.
@@ -431,6 +467,33 @@ mod tests {
     #[test]
     fn local_delete_guarded_rejects_root() {
         let err = fs_local_delete("/".into()).unwrap_err();
+        assert!(!err.is_empty());
+    }
+
+    #[test]
+    fn local_trash_moves_file_and_rejects_root() {
+        let td = TempDir::new("trash-cmd");
+        let f = td.path.join("f.txt");
+        std::fs::write(&f, b"x").unwrap();
+        fs_local_trash(f.to_string_lossy().into_owned()).unwrap();
+        assert!(!f.exists());
+
+        let err = fs_local_trash("/".into()).unwrap_err();
+        assert!(!err.is_empty());
+    }
+
+    #[test]
+    fn local_count_entries_counts_children() {
+        let td = TempDir::new("count-cmd");
+        std::fs::write(td.path.join("a"), b"x").unwrap();
+        std::fs::write(td.path.join("b"), b"y").unwrap();
+        let count = fs_local_count_entries(td.path.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn local_count_entries_error_maps_to_string() {
+        let err = fs_local_count_entries("/nonexistent/duoleaf/xyz".into()).unwrap_err();
         assert!(!err.is_empty());
     }
 

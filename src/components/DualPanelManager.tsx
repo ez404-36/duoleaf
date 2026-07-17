@@ -6,14 +6,19 @@ import { LOCAL_SOURCE } from "@/types/panel";
 import type { ViewContent } from "@/types/fsView";
 import type { AttrChange } from "@/types/attrs";
 import type { PanelId } from "@/types/panel";
-import type { LoadDir } from "@/hooks/usePanel";
+import type { LoadDir, PanelController } from "@/hooks/usePanel";
 import { usePanel } from "@/hooks/usePanel";
-import { actionForEvent, requiresTarget } from "@/lib/panelShortcuts";
+import { actionForEvent, isEditableTarget, requiresTarget } from "@/lib/panelShortcuts";
 import { joinPath, parentPath } from "@/lib/fsPath";
+import type { DragPayload } from "@/lib/dragPayload";
+import { isSameLocation } from "@/lib/dragPayload";
+import { useSettings } from "@/settings/useSettings";
 import { targetOf } from "@/types/bookmarks";
 import type { Bookmark } from "@/types/bookmarks";
 import type { SearchHit } from "@/types/search";
 import type { ArchiveSource } from "@/services/archive";
+import type { ConnectResult } from "@/services/sshInventory";
+import type { HostKeyDecision } from "@/types/hostKey";
 import { FilePanel } from "./FilePanel";
 import { FileViewer } from "./FileViewer";
 import { PropertiesDialog } from "./PropertiesDialog";
@@ -21,7 +26,26 @@ import { BookmarksBar } from "./BookmarksBar";
 import { SearchDialog } from "./SearchDialog";
 import { ArchiveDialog } from "./ArchiveDialog";
 import type { ArchiveMode } from "./ArchiveDialog";
+import { PromptDialog } from "./PromptDialog";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { HostKeyPrompt } from "./HostKeyPrompt";
+import type { PanelActions } from "./PanelActionsBar";
+import type { ContextMenuItem } from "./ContextMenu";
 import styles from "./DualPanelManager.module.css";
+
+/** Ожидающий ответа prompt-запрос (Promise-мост к {@link PromptDialog}). */
+interface PendingPrompt {
+  readonly title: string;
+  readonly initialValue?: string;
+  readonly confirmLabel?: string;
+  readonly resolve: (value: string | null) => void;
+}
+
+/** Ожидающий ответа confirm-запрос (Promise-мост к {@link ConfirmDialog}). */
+interface PendingConfirm {
+  readonly message: string;
+  readonly resolve: (ok: boolean) => void;
+}
 
 /** Инъекция зависимостей менеджера (для тестируемости без Tauri). */
 export interface DualPanelDeps {
@@ -29,6 +53,14 @@ export interface DualPanelDeps {
   readonly viewFile: (source: PanelSource, path: string) => Promise<ViewContent>;
   readonly makeDir: (source: PanelSource, path: string) => Promise<void>;
   readonly deletePath: (source: PanelSource, path: string, isDir: boolean) => Promise<void>;
+  /**
+   * Перемещает запись в системную корзину (только local — SFTP не имеет
+   * корзины). Для remote-источника реализация должна отклонять промис с
+   * понятным сообщением (см. `defaultPanelDeps.ts`).
+   */
+  readonly trashPath: (source: PanelSource, path: string) => Promise<void>;
+  /** Переименовывает запись (from → to, оба абсолютные пути). */
+  readonly renamePath: (source: PanelSource, from: string, to: string) => Promise<void>;
   readonly copyEntries: (
     from: PanelSource,
     to: PanelSource,
@@ -41,10 +73,34 @@ export interface DualPanelDeps {
   readonly setAttrs: (source: PanelSource, path: string, change: AttrChange) => Promise<void>;
   /** Читает цель симлинка. */
   readonly readLink: (source: PanelSource, path: string) => Promise<string>;
-  /** Запрос имени у пользователя (кастомный prompt-провайдер). */
-  readonly promptName: (title: string) => Promise<string | null>;
-  /** Подтверждение действия (кастомный confirm-провайдер). */
-  readonly confirm: (message: string) => Promise<boolean>;
+  /**
+   * Запрос имени у пользователя. Необязателен: если не задан, менеджер
+   * использует встроенный кастомный {@link PromptDialog} (Promise-мост).
+   * Оставлен в интерфейсе для DI-тестов, которым удобнее подменить провайдер.
+   */
+  readonly promptName?: (title: string) => Promise<string | null>;
+  /**
+   * Подтверждение действия. Необязателен: по умолчанию встроенный
+   * {@link ConfirmDialog}. См. {@link promptName}.
+   */
+  readonly confirm?: (message: string) => Promise<boolean>;
+  /**
+   * Считает количество записей директории (для колонки «Размер» директорий
+   * в {@link FilePanel}). Необязателен: если не задан, директории показывают
+   * `<DIR>` как раньше. Вызывается лениво, точечно на видимую директорию.
+   */
+  readonly countEntries?: (source: PanelSource, path: string) => Promise<number>;
+  /**
+   * Подключается (или переиспользует сессию) к SSH-хосту `alias` для смены
+   * источника панели через {@link HostSelector}. Двухфазный TOFU-флоу:
+   * `trustUnknown=false` сначала; если host-key требует подтверждения,
+   * возвращается `connected: false` + решение — менеджер покажет
+   * {@link HostKeyPrompt} и, при согласии пользователя, повторит вызов с
+   * `trustUnknown=true`. Необязателен: если не задан, переключение на
+   * remote-источник происходит немедленно без подключения/TOFU (полезно для
+   * DI-тестов, которым не важен реальный коннект).
+   */
+  readonly connect?: (alias: string, trustUnknown: boolean) => Promise<ConnectResult>;
 }
 
 export interface DualPanelManagerProps {
@@ -71,11 +127,16 @@ interface PropsState {
 
 export function DualPanelManager({
   deps,
-  leftSource = LOCAL_SOURCE,
-  rightSource = LOCAL_SOURCE,
+  leftSource: initialLeftSource = LOCAL_SOURCE,
+  rightSource: initialRightSource = LOCAL_SOURCE,
   initialPath,
   onError,
 }: DualPanelManagerProps): JSX.Element {
+  // Источник панели — изменяемое состояние (не фиксированный проп), чтобы
+  // HostSelector мог переключать панель между local и SSH-хостами в рантайме.
+  // usePanel сам перезагружает листинг при смене source (эффект внутри хука).
+  const [leftSource, setLeftSource] = useState<PanelSource>(initialLeftSource);
+  const [rightSource, setRightSource] = useState<PanelSource>(initialRightSource);
   const left = usePanel(leftSource, initialPath, deps.loadDir);
   const right = usePanel(rightSource, initialPath, deps.loadDir);
   const [activeId, setActiveId] = useState<PanelId>("left");
@@ -83,9 +144,51 @@ export function DualPanelManager({
   const [propsState, setPropsState] = useState<PropsState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [archiveMode, setArchiveMode] = useState<ArchiveMode | null>(null);
+  const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  // Ожидающий подтверждения TOFU-запрос (host-key unknown/changed) для смены
+  // источника панели `pendingSide` на `alias`.
+  const [pendingHostKey, setPendingHostKey] = useState<{
+    readonly side: PanelId;
+    readonly alias: string;
+    readonly decision: HostKeyDecision;
+  } | null>(null);
 
+  const { t } = useSettings();
   const activePanel = activeId === "left" ? left : right;
-  const otherPanel = activeId === "left" ? right : left;
+
+  // Встроенные prompt/confirm через Promise-мост к кастомным диалогам. Если
+  // `deps` предоставляет свои реализации (DI-тесты) — используем их; иначе
+  // показываем PromptDialog/ConfirmDialog. Нативные window.* не используются.
+  const uiPromptRich = useCallback(
+    (
+      title: string,
+      opts?: { initialValue?: string; confirmLabel?: string },
+    ): Promise<string | null> => {
+      return new Promise((resolve) => {
+        setPendingPrompt({
+          title,
+          ...(opts?.initialValue !== undefined ? { initialValue: opts.initialValue } : {}),
+          ...(opts?.confirmLabel !== undefined ? { confirmLabel: opts.confirmLabel } : {}),
+          resolve,
+        });
+      });
+    },
+    [],
+  );
+  const uiPrompt = useCallback(
+    (title: string): Promise<string | null> => uiPromptRich(title),
+    [uiPromptRich],
+  );
+
+  const uiConfirm = useCallback((message: string): Promise<boolean> => {
+    return new Promise((resolve) => {
+      setPendingConfirm({ message, resolve });
+    });
+  }, []);
+
+  const promptName = deps.promptName ?? uiPrompt;
+  const confirm = deps.confirm ?? uiConfirm;
 
   const openViewer = useCallback(
     async (entry: FileEntry) => {
@@ -110,14 +213,31 @@ export function DualPanelManager({
     [deps, activePanel],
   );
 
-  const targetsOf = useCallback((): FileEntry[] => {
-    const selected = activePanel.selectedEntries();
+  // Цель операции для конкретной панели: выделенные записи, иначе запись под
+  // курсором. Параметризовано панелью (кнопки левой/правой независимы).
+  const targetsOfPanel = useCallback((panel: PanelController): FileEntry[] => {
+    const selected = panel.selectedEntries();
     if (selected.length > 0) {
       return selected;
     }
-    const cursor = activePanel.entries.find((e) => e.name === activePanel.cursor);
+    const cursor = panel.entries.find((e) => e.name === panel.cursor);
     return cursor ? [cursor] : [];
-  }, [activePanel]);
+  }, []);
+
+  // Цель активной панели (для клавиатурных шорткатов).
+  const targetsOf = useCallback(
+    (): FileEntry[] => targetsOfPanel(activePanel),
+    [targetsOfPanel, activePanel],
+  );
+
+  const panelOf = useCallback(
+    (id: PanelId): PanelController => (id === "left" ? left : right),
+    [left, right],
+  );
+  const otherOf = useCallback(
+    (id: PanelId): PanelController => (id === "left" ? right : left),
+    [left, right],
+  );
 
   // Сообщает об ошибке операции через onError (обычно toast). Ошибки операций
   // не должны ронять UI — перехватываются и репортятся единообразно.
@@ -128,67 +248,203 @@ export function DualPanelManager({
     [onError],
   );
 
-  const runCopyOrMove = useCallback(
-    async (move: boolean) => {
-      const entries = targetsOf();
-      if (entries.length === 0) {
+  const setSourceOf = useCallback((id: PanelId, source: PanelSource): void => {
+    if (id === "left") {
+      setLeftSource(source);
+    } else {
+      setRightSource(source);
+    }
+  }, []);
+
+  // Смена источника панели `side` через HostSelector. Local — переключаем
+  // немедленно (не требует подключения). Remote — двухфазный TOFU-флоу:
+  // если deps.connect не предоставлен (DI-тест), переключаем сразу без
+  // подключения; иначе сначала пробуем с trustUnknown=false — если host-key
+  // требует подтверждения, показываем HostKeyPrompt и ждём решения
+  // пользователя, прежде чем менять источник панели.
+  const changeSource = useCallback(
+    async (side: PanelId, source: PanelSource) => {
+      if (source.kind === "local" || deps.connect === undefined) {
+        setSourceOf(side, source);
         return;
       }
       try {
-        await deps.copyEntries(
-          activePanel.source,
-          otherPanel.source,
-          activePanel.path,
-          otherPanel.path,
-          entries,
-          move,
-        );
-        await otherPanel.reload();
-        if (move) {
-          await activePanel.reload();
+        const result = await deps.connect(source.alias, false);
+        if (result.connected) {
+          setSourceOf(side, source);
+          return;
+        }
+        if (result.hostKeyDecision !== null) {
+          setPendingHostKey({ side, alias: source.alias, decision: result.hostKeyDecision });
         }
       } catch (e) {
         reportError(e);
       }
     },
-    [deps, activePanel, otherPanel, targetsOf, reportError],
+    [deps, setSourceOf, reportError],
   );
 
-  const runMkdir = useCallback(async () => {
-    const name = await deps.promptName("Имя новой директории");
-    if (name === null || name === "") {
+  // Пользователь подтвердил TOFU-запрос (unknown/changed) — повторяем
+  // подключение с trustUnknown=true (принимает и сохраняет ключ в
+  // known_hosts) и, при успехе, переключаем источник панели.
+  const confirmPendingHostKey = useCallback(async () => {
+    if (pendingHostKey === null || deps.connect === undefined) {
+      setPendingHostKey(null);
       return;
     }
+    const { side, alias } = pendingHostKey;
+    setPendingHostKey(null);
     try {
-      await deps.makeDir(activePanel.source, joinPath(activePanel.path, name));
-      await activePanel.reload();
-    } catch (e) {
-      reportError(e);
-    }
-  }, [deps, activePanel, reportError]);
-
-  const runDelete = useCallback(async () => {
-    const entries = targetsOf();
-    if (entries.length === 0) {
-      return;
-    }
-    const ok = await deps.confirm(`Удалить ${entries.length} объект(ов)?`);
-    if (!ok) {
-      return;
-    }
-    try {
-      for (const entry of entries) {
-        await deps.deletePath(
-          activePanel.source,
-          joinPath(activePanel.path, entry.name),
-          entry.kind === "directory",
-        );
+      const result = await deps.connect(alias, true);
+      if (result.connected) {
+        setSourceOf(side, { kind: "remote", alias });
       }
-      await activePanel.reload();
     } catch (e) {
       reportError(e);
     }
-  }, [deps, activePanel, targetsOf, reportError]);
+  }, [pendingHostKey, deps, setSourceOf, reportError]);
+
+  const rejectPendingHostKey = useCallback(() => {
+    setPendingHostKey(null);
+  }, []);
+
+  // Копирование/перемещение из панели `fromId` в противоположную. Кнопки
+  // тулбара задают направление явно; шорткаты — из активной панели.
+  const copyOrMoveFrom = useCallback(
+    async (fromId: PanelId, move: boolean) => {
+      const from = panelOf(fromId);
+      const to = otherOf(fromId);
+      const entries = targetsOfPanel(from);
+      if (entries.length === 0) {
+        return;
+      }
+      try {
+        await deps.copyEntries(from.source, to.source, from.path, to.path, entries, move);
+        await to.reload();
+        if (move) {
+          await from.reload();
+        }
+      } catch (e) {
+        reportError(e);
+      }
+    },
+    [deps, panelOf, otherOf, targetsOfPanel, reportError],
+  );
+
+  const mkdirIn = useCallback(
+    async (id: PanelId) => {
+      const panel = panelOf(id);
+      const name = await promptName(t("panel.mkdir.prompt"));
+      if (name === null || name === "") {
+        return;
+      }
+      try {
+        await deps.makeDir(panel.source, joinPath(panel.path, name));
+        await panel.reload();
+      } catch (e) {
+        reportError(e);
+      }
+    },
+    [deps, panelOf, promptName, t, reportError],
+  );
+
+  const deleteIn = useCallback(
+    async (id: PanelId) => {
+      const panel = panelOf(id);
+      const entries = targetsOfPanel(panel);
+      if (entries.length === 0) {
+        return;
+      }
+      const ok = await confirm(t("panel.delete.confirm", { count: entries.length }));
+      if (!ok) {
+        return;
+      }
+      try {
+        for (const entry of entries) {
+          await deps.deletePath(
+            panel.source,
+            joinPath(panel.path, entry.name),
+            entry.kind === "directory",
+          );
+        }
+        await panel.reload();
+      } catch (e) {
+        reportError(e);
+      }
+    },
+    [deps, panelOf, targetsOfPanel, confirm, t, reportError],
+  );
+
+  // Перемещение в системную корзину (Delete / кнопка контекстного меню
+  // «В корзину»). Как и delete — с подтверждением. На платформах/окружениях
+  // без поддержки корзины ошибка репортится через onError (toast-warning), не
+  // как краш — пользователь может воспользоваться безвозвратным удалением.
+  const trashIn = useCallback(
+    async (id: PanelId) => {
+      const panel = panelOf(id);
+      const entries = targetsOfPanel(panel);
+      if (entries.length === 0) {
+        return;
+      }
+      const ok = await confirm(t("panel.trash.confirm", { count: entries.length }));
+      if (!ok) {
+        return;
+      }
+      try {
+        for (const entry of entries) {
+          await deps.trashPath(panel.source, joinPath(panel.path, entry.name));
+        }
+        await panel.reload();
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        reportError(new Error(t("panel.trash.unsupported", { message })));
+      }
+    },
+    [deps, panelOf, targetsOfPanel, confirm, t, reportError],
+  );
+
+  // Переименование записи по месту (Shift+F6 / кнопка). Берётся одна цель —
+  // запись под курсором или первая выделенная. Диалог предзаполнен текущим
+  // именем; пустое имя или имя без изменений — no-op.
+  const renameIn = useCallback(
+    async (id: PanelId) => {
+      const panel = panelOf(id);
+      const entry = targetsOfPanel(panel)[0];
+      if (entry === undefined) {
+        return;
+      }
+      const next = await uiPromptRich(t("rename.prompt", { name: entry.name }), {
+        initialValue: entry.name,
+        confirmLabel: t("dialog.rename"),
+      });
+      if (next === null || next === "" || next === entry.name) {
+        return;
+      }
+      try {
+        await deps.renamePath(
+          panel.source,
+          joinPath(panel.path, entry.name),
+          joinPath(panel.path, next),
+        );
+        await panel.reload();
+      } catch (e) {
+        reportError(e);
+      }
+    },
+    [deps, panelOf, targetsOfPanel, uiPromptRich, t, reportError],
+  );
+
+  // Обёртки «из активной панели» для клавиатурных шорткатов.
+  const runCopyOrMove = useCallback(
+    (move: boolean) => copyOrMoveFrom(activeId, move),
+    [copyOrMoveFrom, activeId],
+  );
+  const runMkdir = useCallback(() => mkdirIn(activeId), [mkdirIn, activeId]);
+  const runDelete = useCallback(() => deleteIn(activeId), [deleteIn, activeId]);
+  const runTrash = useCallback(() => trashIn(activeId), [trashIn, activeId]);
+  const runRename = useCallback(() => renameIn(activeId), [renameIn, activeId]);
+  // Ctrl+A: выделяет все записи активной панели (шорткат ОС-проводников).
+  const runSelectAll = useCallback(() => activePanel.selectAll(), [activePanel]);
 
   const runView = useCallback(async () => {
     const entries = targetsOf();
@@ -256,26 +512,47 @@ export function DualPanelManager({
     });
   }, [targetsOf, activePanel]);
 
+  // Открывает диалог свойств для конкретной записи конкретной панели —
+  // используется и клавиатурным шорткатом (через `runProperties`, всегда
+  // активная панель), и контекстным меню (панель/запись под курсором ПКМ,
+  // не обязательно активная).
+  const openPropertiesFor = useCallback(
+    async (panel: PanelController, entry: FileEntry) => {
+      const path = joinPath(panel.path, entry.name);
+      let symlinkTarget: string | null = null;
+      if (entry.kind === "symlink") {
+        symlinkTarget = await deps.readLink(panel.source, path).catch(() => null);
+      }
+      setPropsState({ entry, path, source: panel.source, symlinkTarget });
+    },
+    [deps],
+  );
+
   const runProperties = useCallback(async () => {
     const entries = targetsOf();
     const entry = entries[0];
     if (!entry) {
       return;
     }
-    const path = joinPath(activePanel.path, entry.name);
-    let symlinkTarget: string | null = null;
-    if (entry.kind === "symlink") {
-      symlinkTarget = await deps.readLink(activePanel.source, path).catch(() => null);
-    }
-    setPropsState({ entry, path, source: activePanel.source, symlinkTarget });
-  }, [targetsOf, activePanel, deps]);
+    await openPropertiesFor(activePanel, entry);
+  }, [targetsOf, activePanel, openPropertiesFor]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (viewer !== null || propsState !== null || searchOpen || archiveMode !== null) {
+      if (
+        viewer !== null ||
+        propsState !== null ||
+        searchOpen ||
+        archiveMode !== null ||
+        pendingPrompt !== null ||
+        pendingConfirm !== null
+      ) {
         return; // модалы перехватывают свои клавиши
       }
-      const action = actionForEvent(e.key, e.altKey);
+      if (isEditableTarget(e.target)) {
+        return; // фокус в строке пути/поле ввода — не перехватываем шорткаты
+      }
+      const action = actionForEvent(e.key, e.altKey, e.shiftKey, e.ctrlKey || e.metaKey);
       if (action === null) {
         return;
       }
@@ -299,6 +576,12 @@ export function DualPanelManager({
         case "delete":
           void runDelete();
           break;
+        case "trash":
+          void runTrash();
+          break;
+        case "rename":
+          void runRename();
+          break;
         case "up":
           void activePanel.navigateUp();
           break;
@@ -317,6 +600,9 @@ export function DualPanelManager({
         case "extract":
           runExtract();
           break;
+        case "selectAll":
+          runSelectAll();
+          break;
       }
     };
     window.addEventListener("keydown", onKey);
@@ -326,16 +612,133 @@ export function DualPanelManager({
     propsState,
     searchOpen,
     archiveMode,
+    pendingPrompt,
+    pendingConfirm,
     targetsOf,
     runView,
     runCopyOrMove,
     runMkdir,
     runDelete,
+    runTrash,
+    runRename,
     runProperties,
     runArchive,
     runExtract,
+    runSelectAll,
     activePanel,
   ]);
+
+  // Действия тулбара для панели `side`. Клик по кнопке делает панель активной
+  // (консистентность с курсором/выделением), затем выполняет направленную
+  // операцию. `hasTarget` — есть ли что копировать/перемещать/удалять в панели.
+  const actionsFor = useCallback(
+    (side: PanelId): PanelActions => ({
+      onMkdir: () => {
+        setActiveId(side);
+        void mkdirIn(side);
+      },
+      onCopy: () => {
+        setActiveId(side);
+        void copyOrMoveFrom(side, false);
+      },
+      onMove: () => {
+        setActiveId(side);
+        void copyOrMoveFrom(side, true);
+      },
+      onDelete: () => {
+        setActiveId(side);
+        void deleteIn(side);
+      },
+      onRename: () => {
+        setActiveId(side);
+        void renameIn(side);
+      },
+      hasTarget: targetsOfPanel(panelOf(side)).length > 0,
+    }),
+    [mkdirIn, copyOrMoveFrom, deleteIn, renameIn, targetsOfPanel, panelOf],
+  );
+
+  const leftActions = actionsFor("left");
+  const rightActions = actionsFor("right");
+
+  // Обёртки countDir «из этой панели» — привязывают countEntries к source
+  // конкретной панели. undefined, если deps не предоставляет countEntries
+  // (тогда FilePanel не считает объекты, директории показывают <DIR>).
+  const countDirFor = useCallback(
+    (panel: PanelController): ((dir: string) => Promise<number>) | undefined => {
+      const countEntries = deps.countEntries;
+      if (countEntries === undefined) {
+        return undefined;
+      }
+      return (dir: string) => countEntries(panel.source, dir);
+    },
+    [deps],
+  );
+  const leftCountDir = countDirFor(left);
+  const rightCountDir = countDirFor(right);
+
+  // Пункты контекстного меню (ПКМ) для записи панели `side`: Переименовать /
+  // В корзину / Удалить безвозвратно / Свойства. Клик ПКМ уже выделил ровно
+  // эту запись (см. `FilePanel.onRowContextMenu`), поэтому направленные
+  // операции (renameIn/trashIn/deleteIn) сработают именно над ней.
+  const contextMenuItemsFor = useCallback(
+    (side: PanelId) =>
+      (entry: FileEntry): ContextMenuItem[] => [
+        {
+          key: "rename",
+          label: t("contextMenu.rename"),
+          onSelect: () => void renameIn(side),
+        },
+        {
+          key: "trash",
+          label: t("contextMenu.trash"),
+          onSelect: () => void trashIn(side),
+        },
+        {
+          key: "delete",
+          label: t("contextMenu.deletePermanently"),
+          danger: true,
+          onSelect: () => void deleteIn(side),
+        },
+        {
+          key: "properties",
+          label: t("contextMenu.properties"),
+          onSelect: () => void openPropertiesFor(panelOf(side), entry),
+        },
+      ],
+    [t, renameIn, trashIn, deleteIn, openPropertiesFor, panelOf],
+  );
+
+  // Приём drop в панель `targetId`: копирование перетащенных записей из
+  // источника payload в `targetDir`. DnD — всегда copy (источник не трогаем).
+  // Копирование в ту же директорию того же источника игнорируется.
+  const dropInto = useCallback(
+    (targetId: PanelId, targetDir: string, payload: DragPayload): void => {
+      const to = panelOf(targetId);
+      if (isSameLocation(payload, to.source, targetDir)) {
+        return;
+      }
+      const entries: FileEntry[] = payload.entries.map((e) => ({
+        name: e.name,
+        kind: e.kind,
+        size: null,
+        uid: null,
+        gid: null,
+        permissions: null,
+        atime: null,
+        mtime: null,
+      }));
+      void (async () => {
+        try {
+          await deps.copyEntries(payload.source, to.source, payload.dir, targetDir, entries, false);
+          await to.reload();
+        } catch (e) {
+          reportError(e);
+        }
+      })();
+    },
+    [deps, panelOf, reportError],
+  );
 
   return (
     <div className={styles.manager} data-testid="dual-panel">
@@ -350,13 +753,35 @@ export function DualPanelManager({
         active={activeId === "left"}
         onActivate={() => setActiveId("left")}
         onOpenFile={(entry) => void openViewer(entry)}
+        listDir={(dir) => deps.loadDir(left.source, dir)}
+        idSuffix="left"
+        actions={leftActions}
+        onDropEntries={(dir, payload) => dropInto("left", dir, payload)}
+        contextMenuItems={contextMenuItemsFor("left")}
+        onSourceChange={(source) => void changeSource("left", source)}
+        {...(leftCountDir !== undefined ? { countDir: leftCountDir } : {})}
       />
       <FilePanel
         panel={right}
         active={activeId === "right"}
         onActivate={() => setActiveId("right")}
         onOpenFile={(entry) => void openViewer(entry)}
+        listDir={(dir) => deps.loadDir(right.source, dir)}
+        idSuffix="right"
+        actions={rightActions}
+        onDropEntries={(dir, payload) => dropInto("right", dir, payload)}
+        contextMenuItems={contextMenuItemsFor("right")}
+        onSourceChange={(source) => void changeSource("right", source)}
+        {...(rightCountDir !== undefined ? { countDir: rightCountDir } : {})}
       />
+      {pendingHostKey !== null && (
+        <HostKeyPrompt
+          host={pendingHostKey.alias}
+          decision={pendingHostKey.decision}
+          onConfirm={() => void confirmPendingHostKey()}
+          onReject={rejectPendingHostKey}
+        />
+      )}
       {viewer !== null && (
         <FileViewer
           name={viewer.name}
@@ -392,6 +817,36 @@ export function DualPanelManager({
           mode={archiveMode}
           onDone={() => void activePanel.reload()}
           onClose={() => setArchiveMode(null)}
+        />
+      )}
+      {pendingPrompt !== null && (
+        <PromptDialog
+          title={pendingPrompt.title}
+          initialValue={pendingPrompt.initialValue ?? ""}
+          confirmLabel={pendingPrompt.confirmLabel ?? t("dialog.ok")}
+          onSubmit={(value) => {
+            pendingPrompt.resolve(value);
+            setPendingPrompt(null);
+          }}
+          onCancel={() => {
+            pendingPrompt.resolve(null);
+            setPendingPrompt(null);
+          }}
+        />
+      )}
+      {pendingConfirm !== null && (
+        <ConfirmDialog
+          message={pendingConfirm.message}
+          danger
+          confirmLabel={t("dialog.delete")}
+          onConfirm={() => {
+            pendingConfirm.resolve(true);
+            setPendingConfirm(null);
+          }}
+          onCancel={() => {
+            pendingConfirm.resolve(false);
+            setPendingConfirm(null);
+          }}
         />
       )}
     </div>

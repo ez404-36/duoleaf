@@ -43,7 +43,48 @@ export const ru = {
   // Панель / менеджер
   "panel.local": "Локальная ФС",
   "panel.mkdir.prompt": "Имя новой директории",
-  "panel.delete.confirm": "Удалить {count} объект(ов)?",
+  "panel.delete.confirm": "Удалить безвозвратно {count} объект(ов)?",
+  "panel.trash.confirm": "Переместить в корзину {count} объект(ов)?",
+  "panel.trash.unsupported":
+    "Корзина недоступна на этой платформе/окружении: {message}. Используйте безвозвратное удаление (F8).",
+  "panel.empty": "Директория пуста.",
+
+  // Функциональные кнопки панели
+  "actions.mkdir": "Новая папка",
+  "actions.copy": "Копировать в соседнюю панель",
+  "actions.move": "Переместить в соседнюю панель",
+  "actions.delete": "Удалить безвозвратно",
+  "actions.rename": "Переименовать",
+
+  // Контекстное меню (ПКМ по записи)
+  "contextMenu.rename": "Переименовать",
+  "contextMenu.trash": "В корзину",
+  "contextMenu.deletePermanently": "Удалить безвозвратно",
+  "contextMenu.properties": "Свойства",
+
+  // Переименование
+  "rename.prompt": "Новое имя для «{name}»",
+
+  // Диалоги prompt/confirm
+  "dialog.ok": "ОК",
+  "dialog.cancel": "Отмена",
+  "dialog.delete": "Удалить",
+  "dialog.rename": "Переименовать",
+  "dialog.prompt.label": "Значение",
+
+  // Колонки панели
+  "column.name": "Имя",
+  "column.size": "Размер",
+  "column.perms": "Права",
+  "column.mtime": "Изменён",
+  "column.menu.open": "Настроить колонки",
+  "column.menu.title": "Колонки",
+  "column.resize": "Изменить ширину колонки {name}",
+  "column.itemCount": "{count} объект(ов)",
+
+  // Строка пути (инпут + автодополнение)
+  "path.label": "Текущий путь (Enter — перейти)",
+  "path.suggest.label": "Директории",
 
   // Просмотрщик
   "viewer.loading": "Загрузка…",
@@ -100,6 +141,14 @@ export const ru = {
   "hosts.reachable": "доступен",
   "hosts.unreachable": "недоступен",
 
+  // Хост-селектор панели (выбор источника: localhost / SSH-хост)
+  "hostSelector.label": "Источник панели",
+  "hostSelector.open": "Выбрать источник панели",
+  "hostSelector.local": "Локальная ФС",
+  "hostSelector.empty": "SSH-хостов нет — добавьте запись в ~/.ssh/config.",
+  "hostSelector.connecting": "Подключение к {alias}…",
+  "hostSelector.connectError": "Не удалось подключиться к {alias}: {message}",
+
   // Toast
   "toast.dismiss": "Закрыть уведомление",
 } as const;
@@ -131,7 +180,42 @@ export const en: Record<MessageKey, string> = {
 
   "panel.local": "Local FS",
   "panel.mkdir.prompt": "New directory name",
-  "panel.delete.confirm": "Delete {count} item(s)?",
+  "panel.delete.confirm": "Permanently delete {count} item(s)?",
+  "panel.trash.confirm": "Move {count} item(s) to trash?",
+  "panel.trash.unsupported":
+    "Trash is unavailable on this platform/environment: {message}. Use permanent delete (F8) instead.",
+  "panel.empty": "Directory is empty.",
+
+  "actions.mkdir": "New folder",
+  "actions.copy": "Copy to the other panel",
+  "actions.move": "Move to the other panel",
+  "actions.delete": "Delete permanently",
+  "actions.rename": "Rename",
+
+  "contextMenu.rename": "Rename",
+  "contextMenu.trash": "Move to trash",
+  "contextMenu.deletePermanently": "Delete permanently",
+  "contextMenu.properties": "Properties",
+
+  "rename.prompt": "New name for “{name}”",
+
+  "dialog.ok": "OK",
+  "dialog.cancel": "Cancel",
+  "dialog.delete": "Delete",
+  "dialog.rename": "Rename",
+  "dialog.prompt.label": "Value",
+
+  "column.name": "Name",
+  "column.size": "Size",
+  "column.perms": "Perms",
+  "column.mtime": "Modified",
+  "column.menu.open": "Configure columns",
+  "column.menu.title": "Columns",
+  "column.resize": "Resize {name} column",
+  "column.itemCount": "{count} item(s)",
+
+  "path.label": "Current path (Enter to go)",
+  "path.suggest.label": "Folders",
 
   "viewer.loading": "Loading…",
   "viewer.close": "Close",
@@ -180,6 +264,13 @@ export const en: Record<MessageKey, string> = {
   "hosts.checking": "checking…",
   "hosts.reachable": "reachable",
   "hosts.unreachable": "unreachable",
+
+  "hostSelector.label": "Panel source",
+  "hostSelector.open": "Choose panel source",
+  "hostSelector.local": "Local FS",
+  "hostSelector.empty": "No SSH hosts — add an entry to ~/.ssh/config.",
+  "hostSelector.connecting": "Connecting to {alias}…",
+  "hostSelector.connectError": "Failed to connect to {alias}: {message}",
 
   "toast.dismiss": "Dismiss notification",
 };

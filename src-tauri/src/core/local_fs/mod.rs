@@ -134,6 +134,27 @@ pub fn list_dir(path: &Path) -> Result<Vec<FileEntry>, LocalFsError> {
     Ok(entries)
 }
 
+/// Считает количество непосредственных дочерних записей директории
+/// (`.`/`..` не считаются). Используется для колонки «Размер» директории в
+/// UI — считается лениво по требованию для видимой строки, не при обычном
+/// листинге (см. AGENTS.md — избегать N+1 при обходе дерева).
+///
+/// # Errors
+/// [`LocalFsError::Io`] при сбое чтения.
+pub fn count_entries(path: &Path) -> Result<u64, LocalFsError> {
+    let mut count = 0u64;
+    for dir_entry in fs::read_dir(path)? {
+        let dir_entry = dir_entry?;
+        let name = dir_entry.file_name();
+        let name = name.to_string_lossy();
+        if is_dot_entry(&name) {
+            continue;
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
 /// Метаданные одной записи (следует по симлинкам).
 ///
 /// # Errors
@@ -320,6 +341,27 @@ mod tests {
     fn list_dir_empty() {
         let td = TempDir::new("empty");
         assert!(list_dir(&td.path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn count_entries_counts_files_and_dirs() {
+        let td = TempDir::new("count");
+        write_file(&td.path.join("a.txt"), b"x");
+        write_file(&td.path.join("b.txt"), b"y");
+        fs::create_dir(td.path.join("sub")).unwrap();
+        assert_eq!(count_entries(&td.path).unwrap(), 3);
+    }
+
+    #[test]
+    fn count_entries_empty_dir_is_zero() {
+        let td = TempDir::new("count-empty");
+        assert_eq!(count_entries(&td.path).unwrap(), 0);
+    }
+
+    #[test]
+    fn count_entries_missing_dir_errors() {
+        let missing = std::env::temp_dir().join("duoleaf-count-missing-xyz-123");
+        assert!(matches!(count_entries(&missing), Err(LocalFsError::Io(_))));
     }
 
     #[test]

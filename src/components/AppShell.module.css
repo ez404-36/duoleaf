@@ -41,9 +41,6 @@
 
 .panels {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1px;
-  background: var(--color-border);
   min-height: 0;
 }
 

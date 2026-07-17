@@ -1,11 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderWithProviders as render } from "@/test/renderWithProviders";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { DRAG_MIME } from "@/lib/dragPayload";
 import type { FileEntry } from "@/types/sftp";
 import type { ViewContent } from "@/types/fsView";
 import type { Bookmark } from "@/types/bookmarks";
+import type { PanelSource } from "@/types/panel";
 import type { DualPanelDeps } from "./DualPanelManager";
 import { DualPanelManager } from "./DualPanelManager";
 
@@ -21,6 +24,8 @@ function makeDeps(overrides?: Partial<DualPanelDeps>): DualPanelDeps {
     ),
     makeDir: vi.fn(() => Promise.resolve()),
     deletePath: vi.fn(() => Promise.resolve()),
+    trashPath: vi.fn(() => Promise.resolve()),
+    renamePath: vi.fn(() => Promise.resolve()),
     copyEntries: vi.fn(() => Promise.resolve()),
     setAttrs: vi.fn(() => Promise.resolve()),
     readLink: vi.fn(() => Promise.resolve("/target")),
@@ -127,6 +132,67 @@ describe("DualPanelManager", () => {
     await user.keyboard("{F8}");
     await waitFor(() => expect(deps.confirm).toHaveBeenCalled());
     expect(deps.deletePath).not.toHaveBeenCalled();
+  });
+
+  it("Delete перемещает выделенное в корзину после подтверждения", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.keyboard("{Delete}");
+    await waitFor(() =>
+      expect(deps.trashPath).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt"),
+    );
+    expect(deps.deletePath).not.toHaveBeenCalled();
+  });
+
+  it("Shift+Delete удаляет безвозвратно, минуя корзину", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.keyboard("{Shift>}{Delete}{/Shift}");
+    await waitFor(() =>
+      expect(deps.deletePath).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt", false),
+    );
+    expect(deps.trashPath).not.toHaveBeenCalled();
+  });
+
+  it("Delete не перемещает в корзину без подтверждения", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({ confirm: vi.fn(() => Promise.resolve(false)) });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.keyboard("{Delete}");
+    await waitFor(() => expect(deps.confirm).toHaveBeenCalled());
+    expect(deps.trashPath).not.toHaveBeenCalled();
+  });
+
+  it("ошибка trashPath репортится как предупреждение о неподдерживаемой корзине", async () => {
+    const user = userEvent.setup();
+    const onError = vi.fn();
+    const deps = makeDeps({
+      trashPath: vi.fn(() => Promise.reject(new Error("не поддерживается"))),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" onError={onError} />);
+    const rows = await screen.findAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{Delete}");
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith(expect.stringContaining("не поддерживается")),
+    );
+  });
+
+  it("Ctrl+A выделяет все записи активной панели", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    await user.keyboard("{Control>}a{/Control}");
+    // Обе записи левой панели выделены — F8 без явного клика должен удалить обе.
+    await user.keyboard("{F8}");
+    await waitFor(() => expect(deps.deletePath).toHaveBeenCalledTimes(2));
+    expect(deps.deletePath).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt", false);
+    expect(deps.deletePath).toHaveBeenCalledWith({ kind: "local" }, "/home/dir", true);
   });
 
   it("F5 копирует выделенное в другую панель", async () => {
@@ -432,5 +498,568 @@ describe("DualPanelManager", () => {
       { kind: "remote", alias: "web" },
       "/srv",
     );
+  });
+});
+
+describe("DualPanelManager — строка пути", () => {
+  it("Enter в строке пути навигирует активную панель", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    (deps.loadDir as ReturnType<typeof vi.fn>).mockClear();
+    const input = screen.getByTestId("path-input-left");
+    await user.clear(input);
+    await user.type(input, "/etc");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(deps.loadDir).toHaveBeenCalledWith({ kind: "local" }, "/etc"));
+  });
+
+  it("Backspace в строке пути не триггерит навигацию вверх (шорткат подавлен)", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home/egor" />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    (deps.loadDir as ReturnType<typeof vi.fn>).mockClear();
+    const input = screen.getByTestId("path-input-left");
+    await user.click(input);
+    await user.keyboard("{Backspace}");
+    // navigateUp загрузил бы родителя "/home" — этого быть не должно.
+    expect(deps.loadDir).not.toHaveBeenCalledWith({ kind: "local" }, "/home");
+  });
+
+  it("подсказки строятся через loadDir набранной директории", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      loadDir: vi.fn(() =>
+        Promise.resolve([file("logs", "directory"), file("lib", "directory"), file("x.txt")]),
+      ),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    await screen.findAllByTestId("panel-row-logs");
+    const input = screen.getByTestId("path-input-left");
+    await user.clear(input);
+    await user.type(input, "/var/l");
+    await waitFor(() => expect(screen.getByTestId("path-suggest-left")).toBeInTheDocument());
+    expect(screen.getByTestId("path-option-lib")).toBeInTheDocument();
+    expect(screen.getByTestId("path-option-logs")).toBeInTheDocument();
+    expect(deps.loadDir).toHaveBeenCalledWith({ kind: "local" }, "/var");
+  });
+});
+
+describe("DualPanelManager — встроенные prompt/confirm (без deps.*)", () => {
+  it("F7 без deps.promptName показывает кастомный PromptDialog и создаёт папку", async () => {
+    const user = userEvent.setup();
+    const promptSpy = vi.spyOn(window, "prompt");
+    const { promptName: _p, ...deps } = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    await user.keyboard("{F7}");
+    const input = await screen.findByTestId("prompt-input");
+    await user.type(input, "newdir");
+    await user.click(screen.getByTestId("prompt-submit"));
+    await waitFor(() =>
+      expect(deps.makeDir).toHaveBeenCalledWith({ kind: "local" }, "/home/newdir"),
+    );
+    // Нативный prompt не вызывался.
+    expect(promptSpy).not.toHaveBeenCalled();
+    promptSpy.mockRestore();
+  });
+
+  it("F8 без deps.confirm показывает кастомный ConfirmDialog и удаляет", async () => {
+    const user = userEvent.setup();
+    const confirmSpy = vi.spyOn(window, "confirm");
+    const { confirm: _c, ...deps } = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    const rows = await screen.findAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{F8}");
+    await screen.findByTestId("confirm-dialog");
+    await user.click(screen.getByTestId("confirm-ok"));
+    await waitFor(() =>
+      expect(deps.deletePath).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt", false),
+    );
+    expect(confirmSpy).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
+  });
+
+  it("отмена в кастомном ConfirmDialog не удаляет", async () => {
+    const user = userEvent.setup();
+    const { confirm: _c, ...deps } = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    const rows = await screen.findAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{F8}");
+    await screen.findByTestId("confirm-dialog");
+    await user.click(screen.getByTestId("confirm-cancel"));
+    expect(deps.deletePath).not.toHaveBeenCalled();
+  });
+});
+
+describe("DualPanelManager — тулбар кнопок (направленные операции)", () => {
+  /** Возвращает все тулбары (левый — [0], правый — [1]). */
+  async function ready(deps: DualPanelDeps): Promise<void> {
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    await screen.findAllByTestId("panel-row-a.txt");
+  }
+
+  it("копировать из левой панели: copyEntries(left→right,false) + reload правой", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await ready(deps);
+    // Выделяем запись в левой панели.
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    const copyButtons = screen.getAllByTestId("action-copy");
+    await user.click(copyButtons[0]!); // левый тулбар
+    await waitFor(() =>
+      expect(deps.copyEntries).toHaveBeenCalledWith(
+        { kind: "local" },
+        { kind: "local" },
+        "/home",
+        "/home",
+        expect.arrayContaining([expect.objectContaining({ name: "a.txt" })]),
+        false,
+      ),
+    );
+  });
+
+  it("переместить из левой панели: move=true", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await ready(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    const moveButtons = screen.getAllByTestId("action-move");
+    await user.click(moveButtons[0]!);
+    await waitFor(() =>
+      expect(deps.copyEntries).toHaveBeenCalledWith(
+        { kind: "local" },
+        { kind: "local" },
+        "/home",
+        "/home",
+        expect.any(Array),
+        true,
+      ),
+    );
+  });
+
+  it("новая папка из тулбара правой панели создаёт папку в правой", async () => {
+    const user = userEvent.setup();
+    const { promptName: _p, ...deps } = makeDeps();
+    await ready(deps);
+    const mkdirButtons = screen.getAllByTestId("action-mkdir");
+    await user.click(mkdirButtons[1]!); // правый тулбар
+    const input = await screen.findByTestId("prompt-input");
+    await user.type(input, "created");
+    await user.click(screen.getByTestId("prompt-submit"));
+    await waitFor(() =>
+      expect(deps.makeDir).toHaveBeenCalledWith({ kind: "local" }, "/home/created"),
+    );
+  });
+
+  it("удалить из тулбара с подтверждением", async () => {
+    const user = userEvent.setup();
+    const { confirm: _c, ...deps } = makeDeps();
+    await ready(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    const deleteButtons = screen.getAllByTestId("action-delete");
+    await user.click(deleteButtons[0]!);
+    await screen.findByTestId("confirm-dialog");
+    await user.click(screen.getByTestId("confirm-ok"));
+    await waitFor(() =>
+      expect(deps.deletePath).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt", false),
+    );
+  });
+
+  it("без цели кнопки copy/move/rename/delete отключены", async () => {
+    const deps = makeDeps();
+    await ready(deps);
+    // Ничего не выделено, курсора нет → hasTarget=false.
+    expect(screen.getAllByTestId("action-copy")[0]!).toBeDisabled();
+    expect(screen.getAllByTestId("action-rename")[0]!).toBeDisabled();
+    expect(screen.getAllByTestId("action-delete")[0]!).toBeDisabled();
+  });
+
+  it("переименование из тулбара: диалог предзаполнен именем, renamePath(from→to)", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await ready(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    const renameButtons = screen.getAllByTestId("action-rename");
+    await user.click(renameButtons[0]!);
+    const input = await screen.findByTestId<HTMLInputElement>("prompt-input");
+    // Предзаполнено текущим именем.
+    expect(input).toHaveValue("a.txt");
+    await user.clear(input);
+    await user.type(input, "b.txt");
+    await user.click(screen.getByTestId("prompt-submit"));
+    await waitFor(() =>
+      expect(deps.renamePath).toHaveBeenCalledWith(
+        { kind: "local" },
+        "/home/a.txt",
+        "/home/b.txt",
+      ),
+    );
+  });
+
+  it("Shift+F6 переименовывает запись под курсором активной панели", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await ready(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{Shift>}{F6}{/Shift}");
+    const input = await screen.findByTestId<HTMLInputElement>("prompt-input");
+    await user.clear(input);
+    await user.type(input, "renamed.txt");
+    await user.click(screen.getByTestId("prompt-submit"));
+    await waitFor(() =>
+      expect(deps.renamePath).toHaveBeenCalledWith(
+        { kind: "local" },
+        "/home/a.txt",
+        "/home/renamed.txt",
+      ),
+    );
+  });
+
+  it("имя без изменений — renamePath не вызывается", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await ready(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.click(screen.getAllByTestId("action-rename")[0]!);
+    await screen.findByTestId("prompt-input");
+    // Не меняем значение, подтверждаем.
+    await user.click(screen.getByTestId("prompt-submit"));
+    expect(deps.renamePath).not.toHaveBeenCalled();
+  });
+});
+
+describe("DualPanelManager — drag-and-drop между панелями", () => {
+  function fakeDataTransfer(initial?: Record<string, string>) {
+    const store = new Map<string, string>(Object.entries(initial ?? {}));
+    return {
+      effectAllowed: "none",
+      dropEffect: "none",
+      get types(): string[] {
+        return [...store.keys()];
+      },
+      setData: (type: string, value: string) => store.set(type, value),
+      getData: (type: string) => store.get(type) ?? "",
+      setDragImage: vi.fn(),
+    };
+  }
+
+  it("drop из левой панели на директорию правой копирует (copy-only) и релоадит правую", async () => {
+    const deps = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    // Тащим из левой (эмулируем dragstart, чтобы получить payload).
+    const dtStart = fakeDataTransfer();
+    fireEvent.dragStart(screen.getAllByTestId("panel-row-a.txt")[0]!, { dataTransfer: dtStart });
+    const raw = dtStart.getData(DRAG_MIME);
+    // Дропаем на директорию `dir` правой панели → targetDir=/home/dir (≠ /home).
+    const dtDrop = fakeDataTransfer({ [DRAG_MIME]: raw });
+    const rightDir = screen.getAllByTestId("panel-row-dir")[1]!; // правая панель
+    fireEvent.dragOver(rightDir, { dataTransfer: dtDrop });
+    fireEvent.drop(rightDir, { dataTransfer: dtDrop });
+    await waitFor(() =>
+      expect(deps.copyEntries).toHaveBeenCalledWith(
+        { kind: "local" },
+        { kind: "local" },
+        "/home",
+        "/home/dir",
+        expect.arrayContaining([expect.objectContaining({ name: "a.txt" })]),
+        false,
+      ),
+    );
+  });
+
+  it("drop в ту же директорию того же источника — no-op", async () => {
+    const deps = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    // Тащим из левой и дропаем в тело ЛЕВОЙ же (та же директория/источник).
+    const dtStart = fakeDataTransfer();
+    fireEvent.dragStart(screen.getAllByTestId("panel-row-a.txt")[0]!, { dataTransfer: dtStart });
+    const raw = dtStart.getData(DRAG_MIME);
+    const dtDrop = fakeDataTransfer({ [DRAG_MIME]: raw });
+    const leftList = screen.getByTestId("panel-list-left");
+    fireEvent.dragOver(leftList, { dataTransfer: dtDrop });
+    fireEvent.drop(leftList, { dataTransfer: dtDrop });
+    expect(deps.copyEntries).not.toHaveBeenCalled();
+  });
+});
+
+describe("DualPanelManager — контекстное меню (ПКМ)", () => {
+  it("ПКМ по записи открывает меню с 4 пунктами", async () => {
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    const menu = await screen.findByTestId("context-menu");
+    expect(menu).toBeInTheDocument();
+    expect(screen.getByTestId("context-menu-rename")).toHaveTextContent("Переименовать");
+    expect(screen.getByTestId("context-menu-trash")).toHaveTextContent("В корзину");
+    expect(screen.getByTestId("context-menu-delete")).toHaveTextContent(
+      "Удалить безвозвратно",
+    );
+    expect(screen.getByTestId("context-menu-properties")).toHaveTextContent("Свойства");
+  });
+
+  it("ПКМ по невыделенной записи заменяет выделение ею", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    // Сначала выделяем dir обычным кликом.
+    await user.click(screen.getAllByTestId("panel-row-dir")[0]!);
+    // ПКМ по a.txt должен снять выделение с dir и выделить a.txt.
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await screen.findByTestId("context-menu");
+    expect(screen.getAllByTestId("panel-row-a.txt")[0]!).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getAllByTestId("panel-row-dir")[0]!).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("пункт «Переименовать» открывает PromptDialog для записи под ПКМ", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.click(await screen.findByTestId("context-menu-rename"));
+    const input = await screen.findByTestId<HTMLInputElement>("prompt-input");
+    expect(input).toHaveValue("a.txt");
+  });
+
+  it("пункт «В корзину» вызывает trashPath после подтверждения", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.click(await screen.findByTestId("context-menu-trash"));
+    await waitFor(() =>
+      expect(deps.trashPath).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt"),
+    );
+  });
+
+  it("пункт «Удалить безвозвратно» вызывает deletePath после подтверждения", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.click(await screen.findByTestId("context-menu-delete"));
+    await waitFor(() =>
+      expect(deps.deletePath).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt", false),
+    );
+  });
+
+  it("пункт «Свойства» открывает PropertiesDialog для записи под ПКМ", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.click(await screen.findByTestId("context-menu-properties"));
+    expect(await screen.findByTestId("properties-dialog")).toBeInTheDocument();
+  });
+
+  it("клик по пункту меню закрывает меню", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.click(await screen.findByTestId("context-menu-properties"));
+    await waitFor(() => expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument());
+  });
+
+  it("ПКМ в правой панели действует на правую панель, не на активную (левую)", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    // Левая панель активна по умолчанию; кликаем ПКМ в правой — не должно
+    // менять активность и должно работать над правой панелью (та же source).
+    const rightRow = screen.getAllByTestId("panel-row-a.txt")[1]!;
+    fireEvent.contextMenu(rightRow);
+    await user.click(await screen.findByTestId("context-menu-trash"));
+    await waitFor(() => expect(deps.trashPath).toHaveBeenCalled());
+  });
+});
+
+describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-подключение", () => {
+  // HostSelector использует дефолтные зависимости (services/sshInventory →
+  // invoke("ssh_list_hosts")), не пробрасываемые через DualPanelDeps — мокаем
+  // Tauri IPC напрямую (как и BookmarksBar в других тестах этого файла).
+  beforeEach(() => {
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "ssh_list_hosts"
+          ? [{ alias: "web", hostname: "10.0.0.1", user: null, port: 22, identityFile: null }]
+          : cmd === "bookmarks_list"
+            ? []
+            : undefined,
+      ),
+    );
+  });
+
+  it("хост-селектор рендерится над тулбаром для каждой панели", async () => {
+    const deps = makeDeps();
+    await renderReady(deps);
+    expect(screen.getAllByTestId("host-selector-trigger")).toHaveLength(2);
+  });
+
+  it("выбор local не требует подключения — переключает источник немедленно", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({ connect: vi.fn() });
+    await renderReady(deps);
+    const trigger = screen.getAllByTestId("host-selector-trigger")[0]!;
+    await user.click(trigger);
+    await user.click(screen.getAllByTestId("host-selector-local")[0]!);
+    expect(deps.connect).not.toHaveBeenCalled();
+  });
+
+  it("без deps.connect переключение на remote-источник происходит немедленно", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    await renderReady(deps);
+    const trigger = screen.getAllByTestId("host-selector-trigger")[0]!;
+    await user.click(trigger);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home"),
+    );
+  });
+
+  it("успешное подключение (connected: true) переключает панель на remote", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn(() => Promise.resolve({ connected: true, hostKeyDecision: null }));
+    const deps = makeDeps({
+      connect,
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    expect(connect).toHaveBeenCalledWith("web", false);
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home"),
+    );
+  });
+
+  it("host-key unknown — показывает HostKeyPrompt вместо немедленного переключения", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn(() =>
+      Promise.resolve({
+        connected: false,
+        hostKeyDecision: { decision: "unknown" as const, fingerprint: "SHA256:abc" },
+      }),
+    );
+    const deps = makeDeps({ connect });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    expect(await screen.findByTestId("host-key-prompt")).toBeInTheDocument();
+    expect(screen.getByTestId("host-key-fingerprint")).toHaveTextContent("SHA256:abc");
+    // Панель ещё не переключилась на remote — loadDir с remote source не вызван.
+    expect(deps.loadDir).not.toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home");
+  });
+
+  it("подтверждение HostKeyPrompt повторяет connect с trustUnknown=true и переключает панель", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn((_alias: string, trustUnknown: boolean) =>
+      Promise.resolve(
+        trustUnknown
+          ? { connected: true, hostKeyDecision: null }
+          : {
+              connected: false,
+              hostKeyDecision: { decision: "unknown" as const, fingerprint: "SHA256:abc" },
+            },
+      ),
+    );
+    const deps = makeDeps({
+      connect,
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await screen.findByTestId("host-key-prompt");
+    await user.click(screen.getByText("Доверять и подключиться"));
+    expect(connect).toHaveBeenCalledWith("web", true);
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home"),
+    );
+    expect(screen.queryByTestId("host-key-prompt")).not.toBeInTheDocument();
+  });
+
+  it("отклонение HostKeyPrompt не переключает панель", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn(() =>
+      Promise.resolve({
+        connected: false,
+        hostKeyDecision: { decision: "unknown" as const, fingerprint: "SHA256:abc" },
+      }),
+    );
+    const deps = makeDeps({ connect });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await screen.findByTestId("host-key-prompt");
+    await user.click(screen.getByText("Отклонить"));
+    expect(screen.queryByTestId("host-key-prompt")).not.toBeInTheDocument();
+    expect(deps.loadDir).not.toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home");
+  });
+
+  it("ошибка connect (не host-key) репортится через onError, не открывает HostKeyPrompt", async () => {
+    const user = userEvent.setup();
+    const onError = vi.fn();
+    const connect = vi.fn(() => Promise.reject(new Error("хост не найден в инвентаре: web")));
+    const deps = makeDeps({ connect });
+    render(<DualPanelManager deps={deps} initialPath="/home" onError={onError} />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith(expect.stringContaining("не найден")),
+    );
+    expect(screen.queryByTestId("host-key-prompt")).not.toBeInTheDocument();
+  });
+
+  it("хост-селектор правой панели независим от левой", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      connect: vi.fn(() => Promise.resolve({ connected: true, hostKeyDecision: null })),
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    await renderReady(deps);
+    const rightTrigger = screen.getAllByTestId("host-selector-trigger")[1]!;
+    await user.click(rightTrigger);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home"),
+    );
+    // Левая панель осталась local.
+    expect(screen.getAllByTestId("host-selector-trigger")[0]!).toHaveTextContent("Локальная ФС");
   });
 });

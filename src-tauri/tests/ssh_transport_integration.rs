@@ -11,9 +11,12 @@ use std::sync::Arc;
 
 use duoleaf_lib::core::attrs::AttrChange;
 use duoleaf_lib::core::sftp_native::{transfer, SftpClient};
+use duoleaf_lib::core::ssh::InventoryService;
 use duoleaf_lib::core::ssh_transport::{
-    trust_all_policy, AuthConfig, AuthMethodKind, HostKeyDecision, HostKeyVerifier, SshConnection,
+    reject_unknown_policy, trust_all_policy, AuthConfig, AuthMethodKind, ConnectionError,
+    HostKeyDecision, HostKeyVerifier, SshConnection,
 };
+use duoleaf_lib::core::transport_manager::{PasswordProvider, TransportManager};
 use sshd_harness::TestSshd;
 use tokio_util::sync::CancellationToken;
 
@@ -55,6 +58,41 @@ async fn connect_authenticates_and_tofu_unknown() {
     }
     assert!(conn.accepted_key().is_some());
     conn.disconnect().await.expect("disconnect");
+}
+
+#[tokio::test]
+async fn reject_unknown_policy_surfaces_host_key_rejected() {
+    // Регрессионный тест: connect с `reject_unknown_policy()` против
+    // неизвестного хоста должен вернуть `ConnectionError::HostKeyRejected`
+    // (не голую сетевую ошибку russh) — именно так UI отличает «нужен
+    // TOFU-запрос пользователю» от прочих сбоев подключения.
+    let Some(sshd) = TestSshd::try_start() else {
+        eprintln!("SKIP: sshd/ssh-keygen недоступны — интеграционный тест пропущен");
+        return;
+    };
+
+    let auth = AuthConfig {
+        user: sshd.user.clone(),
+        methods: vec![AuthMethodKind::KeyFile {
+            path: sshd.client_key_path.to_string_lossy().into_owned(),
+        }],
+    };
+    let result = SshConnection::connect(
+        "127.0.0.1",
+        ("127.0.0.1", sshd.port),
+        HostKeyVerifier::default(),
+        reject_unknown_policy(),
+        &auth,
+        || None,
+    )
+    .await;
+
+    match result {
+        Err(ConnectionError::HostKeyRejected(HostKeyDecision::Unknown { fingerprint })) => {
+            assert!(fingerprint.starts_with("SHA256:"));
+        }
+        other => panic!("ожидался HostKeyRejected(Unknown), получено {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -116,6 +154,27 @@ async fn sftp_list_mkdir_rename_remove_symlink() {
     sftp.remove_dir(&renamed).await.expect("remove dir");
     let entries = sftp.list_dir(&base).await.expect("list after cleanup");
     assert!(!entries.iter().any(|e| e.name == "renamed_dir"));
+
+    conn.disconnect().await.ok();
+}
+
+#[tokio::test]
+async fn count_entries_counts_children_over_sftp() {
+    let Some(sshd) = TestSshd::try_start() else {
+        eprintln!("SKIP: sshd недоступен");
+        return;
+    };
+    let conn = connect(&sshd, HostKeyVerifier::default()).await;
+    let sftp = SftpClient::open(&conn).await.expect("SFTP open");
+
+    let base = sshd.dir.to_string_lossy().into_owned();
+    let sub = format!("{base}/count_test_dir");
+    sftp.mkdir(&sub).await.expect("mkdir");
+    std::fs::write(sshd.dir.join("count_test_dir/a.txt"), b"x").unwrap();
+    std::fs::write(sshd.dir.join("count_test_dir/b.txt"), b"y").unwrap();
+
+    let count = sftp.count_entries(&sub).await.expect("count_entries");
+    assert_eq!(count, 2);
 
     conn.disconnect().await.ok();
 }
@@ -234,6 +293,82 @@ async fn upload_and_download_round_trip_with_progress() {
     assert_eq!(std::fs::read(&local_dst).unwrap(), payload);
 
     conn.disconnect().await.ok();
+}
+
+/// Строит `~/.ssh/config`-подобный файл, описывающий тестовый sshd как хост
+/// `alias`, во временной директории `dir`.
+fn write_inventory_config(dir: &std::path::Path, alias: &str, sshd: &TestSshd) -> std::path::PathBuf {
+    let config_path = dir.join("ssh_config");
+    let content = format!(
+        "Host {alias}\n    HostName 127.0.0.1\n    Port {port}\n    User {user}\n    IdentityFile {key}\n",
+        port = sshd.port,
+        user = sshd.user,
+        key = sshd.client_key_path.display(),
+    );
+    std::fs::write(&config_path, content).unwrap();
+    config_path
+}
+
+#[tokio::test]
+async fn transport_manager_connect_persists_tofu_key_to_known_hosts() {
+    // Регрессионный тест: после первого connect к неизвестному хосту (TOFU
+    // Unknown, принято политикой) TransportManager должен дописать ключ в
+    // known_hosts — иначе следующий connect снова покажет Unknown вместо
+    // Trusted (запись должна быть постоянной, а не только для текущей сессии).
+    let Some(sshd) = TestSshd::try_start() else {
+        eprintln!("SKIP: sshd/ssh-keygen недоступны — интеграционный тест пропущен");
+        return;
+    };
+
+    let dir = std::env::temp_dir().join(format!(
+        "duoleaf-mgr-tofu-{}-{}",
+        std::process::id(),
+        sshd.port
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = write_inventory_config(&dir, "testhost", &sshd);
+    let known_hosts_path = dir.join("known_hosts");
+
+    let mgr = TransportManager::new(
+        InventoryService::new(config_path),
+        Some(known_hosts_path.clone()),
+    );
+    let provider: PasswordProvider = Arc::new(|_| None);
+
+    // known_hosts ещё не существует.
+    assert!(!known_hosts_path.exists());
+
+    let session = mgr
+        .connect("testhost", trust_all_policy(), &provider)
+        .await
+        .expect("первый connect (TOFU Unknown, принят) должен пройти");
+    assert!(matches!(
+        session.connection().host_key_decision(),
+        Some(HostKeyDecision::Unknown { .. })
+    ));
+
+    // Ключ должен быть записан в known_hosts после успешного TOFU-подтверждения.
+    let content = std::fs::read_to_string(&known_hosts_path).expect("known_hosts должен быть создан");
+    assert!(content.contains("testhost"));
+
+    // Второй connect на новом менеджере (свежий verifier из файла) с
+    // reject_unknown_policy() должен теперь пройти без вопроса — ключ уже
+    // trusted, а не unknown.
+    mgr.disconnect("testhost").await;
+    let mgr2 = TransportManager::new(
+        InventoryService::new(dir.join("ssh_config")),
+        Some(known_hosts_path.clone()),
+    );
+    let session2 = mgr2
+        .connect("testhost", reject_unknown_policy(), &provider)
+        .await
+        .expect("второй connect должен пройти без вопроса (ключ уже trusted)");
+    assert_eq!(
+        session2.connection().host_key_decision(),
+        Some(&HostKeyDecision::Trusted)
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[tokio::test]

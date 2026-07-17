@@ -1,0 +1,93 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Tooltip } from "./Tooltip";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("Tooltip", () => {
+  it("не показывается изначально", () => {
+    render(
+      <Tooltip label="Новая папка">
+        <button type="button">Кнопка</button>
+      </Tooltip>,
+    );
+    expect(screen.queryByTestId("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("показывается по наведению (с задержкой) и скрывается по уходу мыши", async () => {
+    const user = userEvent.setup();
+    render(
+      <Tooltip label="Новая папка">
+        <button type="button">Кнопка</button>
+      </Tooltip>,
+    );
+    await user.hover(screen.getByRole("button"));
+    // Задержка показа — сразу после наведения тултипа ещё нет.
+    expect(screen.queryByTestId("tooltip")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("tooltip")).toHaveTextContent("Новая папка"));
+
+    await user.unhover(screen.getByRole("button"));
+    expect(screen.queryByTestId("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("показывается по фокусу клавиатурой и скрывается по blur", async () => {
+    const user = userEvent.setup();
+    render(
+      <Tooltip label="Копировать">
+        <button type="button">Кнопка</button>
+      </Tooltip>,
+    );
+    await user.tab();
+    expect(screen.getByRole("button")).toHaveFocus();
+    await waitFor(() => expect(screen.getByTestId("tooltip")).toHaveTextContent("Копировать"));
+    await user.tab();
+    expect(screen.queryByTestId("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("Escape скрывает тултип без потери фокуса", async () => {
+    const user = userEvent.setup();
+    render(
+      <Tooltip label="Удалить">
+        <button type="button">Кнопка</button>
+      </Tooltip>,
+    );
+    await user.tab();
+    await waitFor(() => expect(screen.getByTestId("tooltip")).toBeInTheDocument());
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("tooltip")).not.toBeInTheDocument();
+    expect(screen.getByRole("button")).toHaveFocus();
+  });
+
+  it("не перезаписывает существующие обработчики триггера", async () => {
+    const onFocus = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <Tooltip label="Свойства">
+        <button type="button" onFocus={onFocus}>
+          Кнопка
+        </button>
+      </Tooltip>,
+    );
+    await user.tab();
+    expect(onFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it("aria-describedby на обёртке указывает на тултип, когда он виден", async () => {
+    const user = userEvent.setup();
+    render(
+      <Tooltip label="Переименовать">
+        <button type="button">Кнопка</button>
+      </Tooltip>,
+    );
+    const wrapper = screen.getByRole("button").parentElement!;
+    expect(wrapper).not.toHaveAttribute("aria-describedby");
+    await user.tab();
+    await waitFor(() => {
+      const tooltip = screen.getByTestId("tooltip");
+      expect(wrapper.getAttribute("aria-describedby")).toBe(tooltip.id);
+    });
+  });
+});

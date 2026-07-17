@@ -167,6 +167,21 @@ impl TransportManager {
         )
         .await?;
 
+        // После успешного TOFU-подтверждения (Unknown/Changed, принятого
+        // политикой) записываем ключ в known_hosts, иначе следующее
+        // подключение снова покажет Unknown — TOFU-запись должна быть
+        // постоянной, а не только на время сессии. Для уже `Trusted`
+        // (точное совпадение с существующей записью) — ничего не пишем,
+        // иначе known_hosts будет дублироваться на каждый connect.
+        let needs_persist = connection
+            .host_key_decision()
+            .is_some_and(super::ssh_transport::HostKeyDecision::needs_confirmation);
+        if needs_persist {
+            if let (Some(entry), Some(path)) = (connection.accepted_key(), &self.known_hosts_path) {
+                HostKeyVerifier::append_to_file(path, entry).ok();
+            }
+        }
+
         let sftp = SftpClient::open(&connection)
             .await
             .map_err(|e| ManagerError::Sftp(e.to_string()))?;

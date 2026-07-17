@@ -28,6 +28,8 @@ pub enum FileOpError {
     Sftp(SftpError),
     /// Ошибка ввода-вывода.
     Io(std::io::Error),
+    /// Ошибка перемещения в системную корзину/trash.
+    Trash(trash::Error),
 }
 
 impl fmt::Display for FileOpError {
@@ -37,6 +39,7 @@ impl fmt::Display for FileOpError {
             FileOpError::Local(e) => write!(f, "{e}"),
             FileOpError::Sftp(e) => write!(f, "{e}"),
             FileOpError::Io(e) => write!(f, "ошибка ввода-вывода: {e}"),
+            FileOpError::Trash(e) => write!(f, "ошибка корзины: {e}"),
         }
     }
 }
@@ -61,6 +64,11 @@ impl From<SftpError> for FileOpError {
 impl From<std::io::Error> for FileOpError {
     fn from(e: std::io::Error) -> Self {
         FileOpError::Io(e)
+    }
+}
+impl From<trash::Error> for FileOpError {
+    fn from(e: trash::Error) -> Self {
+        FileOpError::Trash(e)
     }
 }
 
@@ -186,6 +194,32 @@ pub fn delete_local_guarded(path: &Path, home: Option<&Path>) -> Result<(), File
     Ok(())
 }
 
+/// Перемещает локальную запись в системную корзину (Trash/Recycle Bin), но
+/// только если цель не является корневой/домашней (та же защита, что и у
+/// [`delete_local_guarded`]).
+///
+/// Поддерживается на Windows, macOS и freedesktop-совместимых окружениях
+/// Linux (GNOME/KDE/XFCE и т.п.) через крейт `trash`. На неподдерживаемых
+/// Linux-окружениях (нет freedesktop trash) вызывающий получит
+/// [`FileOpError::Trash`] — UI должен показать это как предупреждение и
+/// предложить безвозвратное удаление, а не падать.
+///
+/// # Errors
+/// [`FileOpError::Io`] при защищённой цели; [`FileOpError::Trash`] при сбое
+/// перемещения в корзину.
+pub fn trash_local_guarded(path: &Path, home: Option<&Path>) -> Result<(), FileOpError> {
+    let path_str = path.to_string_lossy();
+    let home_str = home.map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
+    if crate::core::validation::is_root_or_home_delete_target(&path_str, &home_str) {
+        return Err(FileOpError::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "перемещение в корзину корневой/домашней директории запрещено",
+        )));
+    }
+    trash::delete(path)?;
+    Ok(())
+}
+
 /// Тип конечной точки операции для UI/команд (local/remote).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Endpoint {
@@ -297,6 +331,46 @@ mod tests {
     }
 
     #[test]
+    fn trash_guarded_rejects_root() {
+        let err = trash_local_guarded(Path::new("/"), None).unwrap_err();
+        assert!(matches!(err, FileOpError::Io(_)));
+    }
+
+    #[test]
+    fn trash_guarded_rejects_home() {
+        let home = Path::new("/home/user");
+        let err = trash_local_guarded(home, Some(home)).unwrap_err();
+        assert!(matches!(err, FileOpError::Io(_)));
+    }
+
+    #[test]
+    fn trash_guarded_moves_normal_file() {
+        let td = TempDir::new("trash-file");
+        let file = td.path.join("f");
+        write_file(&file, b"x");
+        trash_local_guarded(&file, Some(Path::new("/home/user"))).unwrap();
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn trash_guarded_moves_normal_dir() {
+        let td = TempDir::new("trash-dir");
+        let dir = td.path.join("d");
+        std::fs::create_dir(&dir).unwrap();
+        write_file(&dir.join("inner"), b"x");
+        trash_local_guarded(&dir, Some(Path::new("/home/user"))).unwrap();
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn trash_guarded_missing_target_errors() {
+        let td = TempDir::new("trash-missing");
+        let err =
+            trash_local_guarded(&td.path.join("nope"), Some(Path::new("/home/user"))).unwrap_err();
+        assert!(matches!(err, FileOpError::Trash(_)));
+    }
+
+    #[test]
     fn endpoint_is_remote() {
         assert!(Endpoint::Remote {
             alias: "web".into(),
@@ -316,6 +390,8 @@ mod tests {
         assert!(s.to_string().contains("SFTP"));
         let io: FileOpError = std::io::Error::other("x").into();
         assert!(io.to_string().contains("ввода-вывода"));
+        let trash_err: FileOpError = trash::Error::TargetedRoot.into();
+        assert!(trash_err.to_string().contains("корзины"));
         let _: &dyn std::error::Error = &FileOpError::Transfer(TransferError::Cancelled);
     }
 }

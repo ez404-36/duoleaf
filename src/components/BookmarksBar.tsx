@@ -2,6 +2,7 @@ import type { JSX } from "react";
 import { useCallback, useEffect, useState } from "react";
 import type { Bookmark, BookmarkTarget } from "@/types/bookmarks";
 import * as bookmarksService from "@/services/bookmarks";
+import { Tooltip } from "./Tooltip";
 import styles from "./BookmarksBar.module.css";
 
 /** Инъекция зависимостей — для тестируемости без Tauri. */
@@ -86,15 +87,17 @@ export function BookmarksBar({
 
   return (
     <div className={styles.bar} data-testid="bookmarks-bar">
-      <button
-        type="button"
-        className={styles.addButton}
-        onClick={() => void addCurrent()}
-        aria-label="Добавить текущий путь в закладки"
-        data-testid="bookmark-add"
-      >
-        +
-      </button>
+      <Tooltip label="Добавить текущий путь в закладки">
+        <button
+          type="button"
+          className={styles.addButton}
+          onClick={() => void addCurrent()}
+          aria-label="Добавить текущий путь в закладки"
+          data-testid="bookmark-add"
+        >
+          +
+        </button>
+      </Tooltip>
       {error !== null && (
         <span className={styles.error} role="alert">
           {error}
@@ -118,15 +121,17 @@ export function BookmarksBar({
               )}
               {bookmark.name}
             </button>
-            <button
-              type="button"
-              className={styles.chipRemove}
-              onClick={() => void removeAt(bookmark.id)}
-              aria-label={`Удалить закладку ${bookmark.name}`}
-              data-testid={`bookmark-remove-${bookmark.id}`}
-            >
-              ×
-            </button>
+            <Tooltip label={`Удалить закладку ${bookmark.name}`}>
+              <button
+                type="button"
+                className={styles.chipRemove}
+                onClick={() => void removeAt(bookmark.id)}
+                aria-label={`Удалить закладку ${bookmark.name}`}
+                data-testid={`bookmark-remove-${bookmark.id}`}
+              >
+                ×
+              </button>
+            </Tooltip>
           </li>
         ))}
       </ul>

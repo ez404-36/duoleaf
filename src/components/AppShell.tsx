@@ -4,6 +4,7 @@ import type { DualPanelDeps } from "./DualPanelManager";
 import { DualPanelManager } from "./DualPanelManager";
 import { makeDefaultPanelDeps } from "./defaultPanelDeps";
 import { SettingsDialog } from "./SettingsDialog";
+import { Tooltip } from "./Tooltip";
 import { homeDir } from "@/services/fs";
 import { useSettings } from "@/settings/useSettings";
 import { useToast } from "@/toast/useToast";
@@ -43,15 +44,17 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
     <div className={styles.shell} data-testid="app-shell">
       <header className={styles.header}>
         <span className={styles.brand}>{t("app.name")}</span>
-        <button
-          type="button"
-          className={styles.settingsButton}
-          aria-label={t("settings.open")}
-          data-testid="open-settings"
-          onClick={() => setSettingsOpen(true)}
-        >
-          {t("settings.open")}
-        </button>
+        <Tooltip label={t("settings.open")}>
+          <button
+            type="button"
+            className={styles.settingsButton}
+            aria-label={t("settings.open")}
+            data-testid="open-settings"
+            onClick={() => setSettingsOpen(true)}
+          >
+            {t("settings.open")}
+          </button>
+        </Tooltip>
       </header>
       <main className={styles.panels}>
         {initialPath !== null ? (

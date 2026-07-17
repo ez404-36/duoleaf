@@ -2,7 +2,7 @@
  * Хук состояния одной панели: навигация, сортировка, выделение.
  * Зависимости (loadDir) инъектируются для тестируемости без Tauri.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import type { SortKey, SortState } from "@/lib/fileSort";
@@ -29,7 +29,19 @@ export interface PanelController {
   navigateTo: (path: string) => Promise<void>;
   setSort: (key: SortKey) => void;
   setCursor: (name: string | null) => void;
+  /** Toggle одного имени (Ctrl+клик — выделение по одному, не трогая остальные). */
   toggleSelected: (name: string) => void;
+  /** Заменяет выделение единственной записью (обычный клик без модификаторов). */
+  selectOnly: (name: string) => void;
+  /**
+   * Выделяет диапазон от якоря (последней точки selectOnly/toggleSelected) до
+   * `name` в порядке {@link sortedEntries} (Shift+клик). `additive` — не
+   * заменять текущее выделение, а объединять с ним (Ctrl+Shift+клик). Якорь
+   * не двигается.
+   */
+  selectRange: (name: string, additive: boolean) => void;
+  /** Выделяет все записи текущей директории (Ctrl+A). */
+  selectAll: () => void;
   clearSelection: () => void;
   selectedEntries: () => FileEntry[];
 }
@@ -48,6 +60,8 @@ export function usePanel(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
+  /** Якорь для Shift-диапазона (последняя точка одиночного выбора). */
+  const anchorRef = useRef<string | null>(null);
 
   const loadPath = useCallback(
     async (target: string) => {
@@ -58,6 +72,7 @@ export function usePanel(
         setEntries(list);
         setPath(target);
         setSelected(new Set());
+        anchorRef.current = null;
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
         setEntries([]);
@@ -103,6 +118,9 @@ export function usePanel(
     setSortState((cur) => toggleSort(cur, key));
   }, []);
 
+  // Ctrl+клик: toggle одного имени, не трогая остальное выделение. Становится
+  // новым якорем диапазона (как в проводниках ОС — Shift после Ctrl-клика
+  // продолжает диапазон от последней одиночной точки).
   const toggleSelected = useCallback((name: string) => {
     setSelected((cur) => {
       const next = new Set(cur);
@@ -113,11 +131,52 @@ export function usePanel(
       }
       return next;
     });
+    anchorRef.current = name;
   }, []);
 
-  const clearSelection = useCallback(() => setSelected(new Set()), []);
+  // Обычный клик: заменяет выделение единственной записью и ставит якорь.
+  const selectOnly = useCallback((name: string) => {
+    setSelected(new Set([name]));
+    anchorRef.current = name;
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setSelected(new Set());
+    anchorRef.current = null;
+  }, []);
 
   const sortedEntries = useMemo(() => sortEntries(entries, sort), [entries, sort]);
+
+  // Shift+клик: диапазон от якоря до `name` в порядке отображения
+  // (sortedEntries). Если якоря ещё нет (первый клик — сразу Shift), диапазон
+  // вырождается в одну запись. `additive` (Ctrl+Shift) объединяет диапазон с
+  // текущим выделением вместо замены. Якорь не двигается — повторный
+  // Shift+клик пересчитывает диапазон от той же точки.
+  const selectRange = useCallback(
+    (name: string, additive: boolean) => {
+      const anchor = anchorRef.current ?? name;
+      const names = sortedEntries.map((e) => e.name);
+      const anchorIdx = names.indexOf(anchor);
+      const targetIdx = names.indexOf(name);
+      if (anchorIdx === -1 || targetIdx === -1) {
+        return;
+      }
+      const [from, to] = anchorIdx <= targetIdx ? [anchorIdx, targetIdx] : [targetIdx, anchorIdx];
+      const range = names.slice(from, to + 1);
+      setSelected((cur) => new Set(additive ? [...cur, ...range] : range));
+    },
+    [sortedEntries],
+  );
+
+  // Ctrl+A: выделяет все записи текущей директории. Якорь — последняя запись
+  // в порядке отображения (следующий Shift+клик продолжит диапазон оттуда).
+  const selectAll = useCallback(() => {
+    setSelected(new Set(sortedEntries.map((e) => e.name)));
+    const last = sortedEntries.at(-1);
+    if (last !== undefined) {
+      anchorRef.current = last.name;
+    }
+  }, [sortedEntries]);
 
   const selectedEntries = useCallback(
     () => entries.filter((e) => selected.has(e.name)),
@@ -141,6 +200,9 @@ export function usePanel(
     setSort,
     setCursor,
     toggleSelected,
+    selectOnly,
+    selectRange,
+    selectAll,
     clearSelection,
     selectedEntries,
   };

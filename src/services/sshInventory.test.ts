@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { SshHost } from "@/types/sshHost";
 import {
   checkReachability,
+  connect,
   createHost,
   deleteHost,
   editHost,
@@ -114,5 +115,61 @@ describe("checkReachability", () => {
   it("бросает при unreachable без reason", async () => {
     invokeMock.mockResolvedValueOnce({ status: "unreachable" });
     await expect(checkReachability("10.0.0.1", 22)).rejects.toThrow("неожиданного формата");
+  });
+});
+
+describe("connect", () => {
+  it("успешное подключение — connected: true, без decision", async () => {
+    invokeMock.mockResolvedValueOnce({ connected: true, hostKeyDecision: null });
+    await expect(connect("web", true)).resolves.toEqual({
+      connected: true,
+      hostKeyDecision: null,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("ssh_connect", {
+      alias: "web",
+      trustUnknown: true,
+    });
+  });
+
+  it("host-key требует подтверждения — connected: false, decision unknown", async () => {
+    invokeMock.mockResolvedValueOnce({
+      connected: false,
+      hostKeyDecision: { decision: "unknown", fingerprint: "SHA256:abc" },
+    });
+    const result = await connect("web", false);
+    expect(result.connected).toBe(false);
+    expect(result.hostKeyDecision).toEqual({ decision: "unknown", fingerprint: "SHA256:abc" });
+  });
+
+  it("host-key изменился — decision changed", async () => {
+    invokeMock.mockResolvedValueOnce({
+      connected: false,
+      hostKeyDecision: {
+        decision: "changed",
+        fingerprint: "SHA256:def",
+        knownKeyType: "ssh-ed25519",
+      },
+    });
+    const result = await connect("web", false);
+    expect(result.hostKeyDecision).toEqual({
+      decision: "changed",
+      fingerprint: "SHA256:def",
+      knownKeyType: "ssh-ed25519",
+    });
+  });
+
+  it("бросает при некорректном формате результата", async () => {
+    invokeMock.mockResolvedValueOnce({ connected: "yes" });
+    await expect(connect("web", true)).rejects.toThrow("неожиданного формата");
+  });
+
+  it("бросает при некорректном hostKeyDecision", async () => {
+    invokeMock.mockResolvedValueOnce({ connected: false, hostKeyDecision: { decision: "weird" } });
+    await expect(connect("web", false)).rejects.toThrow("неожиданного формата");
+  });
+
+  it("пробрасывает ошибку backend (напр. хост не найден)", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("хост не найден в инвентаре: ghost"));
+    await expect(connect("ghost", true)).rejects.toThrow("не найден");
   });
 });

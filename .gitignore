@@ -45,3 +45,6 @@ Thumbs.db
 # Logs
 *.log
 logs/
+
+# Reference-only symlink to the ProcMix source repo (not part of this project)
+/proc_mix

@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import type { FileEntry } from "@/types/sftp";
+import {
+  MAX_SUGGESTIONS,
+  completePath,
+  filterDirSuggestions,
+  splitTypedPath,
+} from "./pathSuggest";
+
+function dir(name: string): FileEntry {
+  return {
+    name,
+    kind: "directory",
+    size: null,
+    uid: null,
+    gid: null,
+    permissions: null,
+    atime: null,
+    mtime: null,
+  };
+}
+
+function fileEntry(name: string): FileEntry {
+  return { ...dir(name), kind: "file" };
+}
+
+describe("splitTypedPath", () => {
+  it("разбивает частичный путь на dir и leaf", () => {
+    expect(splitTypedPath("/var/lo")).toEqual({ dir: "/var", leaf: "lo" });
+  });
+  it("завершающий / — листать директорию без фильтра", () => {
+    expect(splitTypedPath("/var/")).toEqual({ dir: "/var", leaf: "" });
+  });
+  it("корень", () => {
+    expect(splitTypedPath("/")).toEqual({ dir: "/", leaf: "" });
+  });
+  it("первый уровень от корня", () => {
+    expect(splitTypedPath("/ho")).toEqual({ dir: "/", leaf: "ho" });
+  });
+  it("относительный путь — null", () => {
+    expect(splitTypedPath("var/lo")).toBeNull();
+    expect(splitTypedPath("")).toBeNull();
+  });
+});
+
+describe("filterDirSuggestions", () => {
+  const listing = [dir("Music"), dir("media"), dir("modules"), fileEntry("map.txt"), dir("bin")];
+
+  it("только директории с префиксом leaf (регистронезависимо)", () => {
+    expect(filterDirSuggestions(listing, "m")).toEqual(["media", "modules", "Music"]);
+  });
+  it("исключает файлы даже при совпадении префикса", () => {
+    expect(filterDirSuggestions(listing, "ma")).toEqual([]);
+  });
+  it("пустой leaf — все директории отсортированы", () => {
+    expect(filterDirSuggestions(listing, "")).toEqual(["bin", "media", "modules", "Music"]);
+  });
+  it("ограничивает число подсказок", () => {
+    const many = Array.from({ length: MAX_SUGGESTIONS + 10 }, (_, i) =>
+      dir(`d${String(i).padStart(3, "0")}`),
+    );
+    expect(filterDirSuggestions(many, "d")).toHaveLength(MAX_SUGGESTIONS);
+  });
+});
+
+describe("completePath", () => {
+  it("заменяет leaf выбранным именем и добавляет /", () => {
+    expect(completePath("/var/lo", "log")).toBe("/var/log/");
+  });
+  it("после завершающего / дополняет вложенную папку", () => {
+    expect(completePath("/var/", "log")).toBe("/var/log/");
+  });
+  it("от корня", () => {
+    expect(completePath("/", "home")).toBe("/home/");
+  });
+  it("относительный draft — база = сам draft (joinPath делает абсолютным)", () => {
+    // splitTypedPath вернёт null для относительного draft, база = draft,
+    // joinPath("garbage","x") = "garbage/x" → добавляется завершающий "/".
+    expect(completePath("garbage", "x")).toBe("garbage/x/");
+  });
+});

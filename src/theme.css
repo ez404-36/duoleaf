@@ -44,8 +44,11 @@
   --line-height: 1.4;
 
   /* Прочее */
+  --z-popover: 900;
   --z-modal: 1000;
   --z-toast: 1100;
+  --z-tooltip: 1200;
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.2);
   --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.16);
 }
 
@@ -65,6 +68,7 @@
   --color-danger: #e5605f;
   --color-warning: #e0a53c;
   --color-success: #4bb37a;
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.45);
   --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 
