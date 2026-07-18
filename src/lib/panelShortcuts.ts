@@ -19,7 +19,10 @@ export type PanelAction =
   | "archive"
   | "extract"
   | "selectAll"
-  | "filter";
+  | "filter"
+  | "newTab"
+  | "closeTab"
+  | "nextTab";
 
 /**
  * Сопоставляет событие клавиатуры с действием TC/ОС:
@@ -28,7 +31,9 @@ export type PanelAction =
  * - Shift+Delete → delete (безвозвратно, минуя корзину — как в проводниках ОС),
  * - Backspace → up, F2 → refresh, Alt+Enter → properties,
  * - Alt+F7 → search, Alt+F5 → archive (упаковка), Alt+F9 → extract (распаковка),
- * - Ctrl+A → selectAll (выделить всё), Ctrl+F → filter (фокус поля inline-фильтра).
+ * - Ctrl+A → selectAll (выделить всё), Ctrl+F → filter (фокус поля inline-фильтра),
+ * - Ctrl+T → newTab (новая вкладка), Ctrl+W → closeTab (закрыть активную),
+ *   Ctrl+Tab → nextTab (следующая вкладка по кругу).
  *
  * Ctrl+F выбран для фильтра (стандарт «найти»), а не Ctrl+S — последний
  * перехватывается ОС/браузером как «сохранить».
@@ -46,6 +51,17 @@ export function actionForEvent(
   }
   if (ctrlKey && !altKey && (key === "f" || key === "F")) {
     return "filter";
+  }
+  // Вкладки директорий (folder tabs): Ctrl+T/W/Tab. Ctrl+Tab — переключение
+  // на следующую вкладку по кругу (key === "Tab" с зажатым Ctrl).
+  if (ctrlKey && !altKey && (key === "t" || key === "T")) {
+    return "newTab";
+  }
+  if (ctrlKey && !altKey && (key === "w" || key === "W")) {
+    return "closeTab";
+  }
+  if (ctrlKey && !altKey && key === "Tab") {
+    return "nextTab";
   }
   if (altKey && key === "Enter") {
     return "properties";

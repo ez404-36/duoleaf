@@ -60,6 +60,10 @@ export const ru = {
   "filter.placeholder": "Фильтр (по имени)",
   "filter.label": "Фильтр списка по имени",
 
+  // Вкладки директорий (folder tabs)
+  "tabs.new": "Новая вкладка",
+  "tabs.close": "Закрыть вкладку",
+
   // Функциональные кнопки панели
   "actions.back": "Назад",
   "actions.forward": "Вперёд",
@@ -224,6 +228,9 @@ export const en: Record<MessageKey, string> = {
 
   "filter.placeholder": "Filter (by name)",
   "filter.label": "Filter list by name",
+
+  "tabs.new": "New tab",
+  "tabs.close": "Close tab",
 
   "actions.back": "Back",
   "actions.forward": "Forward",

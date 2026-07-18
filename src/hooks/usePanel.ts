@@ -50,6 +50,13 @@ export interface PanelController {
   /** Переход вперёд в директорию, из которой был выполнен `navigateBack`. */
   navigateForward: () => Promise<void>;
   setSort: (key: SortKey) => void;
+  /**
+   * Прямо устанавливает произвольное состояние сортировки (не toggle).
+   * Нужно для восстановления снимка сортировки при переключении вкладок
+   * ({@link usePanelTabs}): `setSort` переключает направление того же ключа и не
+   * годится для восстановления конкретного {@link SortState}.
+   */
+  applySort: (state: SortState) => void;
   setCursor: (name: string | null) => void;
   /** Задаёт строку inline-фильтра списка (сужает {@link sortedEntries}). */
   setFilter: (value: string) => void;
@@ -253,6 +260,11 @@ export function usePanel(
     setSortState((cur) => toggleSort(cur, key));
   }, []);
 
+  // Прямая установка состояния сортировки (для восстановления снимка вкладки).
+  const applySort = useCallback((state: SortState) => {
+    setSortState(state);
+  }, []);
+
   // Ctrl+клик: toggle одного имени, не трогая остальное выделение. Становится
   // новым якорем диапазона (как в проводниках ОС — Shift после Ctrl-клика
   // продолжает диапазон от последней одиночной точки).
@@ -349,6 +361,7 @@ export function usePanel(
     navigateBack,
     navigateForward,
     setSort,
+    applySort,
     setCursor,
     setFilter,
     clearFilter,

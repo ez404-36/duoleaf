@@ -1,5 +1,5 @@
 import type { JSX } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import { LOCAL_SOURCE } from "@/types/panel";
@@ -8,6 +8,7 @@ import type { AttrChange } from "@/types/attrs";
 import type { PanelId } from "@/types/panel";
 import type { LoadDir, PanelController } from "@/hooks/usePanel";
 import { usePanel } from "@/hooks/usePanel";
+import { usePanelTabs } from "@/hooks/usePanelTabs";
 import { actionForEvent, isEditableTarget, requiresTarget } from "@/lib/panelShortcuts";
 import { joinPath, parentPath } from "@/lib/fsPath";
 import type { DragPayload } from "@/lib/dragPayload";
@@ -33,6 +34,7 @@ import { HostKeyPrompt } from "./HostKeyPrompt";
 import { PasswordPrompt } from "./PasswordPrompt";
 import { FunctionKeyBar } from "./FunctionKeyBar";
 import type { FunctionKeyActions } from "./FunctionKeyBar";
+import { PanelTabsBar } from "./PanelTabsBar";
 import { StatusBar } from "./StatusBar";
 import { computePanelStats } from "@/lib/panelStats";
 import type { PanelActions } from "./PanelActionsBar";
@@ -167,23 +169,41 @@ export function DualPanelManager({
   // usePanel сам перезагружает листинг при смене source (эффект внутри хука).
   const [leftSource, setLeftSource] = useState<PanelSource>(initialLeftSource);
   const [rightSource, setRightSource] = useState<PanelSource>(initialRightSource);
+  // Целевой путь после смены источника для конкретной стороны (переключение
+  // вкладки с другим источником — см. usePanelTabs/changeSourceToPath). Ref, а
+  // не state: значение потребляется один раз в resolveInitialPath на следующей
+  // загрузке источника и не должно вызывать ре-рендер. `null` — использовать
+  // обычный стартовый путь (home).
+  const pendingPathRef = useRef<{ left: string | null; right: string | null }>({
+    left: null,
+    right: null,
+  });
   // Стартовый путь для нового source панели: для local — фиксированный
   // `initialPath` (домашняя директория текущего ОС-пользователя, вычисленная
   // один раз в AppShell); для remote — домашняя директория пользователя на
   // сервере (`deps.remoteHomeDir`), т.к. `initialPath` почти наверняка не
   // существует на удалённой машине. Без `deps.remoteHomeDir` (DI-тесты) —
-  // фолбэк на `initialPath`, как раньше.
-  const resolveInitialPath = useCallback(
-    (source: PanelSource): Promise<string> => {
-      if (source.kind === "local" || deps.remoteHomeDir === undefined) {
-        return Promise.resolve(initialPath);
-      }
-      return deps.remoteHomeDir(source.alias);
-    },
+  // фолбэк на `initialPath`, как раньше. Если для стороны задан pending-путь
+  // (переключение вкладки на другой источник), он имеет приоритет над home.
+  const resolveInitialPathFor = useCallback(
+    (side: PanelId) =>
+      (source: PanelSource): Promise<string> => {
+        const pending = pendingPathRef.current[side];
+        if (pending !== null) {
+          pendingPathRef.current[side] = null;
+          return Promise.resolve(pending);
+        }
+        if (source.kind === "local" || deps.remoteHomeDir === undefined) {
+          return Promise.resolve(initialPath);
+        }
+        return deps.remoteHomeDir(source.alias);
+      },
     [deps, initialPath],
   );
-  const left = usePanel(leftSource, initialPath, deps.loadDir, resolveInitialPath);
-  const right = usePanel(rightSource, initialPath, deps.loadDir, resolveInitialPath);
+  const resolveLeftPath = useMemo(() => resolveInitialPathFor("left"), [resolveInitialPathFor]);
+  const resolveRightPath = useMemo(() => resolveInitialPathFor("right"), [resolveInitialPathFor]);
+  const left = usePanel(leftSource, initialPath, deps.loadDir, resolveLeftPath);
+  const right = usePanel(rightSource, initialPath, deps.loadDir, resolveRightPath);
   const [activeId, setActiveId] = useState<PanelId>("left");
   const [viewer, setViewer] = useState<ViewerState | null>(null);
   const [propsState, setPropsState] = useState<PropsState | null>(null);
@@ -309,6 +329,38 @@ export function DualPanelManager({
       setRightSource(source);
     }
   }, []);
+
+  // Смена источника панели `side` с переходом на конкретный `path` после
+  // перезагрузки листинга (для восстановления вкладки с другим источником, см.
+  // usePanelTabs). Кладём целевой путь в pending-ref (его прочитает
+  // resolveInitialPath при следующей загрузке источника) и меняем source —
+  // usePanel сам перезагрузит листинг уже на нужном пути, а не на home.
+  const changeSourceToPathFor = useCallback(
+    (side: PanelId) =>
+      (source: PanelSource, path: string): void => {
+        pendingPathRef.current[side] = path;
+        setSourceOf(side, source);
+      },
+    [setSourceOf],
+  );
+  const changeLeftSourceToPath = useMemo(
+    () => changeSourceToPathFor("left"),
+    [changeSourceToPathFor],
+  );
+  const changeRightSourceToPath = useMemo(
+    () => changeSourceToPathFor("right"),
+    [changeSourceToPathFor],
+  );
+
+  // Вкладки директорий (folder tabs) — по одной панели вкладок на сторону.
+  // «Живой» usePanel отражает активную вкладку; usePanelTabs хранит снимки
+  // остальных и приводит живую панель к выбранной вкладке (F1).
+  const leftTabs = usePanelTabs(left, leftSource, changeLeftSourceToPath);
+  const rightTabs = usePanelTabs(right, rightSource, changeRightSourceToPath);
+  const tabsOf = useCallback(
+    (id: PanelId) => (id === "left" ? leftTabs : rightTabs),
+    [leftTabs, rightTabs],
+  );
 
   // Смена источника панели `side` через HostSelector. Local — переключаем
   // немедленно (не требует подключения). Remote — двухфазный TOFU-флоу:
@@ -714,6 +766,19 @@ export function DualPanelManager({
           // счётчик-сигнал requestFilterFocus, FilePanel реагирует эффектом).
           activePanel.requestFilterFocus();
           break;
+        case "newTab":
+          // Ctrl+T — новая вкладка активной панели (дубль текущего пути).
+          tabsOf(activeId).newTab();
+          break;
+        case "closeTab":
+          // Ctrl+W — закрыть активную вкладку. preventDefault выше не даёт
+          // webview закрыть окно приложения. Последняя вкладка не закрывается.
+          tabsOf(activeId).closeTab(tabsOf(activeId).activeTabId);
+          break;
+        case "nextTab":
+          // Ctrl+Tab — следующая вкладка активной панели по кругу.
+          tabsOf(activeId).nextTab();
+          break;
       }
     };
     window.addEventListener("keydown", onKey);
@@ -737,6 +802,8 @@ export function DualPanelManager({
     runExtract,
     runSelectAll,
     activePanel,
+    tabsOf,
+    activeId,
   ]);
 
   // Действия тулбара для панели `side`. Клик по кнопке делает панель активной
@@ -902,34 +969,66 @@ export function DualPanelManager({
           onOpen={openBookmark}
         />
       </div>
-      <FilePanel
-        panel={left}
-        active={activeId === "left"}
-        onActivate={() => setActiveId("left")}
-        onOpenFile={(entry) => void openViewer(entry)}
-        listDir={(dir) => deps.loadDir(left.source, dir)}
-        idSuffix="left"
-        actions={leftActions}
-        onDropEntries={(dir, payload) => dropInto("left", dir, payload)}
-        contextMenuItems={contextMenuItemsFor("left")}
-        onSourceChange={(source) => void changeSource("left", source)}
-        {...(leftCountDir !== undefined ? { countDir: leftCountDir } : {})}
-        {...(leftDiskUsage !== undefined ? { diskUsage: leftDiskUsage } : {})}
-      />
-      <FilePanel
-        panel={right}
-        active={activeId === "right"}
-        onActivate={() => setActiveId("right")}
-        onOpenFile={(entry) => void openViewer(entry)}
-        listDir={(dir) => deps.loadDir(right.source, dir)}
-        idSuffix="right"
-        actions={rightActions}
-        onDropEntries={(dir, payload) => dropInto("right", dir, payload)}
-        contextMenuItems={contextMenuItemsFor("right")}
-        onSourceChange={(source) => void changeSource("right", source)}
-        {...(rightCountDir !== undefined ? { countDir: rightCountDir } : {})}
-        {...(rightDiskUsage !== undefined ? { diskUsage: rightDiskUsage } : {})}
-      />
+      <div className={styles.panelColumn}>
+        <PanelTabsBar
+          tabs={leftTabs.tabs}
+          activeTabId={leftTabs.activeTabId}
+          onSelect={(id) => {
+            setActiveId("left");
+            leftTabs.selectTab(id);
+          }}
+          onClose={leftTabs.closeTab}
+          onNew={() => {
+            setActiveId("left");
+            leftTabs.newTab();
+          }}
+          idSuffix="left"
+        />
+        <FilePanel
+          panel={left}
+          active={activeId === "left"}
+          onActivate={() => setActiveId("left")}
+          onOpenFile={(entry) => void openViewer(entry)}
+          listDir={(dir) => deps.loadDir(left.source, dir)}
+          idSuffix="left"
+          actions={leftActions}
+          onDropEntries={(dir, payload) => dropInto("left", dir, payload)}
+          contextMenuItems={contextMenuItemsFor("left")}
+          onSourceChange={(source) => void changeSource("left", source)}
+          {...(leftCountDir !== undefined ? { countDir: leftCountDir } : {})}
+          {...(leftDiskUsage !== undefined ? { diskUsage: leftDiskUsage } : {})}
+        />
+      </div>
+      <div className={styles.panelColumn}>
+        <PanelTabsBar
+          tabs={rightTabs.tabs}
+          activeTabId={rightTabs.activeTabId}
+          onSelect={(id) => {
+            setActiveId("right");
+            rightTabs.selectTab(id);
+          }}
+          onClose={rightTabs.closeTab}
+          onNew={() => {
+            setActiveId("right");
+            rightTabs.newTab();
+          }}
+          idSuffix="right"
+        />
+        <FilePanel
+          panel={right}
+          active={activeId === "right"}
+          onActivate={() => setActiveId("right")}
+          onOpenFile={(entry) => void openViewer(entry)}
+          listDir={(dir) => deps.loadDir(right.source, dir)}
+          idSuffix="right"
+          actions={rightActions}
+          onDropEntries={(dir, payload) => dropInto("right", dir, payload)}
+          contextMenuItems={contextMenuItemsFor("right")}
+          onSourceChange={(source) => void changeSource("right", source)}
+          {...(rightCountDir !== undefined ? { countDir: rightCountDir } : {})}
+          {...(rightDiskUsage !== undefined ? { diskUsage: rightDiskUsage } : {})}
+        />
+      </div>
       <div className={styles.functionKeys}>
         <FunctionKeyBar actions={functionKeyActions} />
       </div>

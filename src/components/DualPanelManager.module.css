@@ -12,6 +12,18 @@
   grid-column: 1 / -1;
 }
 
+/*
+ * Колонка панели: строка вкладок (auto) над файловой панелью (1fr). min-height:0
+ * обязателен, чтобы вложенный список FilePanel (overflow:auto) корректно
+ * скроллился внутри грид-ячейки, а не растягивал её.
+ */
+.panelColumn {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-height: 0;
+  min-width: 0;
+}
+
 .functionKeys {
   grid-column: 1 / -1;
 }

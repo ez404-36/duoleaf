@@ -39,6 +39,22 @@ describe("actionForEvent", () => {
     expect(actionForEvent("f", true, false, true)).toBeNull();
   });
 
+  it("Ctrl+T/W/Tab → newTab/closeTab/nextTab (вкладки директорий)", () => {
+    expect(actionForEvent("t", false, false, true)).toBe("newTab");
+    expect(actionForEvent("T", false, false, true)).toBe("newTab");
+    expect(actionForEvent("w", false, false, true)).toBe("closeTab");
+    expect(actionForEvent("W", false, false, true)).toBe("closeTab");
+    expect(actionForEvent("Tab", false, false, true)).toBe("nextTab");
+    // Не конфликтуют с Ctrl+A / Ctrl+F.
+    expect(actionForEvent("a", false, false, true)).toBe("selectAll");
+    expect(actionForEvent("f", false, false, true)).toBe("filter");
+    // Без Ctrl — не привязаны (Tab без модификаторов — не nextTab).
+    expect(actionForEvent("t", false, false, false)).toBeNull();
+    expect(actionForEvent("Tab", false, false, false)).toBeNull();
+    // Ctrl+Alt+T — Alt-ветка, не newTab.
+    expect(actionForEvent("t", true, false, true)).toBeNull();
+  });
+
   it("Alt+Enter → properties", () => {
     expect(actionForEvent("Enter", true)).toBe("properties");
   });
@@ -95,6 +111,9 @@ describe("requiresTarget", () => {
     expect(requiresTarget("search")).toBe(false);
     expect(requiresTarget("selectAll")).toBe(false);
     expect(requiresTarget("filter")).toBe(false);
+    expect(requiresTarget("newTab")).toBe(false);
+    expect(requiresTarget("closeTab")).toBe(false);
+    expect(requiresTarget("nextTab")).toBe(false);
   });
 });
 

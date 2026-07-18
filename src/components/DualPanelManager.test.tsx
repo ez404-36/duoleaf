@@ -1426,3 +1426,76 @@ describe("DualPanelManager — статус-бар (сводка активно�
     );
   });
 });
+
+describe("DualPanelManager — вкладки директорий (folder tabs)", () => {
+  it("каждая панель стартует с одной вкладки", async () => {
+    await renderReady(makeDeps());
+    expect(screen.getByTestId("panel-tab-left-0")).toBeInTheDocument();
+    expect(screen.getByTestId("panel-tab-right-0")).toBeInTheDocument();
+    // «×» скрыт при единственной вкладке.
+    expect(screen.queryByTestId("panel-tab-close-left-0")).not.toBeInTheDocument();
+  });
+
+  it("Ctrl+T добавляет вкладку активной (левой) панели, правая не задета", async () => {
+    await renderReady(makeDeps());
+    // Левая активна по умолчанию.
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true });
+    await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
+    // Правая панель по-прежнему с одной вкладкой.
+    expect(screen.queryByTestId("panel-tab-right-1")).not.toBeInTheDocument();
+  });
+
+  it("Ctrl+T на активной правой панели добавляет вкладку именно ей", async () => {
+    const user = userEvent.setup();
+    await renderReady(makeDeps());
+    // Делаем правую панель активной кликом по её строке.
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[1]!);
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true });
+    await waitFor(() => expect(screen.getByTestId("panel-tab-right-1")).toBeInTheDocument());
+    expect(screen.queryByTestId("panel-tab-left-1")).not.toBeInTheDocument();
+  });
+
+  it("клик по «+» левой панели открывает новую вкладку", async () => {
+    const user = userEvent.setup();
+    await renderReady(makeDeps());
+    await user.click(screen.getByTestId("panel-tab-new-left"));
+    await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
+    // Теперь «×» появляется (вкладок > 1).
+    expect(screen.getByTestId("panel-tab-close-left-0")).toBeInTheDocument();
+  });
+
+  it("Ctrl+W закрывает активную вкладку, но не последнюю", async () => {
+    await renderReady(makeDeps());
+    // Открываем вторую вкладку слева.
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true });
+    await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
+    // Ctrl+W закрывает активную (вторую).
+    fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+    await waitFor(() => expect(screen.queryByTestId("panel-tab-left-1")).not.toBeInTheDocument());
+    expect(screen.getByTestId("panel-tab-left-0")).toBeInTheDocument();
+    // Ещё раз Ctrl+W — последняя вкладка не закрывается.
+    fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+    expect(screen.getByTestId("panel-tab-left-0")).toBeInTheDocument();
+  });
+
+  it("клик по чипу переключает вкладку и активирует её панель", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      loadDir: vi.fn((_src: PanelSource, path: string) => {
+        if (path === "/home/dir") {
+          return Promise.resolve([file("inner")]);
+        }
+        return Promise.resolve([file("a.txt"), file("dir", "directory")]);
+      }),
+    });
+    await renderReady(deps);
+    // Новая вкладка слева, уводим её внутрь /home/dir.
+    await user.click(screen.getByTestId("panel-tab-new-left"));
+    await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
+    await user.dblClick(screen.getAllByTestId("panel-row-dir")[0]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/dir"));
+    // Клик по первой вкладке — возврат на /home.
+    await user.click(screen.getByTestId("panel-tab-left-0"));
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home"));
+  });
+});

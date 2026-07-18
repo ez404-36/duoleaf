@@ -128,6 +128,21 @@ describe("usePanel", () => {
     expect(result.current.sort).toEqual({ key: "size", dir: "desc" });
   });
 
+  it("applySort прямо устанавливает произвольное состояние (не toggle)", async () => {
+    const load = makeLoader({ "/home": [file("a"), file("b")] });
+    const { result } = renderHook(() => usePanel(local, "/home", load));
+    await waitFor(() => expect(result.current.entries).toHaveLength(2));
+    // Прямая установка mtime/desc — без переключения направления.
+    act(() => result.current.applySort({ key: "mtime", dir: "desc" }));
+    expect(result.current.sort).toEqual({ key: "mtime", dir: "desc" });
+    // Повторная applySort того же ключа НЕ инвертирует направление (в отличие
+    // от setSort/toggle) — восстанавливает ровно переданное состояние.
+    act(() => result.current.applySort({ key: "mtime", dir: "desc" }));
+    expect(result.current.sort).toEqual({ key: "mtime", dir: "desc" });
+    act(() => result.current.applySort({ key: "name", dir: "asc" }));
+    expect(result.current.sort).toEqual({ key: "name", dir: "asc" });
+  });
+
   it("выделение переключается и очищается", async () => {
     const load = makeLoader({ "/home": [file("a"), file("b")] });
     const { result } = renderHook(() => usePanel(local, "/home", load));
