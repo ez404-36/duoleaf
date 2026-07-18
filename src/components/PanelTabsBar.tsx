@@ -52,11 +52,11 @@ export function PanelTabsBar({
             className={active ? `${styles.tab} ${styles.active}` : styles.tab}
             role="tab"
             aria-selected={active}
-            title={tab.path}
+            title={tab.snapshot.path}
             data-testid={`panel-tab-${suffix}-${tab.id}`}
             onClick={() => onSelect(tab.id)}
           >
-            <span className={styles.label}>{tabLabel(tab.path)}</span>
+            <span className={styles.label}>{tabLabel(tab.snapshot.path)}</span>
             {canClose && (
               <button
                 type="button"

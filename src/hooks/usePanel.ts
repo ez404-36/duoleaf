@@ -12,6 +12,32 @@ import { isRoot, joinPath, parentPath } from "@/lib/fsPath";
 /** Функция загрузки листинга директории (инъекция). */
 export type LoadDir = (source: PanelSource, path: string) => Promise<FileEntry[]>;
 
+/**
+ * Полный снимок внутреннего состояния панели для сохранения per-tab
+ * (folder tabs, F2). В отличие от F1-снимка `{ source, path, sort }`, включает
+ * листинг, выделение, курсор, фильтр и историю навигации — чтобы при
+ * восстановлении ({@link PanelController.restore}) вкладка вернулась ровно в
+ * тот вид, в котором была покинута, без повторной загрузки листинга.
+ *
+ * `error`/`loading` намеренно НЕ входят в снимок: восстановление даёт «готовое»
+ * состояние (loading=false, error=null). `filterFocusRequest` — эфемерный
+ * UI-сигнал фокуса, не часть логического состояния вкладки.
+ */
+export interface PanelSnapshot {
+  readonly source: PanelSource;
+  readonly path: string;
+  readonly entries: readonly FileEntry[];
+  readonly sort: SortState;
+  /** Копия множества выделения (не разделяемая ссылка между вкладками). */
+  readonly selected: ReadonlySet<string>;
+  readonly cursor: string | null;
+  readonly filter: string;
+  readonly backStack: readonly string[];
+  readonly forwardStack: readonly string[];
+  /** Якорь Shift-диапазона (`anchorRef.current`). */
+  readonly anchor: string | null;
+}
+
 /** Публичное состояние и действия панели. */
 export interface PanelController {
   readonly source: PanelSource;
@@ -57,6 +83,22 @@ export interface PanelController {
    * годится для восстановления конкретного {@link SortState}.
    */
   applySort: (state: SortState) => void;
+  /**
+   * Читает полный снимок внутреннего состояния панели ({@link PanelSnapshot})
+   * для сохранения активной вкладки перед переключением (folder tabs, F2).
+   * `selected` копируется (не разделяется ссылкой между вкладками).
+   */
+  snapshot: () => PanelSnapshot;
+  /**
+   * Регидратирует всё состояние панели из снимка {@link PanelSnapshot} БЕЗ
+   * повторной загрузки листинга (`loadDir` не вызывается): entries уже в
+   * снимке, восстановление мгновенное и без мигания. Используется при
+   * возврате на ранее покинутую вкладку (folder tabs, F2). Восстанавливает
+   * loading=false / error=null. Снимок должен относиться к текущему источнику
+   * панели (для смены источника используется отдельный путь — см.
+   * `usePanelTabs`).
+   */
+  restore: (snap: PanelSnapshot) => void;
   setCursor: (name: string | null) => void;
   /** Задаёт строку inline-фильтра списка (сужает {@link sortedEntries}). */
   setFilter: (value: string) => void;
@@ -265,6 +307,46 @@ export function usePanel(
     setSortState(state);
   }, []);
 
+  // Полный снимок внутреннего состояния (folder tabs, F2). `selected`
+  // копируется, чтобы вкладки не разделяли одно множество выделения ссылкой:
+  // последующая мутация выделения активной вкладки не должна затрагивать снимок
+  // ранее покинутой. entries/back/forward — те же массивы (иммутабельны по
+  // конвенции usePanel: setEntries всегда кладёт новый массив), копировать не
+  // требуется.
+  const snapshot = useCallback(
+    (): PanelSnapshot => ({
+      source,
+      path,
+      entries,
+      sort,
+      selected: new Set(selected),
+      cursor,
+      filter,
+      backStack,
+      forwardStack,
+      anchor: anchorRef.current,
+    }),
+    [source, path, entries, sort, selected, cursor, filter, backStack, forwardStack],
+  );
+
+  // Регидратация состояния из снимка БЕЗ вызова loadDir (entries уже в снимке).
+  // Восстановление мгновенное и без мигания. loading/error приводятся к
+  // «готовому» состоянию (снимок берётся только для успешно загруженной
+  // вкладки). pathRef синхронизируется существующим эффектом на [path].
+  const restore = useCallback((snap: PanelSnapshot): void => {
+    setEntries([...snap.entries]);
+    setPath(snap.path);
+    setSortState(snap.sort);
+    setSelected(new Set(snap.selected));
+    setCursor(snap.cursor);
+    setFilterState(snap.filter);
+    setBackStack([...snap.backStack]);
+    setForwardStack([...snap.forwardStack]);
+    anchorRef.current = snap.anchor;
+    setLoading(false);
+    setError(null);
+  }, []);
+
   // Ctrl+клик: toggle одного имени, не трогая остальное выделение. Становится
   // новым якорем диапазона (как в проводниках ОС — Shift после Ctrl-клика
   // продолжает диапазон от последней одиночной точки).
@@ -362,6 +444,8 @@ export function usePanel(
     navigateForward,
     setSort,
     applySort,
+    snapshot,
+    restore,
     setCursor,
     setFilter,
     clearFilter,

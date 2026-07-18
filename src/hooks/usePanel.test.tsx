@@ -670,4 +670,160 @@ describe("usePanel", () => {
       expect(result.current.filterFocusRequest).toBe(2);
     });
   });
+
+  describe("snapshot/restore (F2)", () => {
+    it("snapshot возвращает полное состояние панели", async () => {
+      const load = makeLoader({ "/home": [file("a"), file("b"), file("c")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(3));
+      act(() => {
+        result.current.setSort("size");
+      });
+      act(() => {
+        result.current.selectOnly("a");
+      });
+      act(() => {
+        result.current.setCursor("b");
+      });
+      act(() => {
+        result.current.setFilter("x");
+      });
+
+      const snap = result.current.snapshot();
+      expect(snap.source).toEqual(local);
+      expect(snap.path).toBe("/home");
+      expect(snap.entries.map((e) => e.name)).toEqual(["a", "b", "c"]);
+      expect(snap.sort).toEqual({ key: "size", dir: "asc" });
+      expect([...snap.selected]).toEqual(["a"]);
+      expect(snap.cursor).toBe("b");
+      expect(snap.filter).toBe("x");
+      expect(snap.anchor).toBe("a"); // selectOnly ставит якорь
+    });
+
+    it("snapshot.selected — копия, а не разделяемая ссылка", async () => {
+      const load = makeLoader({ "/home": [file("a"), file("b")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(2));
+      act(() => {
+        result.current.selectOnly("a");
+      });
+      const snap = result.current.snapshot();
+      // Меняем выделение живой панели — снимок не должен измениться.
+      act(() => {
+        result.current.selectOnly("b");
+      });
+      expect([...snap.selected]).toEqual(["a"]);
+      expect(snap.selected).not.toBe(result.current.selected);
+    });
+
+    it("snapshot сохраняет историю навигации", async () => {
+      const load = makeLoader({
+        "/home": [file("sub", "directory")],
+        "/home/sub": [file("inner")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(1));
+      await act(async () => {
+        await result.current.navigateInto(file("sub", "directory"));
+      });
+      expect(result.current.path).toBe("/home/sub");
+      const snap = result.current.snapshot();
+      expect(snap.backStack).toEqual(["/home"]);
+      expect(snap.forwardStack).toEqual([]);
+    });
+
+    it("restore регидратирует состояние БЕЗ вызова loadDir", async () => {
+      const load = makeLoader({ "/home": [file("a")], "/proj": [file("x"), file("y")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(1));
+      const callsBefore = (load as ReturnType<typeof vi.fn>).mock.calls.length;
+
+      const snap = {
+        source: local,
+        path: "/proj",
+        entries: [file("x"), file("y")],
+        sort: { key: "size", dir: "desc" } as const,
+        selected: new Set(["x"]),
+        cursor: "y",
+        filter: "z",
+        backStack: ["/home"],
+        forwardStack: ["/tmp"],
+        anchor: "x",
+      };
+      act(() => {
+        result.current.restore(snap);
+      });
+
+      // loadDir НЕ вызывался при восстановлении.
+      expect((load as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore);
+      expect(result.current.path).toBe("/proj");
+      expect(result.current.entries.map((e) => e.name)).toEqual(["x", "y"]);
+      expect(result.current.sort).toEqual({ key: "size", dir: "desc" });
+      expect([...result.current.selected]).toEqual(["x"]);
+      expect(result.current.cursor).toBe("y");
+      expect(result.current.filter).toBe("z");
+      expect(result.current.canGoBack).toBe(true);
+      expect(result.current.canGoForward).toBe(true);
+      expect(result.current.loading).toBe(false);
+      expect(result.current.error).toBeNull();
+    });
+
+    it("snapshot → изменение → restore возвращает исходное состояние (round-trip)", async () => {
+      const load = makeLoader({
+        "/home": [file("a"), file("b")],
+        "/home/sub": [file("inner")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(2));
+      act(() => {
+        result.current.selectOnly("a");
+      });
+      act(() => {
+        result.current.setFilter("a");
+      });
+      const snap = result.current.snapshot();
+
+      // Уходим в другую директорию (меняет всё: entries/selected/filter/history).
+      await act(async () => {
+        await result.current.navigateInto(file("sub", "directory"));
+      });
+      expect(result.current.path).toBe("/home/sub");
+      expect([...result.current.selected]).toEqual([]);
+
+      // Восстанавливаем снимок — состояние вернулось.
+      act(() => {
+        result.current.restore(snap);
+      });
+      expect(result.current.path).toBe("/home");
+      expect(result.current.entries.map((e) => e.name)).toEqual(["a", "b"]);
+      expect([...result.current.selected]).toEqual(["a"]);
+      expect(result.current.filter).toBe("a");
+    });
+
+    it("после restore navigateBack ведёт на восстановленный backStack", async () => {
+      const load = makeLoader({ "/home": [file("a")], "/prev": [file("p")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(1));
+      const snap = {
+        source: local,
+        path: "/home",
+        entries: [file("a")],
+        sort: { key: "name", dir: "asc" } as const,
+        selected: new Set<string>(),
+        cursor: null,
+        filter: "",
+        backStack: ["/prev"],
+        forwardStack: [],
+        anchor: null,
+      };
+      act(() => {
+        result.current.restore(snap);
+      });
+      expect(result.current.canGoBack).toBe(true);
+      await act(async () => {
+        await result.current.navigateBack();
+      });
+      expect(result.current.path).toBe("/prev");
+    });
+  });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
 import type { FileEntry } from "@/types/sftp";
-import type { PanelController } from "@/hooks/usePanel";
+import type { PanelController, PanelSnapshot } from "@/hooks/usePanel";
 import { DRAG_MIME, decodeDragPayload } from "@/lib/dragPayload";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { FilePanel } from "./FilePanel";
@@ -62,6 +62,21 @@ function makeController(over?: Partial<PanelController>): PanelController {
     navigateForward: vi.fn(() => Promise.resolve()),
     setSort: vi.fn(),
     applySort: vi.fn(),
+    snapshot: vi.fn(
+      (): PanelSnapshot => ({
+        source: { kind: "local" },
+        path: "/home",
+        entries,
+        sort: { key: "name", dir: "asc" },
+        selected: new Set(),
+        cursor: null,
+        filter: "",
+        backStack: [],
+        forwardStack: [],
+        anchor: null,
+      }),
+    ),
+    restore: vi.fn(),
     setCursor: vi.fn(),
     setFilter: vi.fn(),
     clearFilter: vi.fn(),

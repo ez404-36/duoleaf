@@ -1498,4 +1498,34 @@ describe("DualPanelManager — вкладки директорий (folder tabs)
     await user.click(screen.getByTestId("panel-tab-left-0"));
     await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home"));
   });
+
+  it("F2: выделение сохраняется при переключении вкладок активной панели", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+
+    // Выделяем запись в левой панели (вкладка 0).
+    const row = screen.getAllByTestId("panel-row-a.txt")[0]!;
+    await user.click(row);
+    await waitFor(() => expect(row).toHaveAttribute("aria-selected", "true"));
+
+    // Новая вкладка (чистый вид — выделение сбрасывается).
+    await user.click(screen.getByTestId("panel-tab-new-left"));
+    await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getAllByTestId("panel-row-a.txt")[0]!).toHaveAttribute(
+        "aria-selected",
+        "false",
+      ),
+    );
+
+    // Возврат на вкладку 0 — выделение восстановлено (F2).
+    await user.click(screen.getByTestId("panel-tab-left-0"));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("panel-row-a.txt")[0]!).toHaveAttribute(
+        "aria-selected",
+        "true",
+      ),
+    );
+  });
 });

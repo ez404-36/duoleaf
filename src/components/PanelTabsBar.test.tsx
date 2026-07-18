@@ -8,7 +8,21 @@ import { PanelTabsBar } from "./PanelTabsBar";
 const sort = { key: "name", dir: "asc" } as const;
 
 function tab(id: string, path: string): PanelTab {
-  return { id, source: { kind: "local" }, path, sort };
+  return {
+    id,
+    snapshot: {
+      source: { kind: "local" },
+      path,
+      entries: [],
+      sort,
+      selected: new Set(),
+      cursor: null,
+      filter: "",
+      backStack: [],
+      forwardStack: [],
+      anchor: null,
+    },
+  };
 }
 
 const twoTabs: readonly PanelTab[] = [tab("0", "/home"), tab("1", "/home/sub")];

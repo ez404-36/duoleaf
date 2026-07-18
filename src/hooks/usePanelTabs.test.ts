@@ -62,7 +62,7 @@ describe("usePanelTabs", () => {
     const { result } = renderHook(() => useTabsHarness(load, "/home"));
     await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
     expect(result.current.tabs.tabs).toHaveLength(1);
-    expect(result.current.tabs.tabs[0]!.path).toBe("/home");
+    expect(result.current.tabs.tabs[0]!.snapshot.path).toBe("/home");
     expect(result.current.tabs.activeTabId).toBe("0");
   });
 
@@ -74,7 +74,7 @@ describe("usePanelTabs", () => {
       result.current.tabs.newTab();
     });
     expect(result.current.tabs.tabs).toHaveLength(2);
-    expect(result.current.tabs.tabs[1]!.path).toBe("/home");
+    expect(result.current.tabs.tabs[1]!.snapshot.path).toBe("/home");
     expect(result.current.tabs.activeTabId).toBe(result.current.tabs.tabs[1]!.id);
   });
 
@@ -170,6 +170,34 @@ describe("usePanelTabs", () => {
       result.current.tabs.selectTab(tab2);
     });
     await waitFor(() => expect(result.current.panel.sort).toEqual({ key: "mtime", dir: "asc" }));
+  });
+
+  it("метка активной вкладки следует за навигацией панели (регрессия)", async () => {
+    const load = makeLoader({
+      "/home/egor": [file(".cache", "directory")],
+      "/home/egor/.cache": [file("x")],
+    });
+    const { result } = renderHook(() => useTabsHarness(load, "/home/egor"));
+    await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+
+    // Стартовая метка активной вкладки — basename стартового пути.
+    expect(result.current.tabs.tabs[0]!.snapshot.path).toBe("/home/egor");
+    expect(tabLabel(result.current.tabs.tabs[0]!.snapshot.path)).toBe("egor");
+
+    // Переход в подпапку — метка активной вкладки обновляется на новый путь.
+    await act(async () => {
+      await result.current.panel.navigateInto(file(".cache", "directory"));
+    });
+    await waitFor(() => expect(result.current.panel.path).toBe("/home/egor/.cache"));
+    expect(result.current.tabs.tabs[0]!.snapshot.path).toBe("/home/egor/.cache");
+    expect(tabLabel(result.current.tabs.tabs[0]!.snapshot.path)).toBe(".cache");
+
+    // Возврат вверх — метка снова отражает родительский путь.
+    await act(async () => {
+      await result.current.panel.navigateUp();
+    });
+    await waitFor(() => expect(result.current.panel.path).toBe("/home/egor"));
+    expect(tabLabel(result.current.tabs.tabs[0]!.snapshot.path)).toBe("egor");
   });
 
   it("nextTab переключает по кругу", async () => {
@@ -290,5 +318,99 @@ describe("usePanelTabs", () => {
     });
     expect(changeSourceToPath).toHaveBeenCalledWith(local, "/home");
     void tab1;
+  });
+
+  describe("F2 — полное сохранение состояния при переключении", () => {
+    it("переключение сохраняет и восстанавливает выделение/курсор/фильтр", async () => {
+      const load = makeLoader({
+        "/home": [file("a"), file("b"), file("c")],
+        "/other": [file("x"), file("y")],
+      });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(3));
+
+      // На вкладке 0 (/home) выделяем, ставим курсор и фильтр.
+      act(() => {
+        result.current.panel.selectOnly("a");
+      });
+      act(() => {
+        result.current.panel.toggleSelected("b");
+      });
+      act(() => {
+        result.current.panel.setCursor("b");
+      });
+      act(() => {
+        result.current.panel.setFilter("a");
+      });
+
+      // Новая вкладка (чистый вид /home), уводим её на /other.
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      const tab2 = result.current.tabs.activeTabId;
+      await act(async () => {
+        await result.current.panel.navigateTo("/other");
+      });
+      expect(result.current.panel.path).toBe("/other");
+
+      // Возврат на вкладку 0 — выделение/курсор/фильтр восстановлены (F2).
+      act(() => {
+        result.current.tabs.selectTab("0");
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/home"));
+      expect([...result.current.panel.selected].sort()).toEqual(["a", "b"]);
+      expect(result.current.panel.cursor).toBe("b");
+      expect(result.current.panel.filter).toBe("a");
+
+      // Возврат на вкладку 2 — её (пустое) состояние тоже восстановлено.
+      act(() => {
+        result.current.tabs.selectTab(tab2);
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/other"));
+      expect([...result.current.panel.selected]).toEqual([]);
+    });
+
+    it("newTab даёт чистый вид текущего пути (без наследования выделения)", async () => {
+      const load = makeLoader({ "/home": [file("a"), file("b")] });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(2));
+      act(() => {
+        result.current.panel.selectOnly("a");
+      });
+      act(() => {
+        result.current.panel.setFilter("a");
+      });
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      // Новая вкладка — тот же путь, но без выделения/фильтра предыдущей.
+      expect(result.current.panel.path).toBe("/home");
+      expect([...result.current.panel.selected]).toEqual([]);
+      expect(result.current.panel.filter).toBe("");
+      expect(result.current.panel.cursor).toBeNull();
+    });
+
+    it("переключение на вкладку того же источника не вызывает повторную загрузку листинга", async () => {
+      const load = makeLoader({
+        "/home": [file("a")],
+        "/other": [file("x")],
+      });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      await act(async () => {
+        await result.current.panel.navigateTo("/other");
+      });
+      const callsBefore = (load as ReturnType<typeof vi.fn>).mock.calls.length;
+
+      // Переключение назад на вкладку 0 — восстановление через restore (без loadDir).
+      act(() => {
+        result.current.tabs.selectTab("0");
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/home"));
+      expect((load as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore);
+    });
   });
 });

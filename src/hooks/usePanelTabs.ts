@@ -1,35 +1,41 @@
 /**
- * Хук вкладок директорий одной панели (folder tabs, вариант F1).
+ * Хук вкладок директорий одной панели (folder tabs, вариант F2).
  *
  * Rules of Hooks запрещают вызывать `usePanel` на каждую вкладку, поэтому
  * «живой» {@link PanelController} на панель — один; вкладки хранятся как
- * снимки состояния `{ id, source, path, sort }`. Активная вкладка отражается
+ * ПОЛНЫЕ снимки состояния ({@link PanelSnapshot}: путь, листинг, сортировка,
+ * выделение, курсор, фильтр, история back/forward). Активная вкладка отражается
  * живой панелью. При переключении текущее состояние живой панели сохраняется в
- * снимок уходящей вкладки, затем живая панель приводится к снимку входящей
- * (навигация + восстановление сортировки; при другом источнике — смена source
- * с целевым путём). Выделение/курсор/фильтр/история back-forward при
- * переключении НЕ сохраняются (осознанное ограничение F1; полное сохранение —
- * F2).
+ * снимок уходящей вкладки, затем живая панель регидратируется из снимка
+ * входящей — БЕЗ повторной загрузки листинга ({@link PanelController.restore}),
+ * поэтому выделение/курсор/фильтр/история сохраняются (F2).
+ *
+ * **Ограничение по источнику.** Полное сохранение (restore без загрузки)
+ * применяется, когда источник вкладки совпадает с текущим источником живой
+ * панели (частый кейс: несколько директорий одного local/remote). Для вкладки
+ * с ДРУГИМ источником восстановление деградирует до F1-поведения: смена
+ * источника через {@link ChangeSourceToPath} с перезагрузкой листинга, при этом
+ * выделение/история сбрасываются (полная координация снимка со сменой источника
+ * порождала бы гонку с эффектом смены source в `usePanel` — сознательно не
+ * реализуется). Кросс-source восстанавливает лишь путь (и сортировку через
+ * снимок), что для смены источника корректно.
  */
-import { useCallback, useRef, useState } from "react";
-import type { PanelController } from "@/hooks/usePanel";
+import { useCallback, useMemo, useRef, useState } from "react";
+import type { PanelController, PanelSnapshot } from "@/hooks/usePanel";
 import type { PanelSource } from "@/types/panel";
-import type { SortState } from "@/lib/fileSort";
 import { baseName } from "@/lib/fsPath";
 
-/** Снимок состояния одной вкладки директории. */
+/** Снимок одной вкладки директории: id + полное состояние панели. */
 export interface PanelTab {
   readonly id: string;
-  readonly source: PanelSource;
-  readonly path: string;
-  readonly sort: SortState;
+  readonly snapshot: PanelSnapshot;
 }
 
 /** Публичное состояние и действия вкладок панели. */
 export interface PanelTabsController {
   readonly tabs: readonly PanelTab[];
   readonly activeTabId: string;
-  /** Новая вкладка — дублирует текущий путь/источник активной вкладки, делает её активной. */
+  /** Новая вкладка — чистый вид текущего пути/источника активной вкладки, делает её активной. */
   newTab: () => void;
   /** Закрывает вкладку `id`; последнюю вкладку закрыть нельзя (панель всегда ≥1 вкладки). */
   closeTab: (id: string) => void;
@@ -54,13 +60,24 @@ export function tabLabel(path: string): string {
   return base === "" ? "/" : base;
 }
 
+/** Совпадают ли два источника панели (local↔local, либо remote с тем же alias). */
+function sameSource(a: PanelSource, b: PanelSource): boolean {
+  if (a.kind !== b.kind) {
+    return false;
+  }
+  if (a.kind === "remote" && b.kind === "remote") {
+    return a.alias === b.alias;
+  }
+  return true;
+}
+
 /**
  * Управляет вкладками одной панели поверх живого {@link PanelController}.
  *
  * @param panel живая панель (активная вкладка).
  * @param source текущий источник живой панели (владелец — менеджер).
  * @param changeSourceToPath смена источника панели с переходом на заданный путь
- *   (для восстановления вкладки с другим источником).
+ *   (для восстановления вкладки с другим источником — F1-деградация).
  */
 export function usePanelTabs(
   panel: PanelController,
@@ -77,37 +94,27 @@ export function usePanelTabs(
   }, []);
 
   const [tabs, setTabs] = useState<readonly PanelTab[]>(() => [
-    { id: "0", source, path: panel.path, sort: panel.sort },
+    { id: "0", snapshot: panel.snapshot() },
   ]);
   const [activeTabId, setActiveTabId] = useState("0");
 
-  // Снимок текущего состояния живой панели (для сохранения в уходящую вкладку).
-  const liveSnapshot = useCallback(
-    (): Pick<PanelTab, "source" | "path" | "sort"> => ({
-      source,
-      path: panel.path,
-      sort: panel.sort,
-    }),
-    [source, panel.path, panel.sort],
-  );
+  // Полный снимок текущего состояния живой панели (для сохранения в уходящую
+  // вкладку). Делегирует panel.snapshot() — selected копируется там.
+  const liveSnapshot = useCallback((): PanelSnapshot => panel.snapshot(), [panel]);
 
-  // Приводит живую панель к снимку вкладки `tab`. Если источник совпадает —
-  // навигация в пределах источника; иначе — смена источника с целевым путём.
-  // Сортировка восстанавливается прямой установкой (applySort, не toggle).
+  // Приводит живую панель к снимку вкладки. Тот же источник → мгновенная
+  // регидратация без загрузки листинга (restore). Другой источник → смена
+  // источника с целевым путём (F1-деградация; выделение/история сбрасываются
+  // перезагрузкой). Сортировка в обоих случаях приходит из снимка (restore
+  // ставит её сам; для кросс-source — applySort после смены источника).
   const restoreTab = useCallback(
     (tab: PanelTab): void => {
-      const sameSource =
-        tab.source.kind === source.kind &&
-        (tab.source.kind !== "remote" ||
-          tab.source.alias === (source.kind === "remote" ? source.alias : ""));
-      if (sameSource) {
-        if (tab.path !== panel.path) {
-          void panel.navigateTo(tab.path);
-        }
+      if (sameSource(tab.snapshot.source, source)) {
+        panel.restore(tab.snapshot);
       } else {
-        changeSourceToPath(tab.source, tab.path);
+        changeSourceToPath(tab.snapshot.source, tab.snapshot.path);
+        panel.applySort(tab.snapshot.sort);
       }
-      panel.applySort(tab.sort);
     },
     [source, panel, changeSourceToPath],
   );
@@ -121,8 +128,11 @@ export function usePanelTabs(
       if (target === undefined) {
         return;
       }
-      // Сохраняем снимок уходящей (сейчас активной) вкладки.
-      setTabs((cur) => cur.map((tt) => (tt.id === activeTabId ? { ...tt, ...liveSnapshot() } : tt)));
+      // Сохраняем полный снимок уходящей (сейчас активной) вкладки.
+      const outgoing = liveSnapshot();
+      setTabs((cur) =>
+        cur.map((tt) => (tt.id === activeTabId ? { ...tt, snapshot: outgoing } : tt)),
+      );
       setActiveTabId(id);
       restoreTab(target);
     },
@@ -131,19 +141,37 @@ export function usePanelTabs(
 
   const newTab = useCallback((): void => {
     const id = makeId();
-    // Новая вкладка дублирует текущий путь/источник активной вкладки. Перед
-    // этим фиксируем актуальный снимок уходящей вкладки (порядок сортировки мог
-    // измениться с последнего переключения).
+    // Новая вкладка — ЧИСТЫЙ вид текущего пути/источника активной вкладки:
+    // тот же листинг/сортировка, но без наследования выделения/курсора/фильтра/
+    // истории (как новая вкладка в браузере/TC — свежий взгляд на директорию).
+    const current = liveSnapshot();
+    const fresh: PanelSnapshot = {
+      source: current.source,
+      path: current.path,
+      entries: current.entries,
+      sort: current.sort,
+      selected: new Set(),
+      cursor: null,
+      filter: "",
+      backStack: [],
+      forwardStack: [],
+      anchor: null,
+    };
+    // Перед добавлением фиксируем актуальный снимок уходящей вкладки (её
+    // состояние могло измениться с последнего переключения).
     setTabs((cur) => {
       const snapped = cur.map((tt) =>
-        tt.id === activeTabId ? { ...tt, ...liveSnapshot() } : tt,
+        tt.id === activeTabId ? { ...tt, snapshot: current } : tt,
       );
-      const fresh: PanelTab = { id, source, path: panel.path, sort: panel.sort };
-      return [...snapped, fresh];
+      return [...snapped, { id, snapshot: fresh }];
     });
     setActiveTabId(id);
-    // Живая панель уже на нужном пути (дубль текущего) — навигация не нужна.
-  }, [makeId, activeTabId, liveSnapshot, source, panel.path, panel.sort]);
+    // Живая панель уже на нужном пути (дубль текущего). Чтобы новая вкладка была
+    // именно «чистым видом», сбрасываем выделение/фильтр живой панели.
+    panel.clearSelection();
+    panel.clearFilter();
+    panel.setCursor(null);
+  }, [makeId, activeTabId, liveSnapshot, panel]);
 
   const closeTab = useCallback(
     (id: string): void => {
@@ -183,5 +211,21 @@ export function usePanelTabs(
     }
   }, [tabs, activeTabId, selectTab]);
 
-  return { tabs, activeTabId, newTab, closeTab, selectTab, nextTab };
+  // Отображаемые вкладки: снимок в `tabs`-state актуализируется лишь при
+  // переключении/newTab, поэтому метка АКТИВНОЙ вкладки без этого «застывала»
+  // на старом пути при навигации по папкам. Для UI подставляем в активную
+  // вкладку ЖИВОЙ путь/источник панели — метка всегда отражает текущую
+  // директорию. Сырой `tabs`-state (для restore) не трогаем: он актуализируется
+  // полным снимком при selectTab/newTab/closeTab.
+  const displayTabs = useMemo<readonly PanelTab[]>(
+    () =>
+      tabs.map((tt) =>
+        tt.id === activeTabId
+          ? { ...tt, snapshot: { ...tt.snapshot, path: panel.path, source } }
+          : tt,
+      ),
+    [tabs, activeTabId, panel.path, source],
+  );
+
+  return { tabs: displayTabs, activeTabId, newTab, closeTab, selectTab, nextTab };
 }
