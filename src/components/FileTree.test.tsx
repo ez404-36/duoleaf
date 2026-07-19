@@ -33,6 +33,7 @@ function makeHandlers(over?: Partial<RowHandlers>): RowHandlers {
     dndEnabled: false,
     allowDrop: vi.fn(() => false),
     onDropOnDir: vi.fn(),
+    onEmptyClick: vi.fn(),
     ...over,
   };
 }

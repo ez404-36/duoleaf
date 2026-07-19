@@ -16,6 +16,17 @@ export type PanelSource =
 
 export const LOCAL_SOURCE: PanelSource = { kind: "local" };
 
+/** Указывают ли два источника на одну и ту же ФС (local↔local или один и тот же remote-alias). */
+export function sameSource(a: PanelSource, b: PanelSource): boolean {
+  if (a.kind !== b.kind) {
+    return false;
+  }
+  if (a.kind === "remote" && b.kind === "remote") {
+    return a.alias === b.alias;
+  }
+  return true;
+}
+
 /**
  * Человекочитаемая метка источника панели для заголовка.
  */

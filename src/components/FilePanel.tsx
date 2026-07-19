@@ -87,6 +87,19 @@ export interface FilePanelProps {
    */
   readonly contextMenuItems?: (entry: FileEntry) => readonly ContextMenuItem[];
   /**
+   * Пункты контекстного меню фона панели (ПКМ по пустой области списка, не по
+   * записи) — обычно «Вставить» из буфера обмена. Если не задан или пуст,
+   * фоновое меню не открывается. ПКМ по фону не меняет выделение (в отличие от
+   * ПКМ по записи).
+   */
+  readonly backgroundContextMenuItems?: readonly ContextMenuItem[];
+  /**
+   * Имена записей, помеченных как «вырезанные» (cut) в буфере обмена — строки
+   * затемняются до вставки. Пустое множество = ничего не затемнять. Задаётся
+   * менеджером только для панели, чей источник/директория совпадают с cut-буфером.
+   */
+  readonly cutNames?: ReadonlySet<string>;
+  /**
    * Считает количество записей в поддиректории (привязано к источнику
    * панели). Если не задан — колонка «Размер» директорий показывает `<DIR>`
    * (как раньше). Вызывается лениво, точечно для каждой видимой директории
@@ -158,6 +171,8 @@ export function FilePanel({
   actions,
   onDropEntries,
   contextMenuItems,
+  backgroundContextMenuItems,
+  cutNames,
   countDir,
   diskUsage,
   listDisks,
@@ -169,11 +184,12 @@ export function FilePanel({
   // Имя директории под курсором при перетаскивании (для подсветки drop-таргета).
   // `null` = таргет — тело списка (текущая директория панели).
   const [dropTarget, setDropTarget] = useState<string | null | undefined>(undefined);
-  // Открытое контекстное меню (координаты + запись-цель). `null` = закрыто.
+  // Открытое контекстное меню (координаты + цель). `entry: null` = меню фона
+  // панели (ПКМ по пустой области). `null` = меню закрыто.
   const [contextMenu, setContextMenu] = useState<{
     readonly x: number;
     readonly y: number;
-    readonly entry: FileEntry;
+    readonly entry: FileEntry | null;
   } | null>(null);
 
   const cols = visibleColumns(columns.config);
@@ -277,6 +293,17 @@ export function FilePanel({
     }
   };
 
+  // Клик по пустой области списка/плиток/дерева (не по записи) — активирует
+  // панель и сбрасывает выделение (конвенция проводников ОС). Клик по записи
+  // останавливает всплытие (stopPropagation в onClick строки), поэтому этот
+  // обработчик срабатывает только для пустого пространства контейнера.
+  const onEmptyClick = (): void => {
+    activate();
+    if (panel.selected.size > 0) {
+      panel.clearSelection();
+    }
+  };
+
   // Выделение по клику — конвенция проводников ОС:
   // - обычный клик: заменяет выделение этой записью (fix бага — раньше клик
   //   по новой записи не снимал выделение с предыдущей, т.к. использовался
@@ -321,6 +348,26 @@ export function FilePanel({
     }
     setContextMenu({ x: e.clientX, y: e.clientY, entry });
   };
+
+  // ПКМ по фону списка (не по записи): открывает меню фона панели («Вставить»).
+  // Не открывается, если нет пунктов (пустой буфер) или обработчик не задан.
+  // Выделение НЕ трогается (в отличие от ПКМ по записи). Клик по строке
+  // останавливает всплытие (stopPropagation в onRowContextMenu), поэтому этот
+  // обработчик срабатывает только для пустой области.
+  const hasBackgroundMenu =
+    backgroundContextMenuItems !== undefined && backgroundContextMenuItems.length > 0;
+  const onBackgroundContextMenu = (e: ReactMouseEvent): void => {
+    if (!hasBackgroundMenu) {
+      return;
+    }
+    e.preventDefault();
+    activate();
+    setContextMenu({ x: e.clientX, y: e.clientY, entry: null });
+  };
+
+  // Пункты для текущего открытого меню: фона (entry === null) или записи.
+  const contextMenuItemsForOpen = (menuEntry: FileEntry | null): readonly ContextMenuItem[] =>
+    menuEntry === null ? (backgroundContextMenuItems ?? []) : (contextMenuItems?.(menuEntry) ?? []);
 
   // --- Drag and drop (copy-only) -----------------------------------------
 
@@ -389,6 +436,7 @@ export function FilePanel({
     dndEnabled,
     allowDrop,
     onDropOnDir,
+    onEmptyClick,
   };
 
   return (
@@ -497,6 +545,7 @@ export function FilePanel({
           tree={tree}
           cursor={panel.cursor}
           selected={panel.selected}
+          {...(cutNames !== undefined ? { cutNames } : {})}
           handlers={rowHandlers}
           idSuffix={idSuffix ?? panel.source.kind}
         />
@@ -505,6 +554,7 @@ export function FilePanel({
           entries={panel.sortedEntries}
           cursor={panel.cursor}
           selected={panel.selected}
+          {...(cutNames !== undefined ? { cutNames } : {})}
           size={viewMode === "tilesLarge" ? "large" : "small"}
           handlers={rowHandlers}
           idSuffix={idSuffix ?? panel.source.kind}
@@ -525,6 +575,8 @@ export function FilePanel({
           }
           onDragLeave={dndEnabled ? () => setDropTarget(undefined) : undefined}
           onDrop={dndEnabled ? onDropOnBody : undefined}
+          onContextMenu={hasBackgroundMenu ? onBackgroundContextMenu : undefined}
+          onClick={onEmptyClick}
         >
           {panel.sortedEntries.map((entry) => {
             const isDir = entry.kind === "directory";
@@ -537,6 +589,7 @@ export function FilePanel({
                   panel.cursor === entry.name && styles.cursorRow,
                   panel.selected.has(entry.name) && styles.selectedRow,
                   dropTarget === entry.name && styles.dropRow,
+                  cutNames?.has(entry.name) === true && styles.cutRow,
                 )}
                 style={gridStyle}
                 data-testid={`panel-row-${entry.name}`}
@@ -593,7 +646,7 @@ export function FilePanel({
         <ContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
-          items={contextMenuItems?.(contextMenu.entry) ?? []}
+          items={contextMenuItemsForOpen(contextMenu.entry)}
           onClose={() => setContextMenu(null)}
         />
       )}

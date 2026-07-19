@@ -16,6 +16,8 @@ export interface FileTilesProps {
   readonly cursor: string | null;
   /** Множество выделенных имён. */
   readonly selected: ReadonlySet<string>;
+  /** Имена записей, помеченных как «вырезанные» (cut) — затемняются. */
+  readonly cutNames?: ReadonlySet<string>;
   /** Размер плиток: маленькие или большие. */
   readonly size: "small" | "large";
   /** Общие обработчики взаимодействия (клик/двойной/ПКМ/DnD). */
@@ -33,17 +35,27 @@ export function FileTiles({
   entries,
   cursor,
   selected,
+  cutNames,
   size,
   handlers,
   idSuffix,
 }: FileTilesProps): JSX.Element {
-  const { onClick, onDouble, onContextMenu, onDragStart, dndEnabled, allowDrop, onDropOnDir } =
-    handlers;
+  const {
+    onClick,
+    onDouble,
+    onContextMenu,
+    onDragStart,
+    dndEnabled,
+    allowDrop,
+    onDropOnDir,
+    onEmptyClick,
+  } = handlers;
   return (
     <div
       className={cx(styles.grid, size === "large" ? styles.large : styles.small)}
       data-testid={`panel-tiles-${idSuffix}`}
       role="list"
+      onClick={onEmptyClick}
     >
       {entries.map((entry) => {
         const isDir = entry.kind === "directory";
@@ -56,6 +68,7 @@ export function FileTiles({
               styles.tile,
               cursor === entry.name && styles.cursorTile,
               selected.has(entry.name) && styles.selectedTile,
+              cutNames?.has(entry.name) === true && styles.cutTile,
             )}
             data-testid={`panel-tile-${entry.name}`}
             aria-selected={selected.has(entry.name)}

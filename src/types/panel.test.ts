@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PanelSource } from "./panel";
-import { describeSource, LOCAL_SOURCE } from "./panel";
+import { describeSource, LOCAL_SOURCE, sameSource } from "./panel";
 
 describe("describeSource", () => {
   it("описывает локальный источник", () => {
@@ -23,5 +23,27 @@ describe("describeSource", () => {
   it("сохраняет alias с не-ASCII символами", () => {
     const source: PanelSource = { kind: "remote", alias: "сервер-БД" };
     expect(describeSource(source)).toBe("сервер-БД");
+  });
+});
+
+describe("sameSource", () => {
+  it("два локальных источника совпадают", () => {
+    expect(sameSource({ kind: "local" }, { kind: "local" })).toBe(true);
+  });
+
+  it("remote с одинаковым alias совпадают", () => {
+    expect(sameSource({ kind: "remote", alias: "web" }, { kind: "remote", alias: "web" })).toBe(
+      true,
+    );
+  });
+
+  it("remote с разным alias не совпадают", () => {
+    expect(sameSource({ kind: "remote", alias: "web" }, { kind: "remote", alias: "db" })).toBe(
+      false,
+    );
+  });
+
+  it("local и remote не совпадают", () => {
+    expect(sameSource({ kind: "local" }, { kind: "remote", alias: "web" })).toBe(false);
   });
 });

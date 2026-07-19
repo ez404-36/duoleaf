@@ -378,6 +378,82 @@ describe("FilePanel", () => {
     expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
   });
 
+  it("клик по пустой области списка сбрасывает выделение", async () => {
+    const user = userEvent.setup();
+    const panel = makeController({ selected: new Set(["a.txt"]) });
+    renderWithProviders(<FilePanel panel={panel} active onActivate={vi.fn()} />);
+    await user.click(screen.getByTestId("panel-list-local"));
+    expect(panel.clearSelection).toHaveBeenCalled();
+  });
+
+  it("клик по записи не сбрасывает выделение (stopPropagation)", async () => {
+    const user = userEvent.setup();
+    const panel = makeController({ selected: new Set(["a.txt"]) });
+    renderWithProviders(<FilePanel panel={panel} active onActivate={vi.fn()} />);
+    await user.click(screen.getByTestId("panel-row-a.txt"));
+    expect(panel.clearSelection).not.toHaveBeenCalled();
+  });
+
+  it("вырезанные записи (cutNames) получают класс затемнения", () => {
+    renderWithProviders(
+      <FilePanel
+        panel={makeController()}
+        active
+        onActivate={vi.fn()}
+        cutNames={new Set(["a.txt"])}
+      />,
+    );
+    expect(screen.getByTestId("panel-row-a.txt").className).toMatch(/cutRow/);
+    // Прочие записи не затемнены.
+    expect(screen.getByTestId("panel-row-dir").className).not.toMatch(/cutRow/);
+  });
+
+  it("ПКМ по фону панели открывает меню фона (Вставить), не меняя выделение", () => {
+    const panel = makeController();
+    renderWithProviders(
+      <FilePanel
+        panel={panel}
+        active
+        onActivate={vi.fn()}
+        backgroundContextMenuItems={[{ key: "clipPaste", label: "Вставить", onSelect: vi.fn() }]}
+      />,
+    );
+    fireEvent.contextMenu(screen.getByTestId("panel-list-local"));
+    expect(screen.getByTestId("context-menu")).toHaveTextContent("Вставить");
+    // Фоновое меню не трогает выделение (в отличие от ПКМ по записи).
+    expect(panel.selectOnly).not.toHaveBeenCalled();
+  });
+
+  it("ПКМ по фону не открывает меню при пустых backgroundContextMenuItems", () => {
+    renderWithProviders(
+      <FilePanel
+        panel={makeController()}
+        active
+        onActivate={vi.fn()}
+        backgroundContextMenuItems={[]}
+      />,
+    );
+    fireEvent.contextMenu(screen.getByTestId("panel-list-local"));
+    expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+  });
+
+  it("ПКМ по записи не открывает фоновое меню (stopPropagation)", () => {
+    const bgSelect = vi.fn();
+    renderWithProviders(
+      <FilePanel
+        panel={makeController()}
+        active
+        onActivate={vi.fn()}
+        contextMenuItems={() => [{ key: "row", label: "Строка", onSelect: vi.fn() }]}
+        backgroundContextMenuItems={[{ key: "clipPaste", label: "Вставить", onSelect: bgSelect }]}
+      />,
+    );
+    fireEvent.contextMenu(screen.getByTestId("panel-row-a.txt"));
+    // Открыто меню записи, а не фона.
+    expect(screen.getByTestId("context-menu")).toHaveTextContent("Строка");
+    expect(screen.getByTestId("context-menu")).not.toHaveTextContent("Вставить");
+  });
+
   describe("индикатор свободного места", () => {
     it("показывает «свободно X из Y», когда diskUsage вернул данные (RU)", async () => {
       const diskUsage = vi.fn(() => Promise.resolve({ freeBytes: 10240, totalBytes: 20480 }));
@@ -527,6 +603,34 @@ describe("FilePanel", () => {
         viewMode: "tree",
       });
       expect(screen.queryByTestId("view-mode-toolbar")).toBeNull();
+    });
+
+    it("cutNames затемняет плитку в режиме tiles", () => {
+      renderWithProviders(
+        <FilePanel
+          panel={makeController()}
+          active
+          onActivate={vi.fn()}
+          cutNames={new Set(["a.txt"])}
+        />,
+        { viewMode: "tilesSmall" },
+      );
+      expect(screen.getByTestId("panel-tile-a.txt").className).toMatch(/cutTile/);
+      expect(screen.getByTestId("panel-tile-dir").className).not.toMatch(/cutTile/);
+    });
+
+    it("cutNames затемняет корневой узел в режиме tree", () => {
+      renderWithProviders(
+        <FilePanel
+          panel={makeController()}
+          active
+          onActivate={vi.fn()}
+          cutNames={new Set(["a.txt"])}
+        />,
+        { viewMode: "tree" },
+      );
+      expect(screen.getByTestId("panel-tree-row-a.txt").className).toMatch(/cutRow/);
+      expect(screen.getByTestId("panel-tree-row-dir").className).not.toMatch(/cutRow/);
     });
   });
 });

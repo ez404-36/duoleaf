@@ -6,6 +6,10 @@
   align-content: start;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
+  /* Запрещаем выделение текста во всей сетке плиток (в т.ч. Shift-клик через
+     несколько плиток). Префикс -webkit- обязателен для WebView Tauri. */
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .small {
@@ -24,13 +28,10 @@
   padding: var(--space-2);
   border-radius: var(--radius-md);
   cursor: pointer;
+  -webkit-user-select: none;
   user-select: none;
   text-align: center;
   font-size: var(--font-size-sm);
-}
-
-.tile:hover {
-  background: var(--color-bg-hover);
 }
 
 .cursorTile {
@@ -40,6 +41,11 @@
 
 .selectedTile {
   background: var(--color-bg-selected);
+}
+
+/* Плитка, помеченная как «вырезанная» (cut) в буфере обмена — затемняется. */
+.cutTile {
+  opacity: 0.5;
 }
 
 .icon {

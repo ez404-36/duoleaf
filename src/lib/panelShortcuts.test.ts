@@ -59,6 +59,30 @@ describe("actionForEvent", () => {
     expect(actionForEvent("Enter", true)).toBe("properties");
   });
 
+  it("Ctrl+M → multiRename (групповое переименование)", () => {
+    expect(actionForEvent("m", false, false, true)).toBe("multiRename");
+    expect(actionForEvent("M", false, false, true)).toBe("multiRename");
+    // Без Ctrl — не привязано.
+    expect(actionForEvent("m", false, false, false)).toBeNull();
+    // Ctrl+Alt+M — Alt-ветка, не multiRename.
+    expect(actionForEvent("m", true, false, true)).toBeNull();
+  });
+
+  it("Ctrl+C/X/V → clipCopy/clipCut/clipPaste (файловый буфер обмена)", () => {
+    expect(actionForEvent("c", false, false, true)).toBe("clipCopy");
+    expect(actionForEvent("C", false, false, true)).toBe("clipCopy");
+    expect(actionForEvent("x", false, false, true)).toBe("clipCut");
+    expect(actionForEvent("X", false, false, true)).toBe("clipCut");
+    expect(actionForEvent("v", false, false, true)).toBe("clipPaste");
+    expect(actionForEvent("V", false, false, true)).toBe("clipPaste");
+    // Без Ctrl — не привязано.
+    expect(actionForEvent("c", false, false, false)).toBeNull();
+    expect(actionForEvent("v", false, false, false)).toBeNull();
+    // Ctrl+Alt+C/V — Alt-ветка, не буфер обмена.
+    expect(actionForEvent("c", true, false, true)).toBeNull();
+    expect(actionForEvent("v", true, false, true)).toBeNull();
+  });
+
   it("Alt+F7 → search, F7 без Alt → mkdir", () => {
     expect(actionForEvent("F7", true)).toBe("search");
     expect(actionForEvent("F7", false)).toBe("mkdir");
@@ -92,7 +116,7 @@ describe("actionForEvent", () => {
 });
 
 describe("requiresTarget", () => {
-  it("view/copy/move/delete/trash/rename/properties/archive/extract требуют цель", () => {
+  it("view/copy/move/delete/trash/rename/properties/archive/extract/multiRename требуют цель", () => {
     expect(requiresTarget("view")).toBe(true);
     expect(requiresTarget("copy")).toBe(true);
     expect(requiresTarget("move")).toBe(true);
@@ -102,6 +126,10 @@ describe("requiresTarget", () => {
     expect(requiresTarget("properties")).toBe(true);
     expect(requiresTarget("archive")).toBe(true);
     expect(requiresTarget("extract")).toBe(true);
+    expect(requiresTarget("multiRename")).toBe(true);
+    // Копировать/вырезать в буфер требуют цель.
+    expect(requiresTarget("clipCopy")).toBe(true);
+    expect(requiresTarget("clipCut")).toBe(true);
   });
 
   it("mkdir/up/refresh/search/selectAll/filter не требуют цель", () => {
@@ -114,6 +142,8 @@ describe("requiresTarget", () => {
     expect(requiresTarget("newTab")).toBe(false);
     expect(requiresTarget("closeTab")).toBe(false);
     expect(requiresTarget("nextTab")).toBe(false);
+    // Вставка не требует цель (зависит от буфера, а не от выделения панели).
+    expect(requiresTarget("clipPaste")).toBe(false);
   });
 });
 

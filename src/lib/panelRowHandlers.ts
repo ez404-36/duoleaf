@@ -27,4 +27,10 @@ export interface RowHandlers {
   readonly allowDrop: (e: ReactDragEvent) => boolean;
   /** Выполняет drop перетащенных записей в директорию `entry`. */
   readonly onDropOnDir: (entry: FileEntry, e: ReactDragEvent) => void;
+  /**
+   * Клик по пустой области контейнера (не по записи) — активирует панель и
+   * сбрасывает выделение. Клик по записи останавливает всплытие, поэтому
+   * обработчик срабатывает только для пустого пространства.
+   */
+  readonly onEmptyClick: () => void;
 }

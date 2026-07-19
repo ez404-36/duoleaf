@@ -2,7 +2,7 @@ import type { JSX } from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { RowHandlers } from "@/lib/panelRowHandlers";
 import type { SortState } from "@/lib/fileSort";
-import { sortEntries } from "@/lib/fileSort";
+import { filterHidden, sortEntries } from "@/lib/fileSort";
 import { joinPath } from "@/lib/fsPath";
 import { useSettings } from "@/settings/useSettings";
 import type { FileTreeController } from "@/hooks/useFileTree";
@@ -27,6 +27,8 @@ export interface FileTreeProps {
   readonly cursor: string | null;
   /** Множество выделенных имён (по basename). */
   readonly selected: ReadonlySet<string>;
+  /** Имена корневых записей, помеченных как «вырезанные» (cut) — затемняются. */
+  readonly cutNames?: ReadonlySet<string>;
   /** Общие обработчики взаимодействия (клик/двойной/ПКМ/DnD). */
   readonly handlers: RowHandlers;
   /** Суффикс для `data-testid` контейнера (сторона панели). */
@@ -50,6 +52,8 @@ function flatten(
   rootPath: string,
   sort: SortState,
   tree: FileTreeController,
+  showHidden: boolean,
+  foldersFirst: boolean,
 ): FlatNode[] {
   const out: FlatNode[] = [];
   const walk = (entries: readonly FileEntry[], parentPath: string, depth: number): void => {
@@ -59,7 +63,8 @@ function flatten(
       if (entry.kind === "directory" && tree.isExpanded(path)) {
         const state = tree.nodeState(path);
         if (state?.children != null) {
-          walk(sortEntries([...state.children], sort), path, depth + 1);
+          const children = sortEntries(filterHidden(state.children, showHidden), sort, foldersFirst);
+          walk(children, path, depth + 1);
         }
       }
     }
@@ -82,16 +87,27 @@ export function FileTree({
   tree,
   cursor,
   selected,
+  cutNames,
   handlers,
   idSuffix,
 }: FileTreeProps): JSX.Element {
-  const { t } = useSettings();
-  const { onClick, onDouble, onContextMenu, onDragStart, dndEnabled, allowDrop, onDropOnDir } =
-    handlers;
-  const nodes = flatten(rootEntries, rootPath, sort, tree);
+  const { t, showHidden, foldersFirst } = useSettings();
+  const {
+    onClick,
+    onDouble,
+    onContextMenu,
+    onDragStart,
+    dndEnabled,
+    allowDrop,
+    onDropOnDir,
+    onEmptyClick,
+  } = handlers;
+  // rootEntries приходят уже отфильтрованными/отсортированными (panel.sortedEntries);
+  // showHidden/foldersFirst нужны здесь только для лениво загруженных детей.
+  const nodes = flatten(rootEntries, rootPath, sort, tree, showHidden, foldersFirst);
 
   return (
-    <ul className={styles.tree} data-testid={`panel-tree-${idSuffix}`}>
+    <ul className={styles.tree} data-testid={`panel-tree-${idSuffix}`} onClick={onEmptyClick}>
       {nodes.map(({ entry, path, depth }) => {
         const isDir = entry.kind === "directory";
         const isDropDir = dndEnabled && isDir;
@@ -104,6 +120,9 @@ export function FileTree({
               styles.row,
               cursor === entry.name && styles.cursorRow,
               selected.has(entry.name) && styles.selectedRow,
+              // Затемняем только корневые cut-записи (cutNames — по basename
+              // корня cut-директории; глубокие узлы не должны совпадать случайно).
+              depth === 0 && cutNames?.has(entry.name) === true && styles.cutRow,
             )}
             style={{ paddingLeft: `calc(var(--space-4) + ${depth} * var(--space-4))` }}
             data-testid={`panel-tree-row-${entry.name}`}

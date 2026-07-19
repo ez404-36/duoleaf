@@ -22,7 +22,11 @@ export type PanelAction =
   | "filter"
   | "newTab"
   | "closeTab"
-  | "nextTab";
+  | "nextTab"
+  | "multiRename"
+  | "clipCopy"
+  | "clipCut"
+  | "clipPaste";
 
 /**
  * Сопоставляет событие клавиатуры с действием TC/ОС:
@@ -33,7 +37,10 @@ export type PanelAction =
  * - Alt+F7 → search, Alt+F5 → archive (упаковка), Alt+F9 → extract (распаковка),
  * - Ctrl+A → selectAll (выделить всё), Ctrl+F → filter (фокус поля inline-фильтра),
  * - Ctrl+T → newTab (новая вкладка), Ctrl+W → closeTab (закрыть активную),
- *   Ctrl+Tab → nextTab (следующая вкладка по кругу).
+ *   Ctrl+Tab → nextTab (следующая вкладка по кругу),
+ * - Ctrl+M → multiRename (групповое переименование, Multi-Rename Tool),
+ * - Ctrl+C → clipCopy (копировать в буфер), Ctrl+X → clipCut (вырезать в буфер),
+ *   Ctrl+V → clipPaste (вставить из буфера).
  *
  * Ctrl+F выбран для фильтра (стандарт «найти»), а не Ctrl+S — последний
  * перехватывается ОС/браузером как «сохранить».
@@ -62,6 +69,20 @@ export function actionForEvent(
   }
   if (ctrlKey && !altKey && key === "Tab") {
     return "nextTab";
+  }
+  if (ctrlKey && !altKey && (key === "m" || key === "M")) {
+    return "multiRename";
+  }
+  // Файловый буфер обмена (внутренний, между панелями): Ctrl+C/X/V. Работает,
+  // пока фокус не в редактируемом поле (см. isEditableTarget в вызывающем коде).
+  if (ctrlKey && !altKey && (key === "c" || key === "C")) {
+    return "clipCopy";
+  }
+  if (ctrlKey && !altKey && (key === "x" || key === "X")) {
+    return "clipCut";
+  }
+  if (ctrlKey && !altKey && (key === "v" || key === "V")) {
+    return "clipPaste";
   }
   if (altKey && key === "Enter") {
     return "properties";
@@ -135,6 +156,11 @@ export function requiresTarget(action: PanelAction): boolean {
     action === "rename" ||
     action === "properties" ||
     action === "archive" ||
-    action === "extract"
+    action === "extract" ||
+    action === "multiRename" ||
+    // Копировать/вырезать требуют цель; вставка (clipPaste) — нет (зависит от
+    // буфера, а не от выделения активной панели).
+    action === "clipCopy" ||
+    action === "clipCut"
   );
 }
