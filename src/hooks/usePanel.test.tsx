@@ -340,6 +340,63 @@ describe("usePanel", () => {
       expect(result.current.cursor).toBeNull();
       expect(result.current.selected.size).toBe(0);
     });
+
+    it("left/right двигают курсор на соседнюю запись (режим плиток)", async () => {
+      const load = makeLoader({ "/home": [file("a"), file("b"), file("c")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(3));
+      act(() => result.current.setCursor("a"));
+      act(() => result.current.selectOnly("a"));
+      act(() => result.current.moveCursor("right", false));
+      expect(result.current.cursor).toBe("b");
+      act(() => result.current.moveCursor("right", false));
+      expect(result.current.cursor).toBe("c");
+      act(() => result.current.moveCursor("left", false));
+      expect(result.current.cursor).toBe("b");
+    });
+
+    it("left/right упираются в края без переноса по кругу", async () => {
+      const load = makeLoader({ "/home": [file("a"), file("b")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(2));
+      act(() => result.current.setCursor("a"));
+      act(() => result.current.selectOnly("a"));
+      act(() => result.current.moveCursor("left", false));
+      expect(result.current.cursor).toBe("a");
+      act(() => result.current.setCursor("b"));
+      act(() => result.current.moveCursor("right", false));
+      expect(result.current.cursor).toBe("b");
+    });
+
+    it("up/down с columns > 1 двигают курсор на строку сетки (режим плиток)", async () => {
+      const load = makeLoader({
+        "/home": [file("a"), file("b"), file("c"), file("d"), file("e")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(5));
+      act(() => result.current.setCursor("a"));
+      act(() => result.current.selectOnly("a"));
+      // 2 колонки: вниз с "a" (idx 0) должно попасть на "c" (idx 2).
+      act(() => result.current.moveCursor("down", false, 2));
+      expect(result.current.cursor).toBe("c");
+      act(() => result.current.moveCursor("down", false, 2));
+      expect(result.current.cursor).toBe("e");
+      // Курсор упирается в конец, не переносится по кругу.
+      act(() => result.current.moveCursor("down", false, 2));
+      expect(result.current.cursor).toBe("e");
+      act(() => result.current.moveCursor("up", false, 2));
+      expect(result.current.cursor).toBe("c");
+    });
+
+    it("columns не задан (по умолчанию 1) — up/down ведут себя как в обычном списке", async () => {
+      const load = makeLoader({ "/home": [file("a"), file("b"), file("c")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(3));
+      act(() => result.current.setCursor("a"));
+      act(() => result.current.selectOnly("a"));
+      act(() => result.current.moveCursor("down", false));
+      expect(result.current.cursor).toBe("b");
+    });
   });
 
   it("reload перезагружает текущий путь", async () => {
@@ -909,6 +966,38 @@ describe("usePanel", () => {
         await result.current.navigateBack();
       });
       expect(result.current.path).toBe("/prev");
+    });
+  });
+
+  describe("опции отображения (showHidden/foldersFirst)", () => {
+    it("по умолчанию скрытые файлы отсекаются, папки группируются выше файлов", async () => {
+      const load = makeLoader({
+        "/home": [file(".hidden"), file("z.txt"), file("a-dir", "directory")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(3));
+      expect(result.current.sortedEntries.map((e) => e.name)).toEqual(["a-dir", "z.txt"]);
+    });
+
+    it("showHidden=true возвращает скрытые файлы в sortedEntries", async () => {
+      const load = makeLoader({ "/home": [file(".hidden"), file("visible")] });
+      const { result } = renderHook(() =>
+        usePanel(local, "/home", load, undefined, { showHidden: true }),
+      );
+      await waitFor(() => expect(result.current.entries).toHaveLength(2));
+      expect(result.current.sortedEntries.map((e) => e.name).sort()).toEqual([
+        ".hidden",
+        "visible",
+      ]);
+    });
+
+    it("foldersFirst=false: папки не группируются выше файлов", async () => {
+      const load = makeLoader({ "/home": [file("z.txt"), file("a-dir", "directory")] });
+      const { result } = renderHook(() =>
+        usePanel(local, "/home", load, undefined, { foldersFirst: false }),
+      );
+      await waitFor(() => expect(result.current.entries).toHaveLength(2));
+      expect(result.current.sortedEntries.map((e) => e.name)).toEqual(["a-dir", "z.txt"]);
     });
   });
 });

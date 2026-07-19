@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import type { SortKey, SortState } from "@/lib/fileSort";
-import { filterEntries, sortEntries, toggleSort } from "@/lib/fileSort";
+import { filterEntries, filterHidden, sortEntries, toggleSort } from "@/lib/fileSort";
 import { isRoot, joinPath, parentPath } from "@/lib/fsPath";
 
 /** Функция загрузки листинга директории (инъекция). */
@@ -44,10 +44,10 @@ export interface PanelController {
   readonly path: string;
   readonly entries: FileEntry[];
   /**
-   * Записи текущей директории после применения inline-фильтра ({@link filter})
-   * и сортировки: `sort(filter(entries))`. Фильтр применяется до сортировки,
-   * поэтому все производные (статус-бар, счётчики объектов, выделение,
-   * рендер списка, DnD) честно отражают отфильтрованный вид.
+   * Записи текущей директории после отсечения скрытых файлов (настройка
+   * `showHidden`), применения inline-фильтра ({@link filter}) и сортировки:
+   * `sort(filter(hidden(entries)))`. Все производные (статус-бар, счётчики
+   * объектов, выделение, рендер списка, DnD) честно отражают итоговый вид.
    */
   readonly sortedEntries: FileEntry[];
   readonly sort: SortState;
@@ -101,20 +101,28 @@ export interface PanelController {
   restore: (snap: PanelSnapshot) => void;
   setCursor: (name: string | null) => void;
   /**
-   * Перемещает курсор на одну запись вверх (`"up"`) или вниз (`"down"`) в
-   * порядке {@link sortedEntries} (навигация стрелками). На краю списка курсор
-   * не переносится по кругу (упирается в первую/последнюю запись).
+   * Перемещает курсор по порядку {@link sortedEntries} (навигация стрелками).
+   * На краю списка курсор не переносится по кругу (упирается в первую/
+   * последнюю запись).
    *
-   * - `extend === false` (обычные стрелки): курсор переезжает на соседнюю
-   *   запись и она становится единственным выделением (как одиночный клик).
-   * - `extend === true` (Shift+стрелки): курсор переезжает на соседнюю запись,
-   *   а выделение расширяется диапазоном от якоря до новой позиции курсора
-   *   (как Shift+клик). Якорь не двигается.
+   * - `"up"`/`"down"` двигают курсор на `columns` позиций назад/вперёд —
+   *   в плоском списке/дереве `columns` не задаётся (по умолчанию 1, шаг на
+   *   соседнюю запись); в сетке плиток (режим `tilesSmall`/`tilesLarge`)
+   *   вызывающий код передаёт число колонок текущей раскладки, чтобы Up/Down
+   *   двигали курсор на строку вверх/вниз, а не на соседнюю плитку.
+   * - `"left"`/`"right"` всегда двигают курсор на одну позицию назад/вперёд
+   *   (соседняя плитка/запись) — используются только в режиме плиток.
+   * - `extend === false` (обычные стрелки): курсор переезжает на новую
+   *   позицию и она становится единственным выделением (как одиночный клик).
+   * - `extend === true` (Shift+стрелки): курсор переезжает на новую позицию,
+   *   а выделение расширяется диапазоном от якоря до неё (как Shift+клик).
+   *   Якорь не двигается.
    *
    * Если выделения/курсора ещё нет, первый шаг ставит курсор на крайнюю запись
-   * (первую при `"down"`, последнюю при `"up"`).
+   * (первую при движении вперёд — `"down"`/`"right"`, последнюю при движении
+   * назад — `"up"`/`"left"`).
    */
-  moveCursor: (direction: "up" | "down", extend: boolean) => void;
+  moveCursor: (direction: "up" | "down" | "left" | "right", extend: boolean, columns?: number) => void;
   /** Задаёт строку inline-фильтра списка (сужает {@link sortedEntries}). */
   setFilter: (value: string) => void;
   /** Сбрасывает inline-фильтр (эквивалент `setFilter("")`). */
@@ -153,8 +161,18 @@ export function usePanel(
    * переключения (иначе SFTP-листинг локального `/home/<user>` на сервере,
    * где такого пути нет, падает с «No such file»).
    */
-  resolveInitialPath?: (source: PanelSource) => Promise<string>,
+   resolveInitialPath?: (source: PanelSource) => Promise<string>,
+   /**
+    * Настройки отображения записей, применяемые к {@link sortedEntries}:
+    * показ скрытых файлов (по умолчанию выключен) и группировка папок выше
+    * файлов (по умолчанию включена). Обычно приходят из `useSettings()` —
+    * вынесены аргументом (а не читаются хуком напрямую), чтобы `usePanel`
+    * оставался тестируемым без `SettingsProvider`.
+    */
+   options?: { readonly showHidden?: boolean; readonly foldersFirst?: boolean },
 ): PanelController {
+  const showHidden = options?.showHidden ?? false;
+  const foldersFirst = options?.foldersFirst ?? true;
   const [path, setPath] = useState(initialPath);
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [sort, setSortState] = useState<SortState>(DEFAULT_SORT);
@@ -389,12 +407,13 @@ export function usePanel(
     anchorRef.current = null;
   }, []);
 
-  // sort(filter(entries)): фильтр применяется до сортировки. Все потребители
-  // sortedEntries (статус-бар, счётчики, выделение, рендер, DnD) видят один и
-  // тот же отфильтрованный список — единый источник истины для «видимого».
+  // sort(filter(hidden(entries))): скрытые файлы отсекаются первыми, затем
+  // inline-фильтр, затем сортировка. Все потребители sortedEntries
+  // (статус-бар, счётчики, выделение, рендер, DnD) видят один и тот же
+  // итоговый список — единый источник истины для «видимого».
   const sortedEntries = useMemo(
-    () => sortEntries(filterEntries(entries, filter), sort),
-    [entries, filter, sort],
+    () => sortEntries(filterEntries(filterHidden(entries, showHidden), filter), sort, foldersFirst),
+    [entries, filter, sort, showHidden, foldersFirst],
   );
 
   // Shift+клик: диапазон от якоря до `name` в порядке отображения
@@ -428,22 +447,27 @@ export function usePanel(
     }
   }, [sortedEntries]);
 
-  // Навигация стрелками: перемещает курсор на соседнюю запись в порядке
-  // sortedEntries (без переноса по кругу). Обычные стрелки заменяют выделение
-  // (selectOnly), Shift+стрелки расширяют диапазон от якоря (как Shift+клик,
-  // якорь не двигается).
+  // Навигация стрелками: перемещает курсор в порядке sortedEntries (без
+  // переноса по кругу). Up/Down шагают на `columns` позиций (1 — обычный
+  // список/дерево; число колонок сетки — режим плиток, чтобы двигаться по
+  // строкам, а не по соседним плиткам); Left/Right всегда шагают на 1 (только
+  // режим плиток). Обычные стрелки заменяют выделение (selectOnly),
+  // Shift+стрелки расширяют диапазон от якоря (как Shift+клик, якорь не
+  // двигается).
   const moveCursor = useCallback(
-    (direction: "up" | "down", extend: boolean) => {
+    (direction: "up" | "down" | "left" | "right", extend: boolean, columns = 1) => {
       const names = sortedEntries.map((e) => e.name);
       if (names.length === 0) {
         return;
       }
-      const step = direction === "down" ? 1 : -1;
+      const forward = direction === "down" || direction === "right";
+      const rowStep = direction === "up" || direction === "down" ? columns : 1;
+      const step = forward ? rowStep : -rowStep;
       const curIdx = cursor === null ? -1 : names.indexOf(cursor);
       let nextIdx: number;
       if (curIdx === -1) {
         // Курсора нет: первый шаг ставит его на крайнюю запись по направлению.
-        nextIdx = direction === "down" ? 0 : names.length - 1;
+        nextIdx = forward ? 0 : names.length - 1;
       } else {
         nextIdx = Math.min(Math.max(curIdx + step, 0), names.length - 1);
       }

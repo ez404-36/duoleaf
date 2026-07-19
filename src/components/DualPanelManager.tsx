@@ -2,7 +2,7 @@ import type { JSX } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
-import { LOCAL_SOURCE } from "@/types/panel";
+import { LOCAL_SOURCE, sameSource } from "@/types/panel";
 import type { ViewContent } from "@/types/fsView";
 import type { AttrChange } from "@/types/attrs";
 import type { PanelId } from "@/types/panel";
@@ -10,6 +10,7 @@ import type { LoadDir, PanelController } from "@/hooks/usePanel";
 import { usePanel } from "@/hooks/usePanel";
 import { usePanelTabs } from "@/hooks/usePanelTabs";
 import { actionForEvent, isEditableTarget, requiresTarget } from "@/lib/panelShortcuts";
+import { columnsForTileGrid } from "@/lib/gridColumns";
 import { joinPath, parentPath } from "@/lib/fsPath";
 import type { DragPayload } from "@/lib/dragPayload";
 import { isSameLocation } from "@/lib/dragPayload";
@@ -31,6 +32,8 @@ import { HostKeyPrompt } from "./HostKeyPrompt";
 import { PasswordPrompt } from "./PasswordPrompt";
 import { FunctionKeyBar } from "./FunctionKeyBar";
 import type { FunctionKeyActions } from "./FunctionKeyBar";
+import { MultiRenameDialog } from "./MultiRenameDialog";
+import type { RenamePair } from "./MultiRenameDialog";
 import { PanelTabsBar } from "./PanelTabsBar";
 import { HostSelector } from "./HostSelector";
 import { ViewModeToolbar } from "./ViewModeToolbar";
@@ -53,6 +56,22 @@ interface PendingConfirm {
   readonly message: string;
   readonly resolve: (ok: boolean) => void;
 }
+
+/**
+ * Внутренний файловый буфер обмена (Ctrl+C/X/V). Хранит источник, директорию и
+ * записи на момент копирования/вырезания, а также режим. `cut` помечает записи
+ * для перемещения (они затемняются в панели-источнике до вставки); `copy` —
+ * для копирования (буфер переиспользуется, вставок может быть несколько).
+ */
+interface Clipboard {
+  readonly source: PanelSource;
+  readonly dir: string;
+  readonly entries: readonly FileEntry[];
+  readonly mode: "copy" | "cut";
+}
+
+/** Стабильная пустая ссылка для панелей без cut-записей (не меняется между рендерами). */
+const EMPTY_CUT_NAMES: ReadonlySet<string> = new Set();
 
 /** Инъекция зависимостей менеджера (для тестируемости без Tauri). */
 export interface DualPanelDeps {
@@ -208,13 +227,33 @@ export function DualPanelManager({
   );
   const resolveLeftPath = useMemo(() => resolveInitialPathFor("left"), [resolveInitialPathFor]);
   const resolveRightPath = useMemo(() => resolveInitialPathFor("right"), [resolveInitialPathFor]);
-  const left = usePanel(leftSource, initialPath, deps.loadDir, resolveLeftPath);
-  const right = usePanel(rightSource, initialPath, deps.loadDir, resolveRightPath);
+  const { t, showHidden, foldersFirst, viewMode } = useSettings();
+  const panelDisplayOptions = useMemo(
+    () => ({ showHidden, foldersFirst }),
+    [showHidden, foldersFirst],
+  );
+  const left = usePanel(leftSource, initialPath, deps.loadDir, resolveLeftPath, panelDisplayOptions);
+  const right = usePanel(
+    rightSource,
+    initialPath,
+    deps.loadDir,
+    resolveRightPath,
+    panelDisplayOptions,
+  );
   const [activeId, setActiveId] = useState<PanelId>("left");
   const [viewer, setViewer] = useState<ViewerState | null>(null);
   const [propsState, setPropsState] = useState<PropsState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [archiveMode, setArchiveMode] = useState<ArchiveMode | null>(null);
+  // Записи для группового переименования (Multi-Rename Tool). Диалог хранит
+  // ссылку на панель, к которой относятся записи (не обязательно активная —
+  // может быть открыт из контекстного меню другой панели).
+  const [multiRenameState, setMultiRenameState] = useState<{
+    readonly panel: PanelController;
+    readonly entries: readonly FileEntry[];
+    /** Имена ВСЕХ записей директории на момент открытия — для конфликтов с невыделенными соседями. */
+    readonly siblingNames: ReadonlySet<string>;
+  } | null>(null);
   const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   // Ожидающий подтверждения TOFU-запрос (host-key unknown/changed) для смены
@@ -233,9 +272,27 @@ export function DualPanelManager({
     readonly busy: boolean;
     readonly error: string | null;
   } | null>(null);
+  // Внутренний файловый буфер обмена (Ctrl+C/X/V). `null` — буфер пуст.
+  const [clipboard, setClipboard] = useState<Clipboard | null>(null);
 
-  const { t } = useSettings();
   const activePanel = activeId === "left" ? left : right;
+
+  // Выделение — эксклюзивно на одну панель: как только активной становится одна
+  // сторона (пользователь кликнул/начал выделять в ней), выделение
+  // ПРОТИВОПОЛОЖНОЙ панели сбрасывается. Это исключает класс багов, когда
+  // направленные операции (копирование/удаление/буфер обмена) видят «залипшее»
+  // выделение в неактивной панели. Ставим `clearSelection` только если там
+  // реально что-то выделено — иначе лишний ре-рендер и сброс якоря без нужды.
+  // Клавиатурные/кликовые операции всегда работают с активной панелью, поэтому
+  // сброс неактивной безопасен.
+  const inactivePanel = activeId === "left" ? right : left;
+  const inactiveHasSelection = inactivePanel.selected.size > 0;
+  const clearInactiveSelection = inactivePanel.clearSelection;
+  useEffect(() => {
+    if (inactiveHasSelection) {
+      clearInactiveSelection();
+    }
+  }, [activeId, inactiveHasSelection, clearInactiveSelection]);
 
   // Встроенные prompt/confirm через Promise-мост к кастомным диалогам. Если
   // `deps` предоставляет свои реализации (DI-тесты) — используем их; иначе
@@ -495,6 +552,64 @@ export function DualPanelManager({
     [deps, panelOf, otherOf, targetsOfPanel, reportError],
   );
 
+  // Копирование/вырезание цели панели `id` во внутренний буфер обмена
+  // (Ctrl+C / Ctrl+X / контекстное меню). Пустая цель — no-op (буфер не
+  // трогаем). Записи и директория-источник фиксируются на момент вызова.
+  const clipboardCopyFrom = useCallback(
+    (id: PanelId, mode: "copy" | "cut") => {
+      const panel = panelOf(id);
+      const entries = targetsOfPanel(panel);
+      if (entries.length === 0) {
+        return;
+      }
+      setClipboard({ source: panel.source, dir: panel.path, entries, mode });
+    },
+    [panelOf, targetsOfPanel],
+  );
+
+  // Вставка буфера в директорию панели `id` (Ctrl+V / контекстное меню).
+  // Переиспользует `deps.copyEntries` (тот же путь, что F5/F6 и DnD). `cut`
+  // выполняет перемещение (move=true), `copy` — копирование. Вставка cut в ту
+  // же директорию того же источника — no-op (перемещать некуда); вставка copy
+  // туда же создаёт дубликат (backend сам не перезапишет — имена совпадут, но
+  // это ответственность backend/пользователя, как и при F5 в ту же папку).
+  // После успешного cut буфер очищается и перечитываются все видимые панели,
+  // чьи (source, dir) совпадают с источником или приёмником. copy оставляет
+  // буфер (можно вставлять многократно).
+  const pasteInto = useCallback(
+    async (id: PanelId) => {
+      const clip = clipboard;
+      if (clip === null) {
+        return;
+      }
+      const to = panelOf(id);
+      const move = clip.mode === "cut";
+      const samePlace = sameSource(clip.source, to.source) && clip.dir === to.path;
+      if (move && samePlace) {
+        return;
+      }
+      try {
+        await deps.copyEntries(clip.source, to.source, clip.dir, to.path, clip.entries, move);
+        // Перечитываем обе стороны, если их текущий вид совпадает с приёмником
+        // (появились новые записи) или с источником cut (записи исчезли).
+        for (const panel of [left, right]) {
+          const isTarget = sameSource(panel.source, to.source) && panel.path === to.path;
+          const isCutSource =
+            move && sameSource(panel.source, clip.source) && panel.path === clip.dir;
+          if (isTarget || isCutSource) {
+            await panel.reload();
+          }
+        }
+        if (move) {
+          setClipboard(null);
+        }
+      } catch (e) {
+        reportError(e);
+      }
+    },
+    [clipboard, deps, panelOf, left, right, reportError],
+  );
+
   const mkdirIn = useCallback(
     async (id: PanelId) => {
       const panel = panelOf(id);
@@ -598,6 +713,64 @@ export function DualPanelManager({
     [deps, panelOf, targetsOfPanel, uiPromptRich, t, reportError],
   );
 
+  // Открывает диалог группового переименования (Multi-Rename Tool) для
+  // конкретной панели/записей — используется и клавиатурным шорткатом
+  // (Ctrl+M, всегда активная панель), и контекстным меню (панель/запись под
+  // курсором ПКМ, не обязательно активная). Доступен и для одной записи (как
+  // в Total Commander).
+  const openMultiRenameFor = useCallback(
+    (panel: PanelController, entries: readonly FileEntry[]) => {
+      if (entries.length === 0) {
+        return;
+      }
+      // Полный листинг директории на момент открытия — нужен плану для
+      // детекции конфликта с записями, не входящими в выделение (иначе
+      // MultiRenameDialog.buildRenamePlan видит только entries и может
+      // построить план, тихо перезаписывающий соседний файл при выполнении).
+      const siblingNames = new Set(panel.entries.map((e) => e.name));
+      setMultiRenameState({ panel, entries, siblingNames });
+    },
+    [],
+  );
+
+  // Выполняет пары переименования, накопленные MultiRenameDialog (уже в
+  // безопасном порядке — см. planSafeExecutionOrder). Порядок ВАЖЕН: более
+  // поздние пары могут зависеть от успеха более ранних (напр. в свопе a↔b
+  // шаг 2 "b→a" рассчитывает, что имя "a" уже освобождено шагом 1 "a→temp").
+  // Поэтому при первой же ошибке цикл ОСТАНАВЛИВАЕТСЯ, а не продолжает —
+  // backend `rename()` молча перезаписывает существующую цель, и продолжение
+  // после сбоя зависимого шага рискует затереть данные вместо явной ошибки.
+  // Независимые (не связанные цепочкой) переименования просто не попадут в
+  // оставшуюся часть последовательности и потребуют повторного запуска —
+  // это безопасный компромисс по сравнению с тихой перезаписью.
+  const runMultiRename = useCallback(
+    async (pairs: readonly RenamePair[]) => {
+      if (multiRenameState === null) {
+        return;
+      }
+      const { panel } = multiRenameState;
+      const failures: string[] = [];
+      for (const pair of pairs) {
+        try {
+          await deps.renamePath(
+            panel.source,
+            joinPath(panel.path, pair.from),
+            joinPath(panel.path, pair.to),
+          );
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e);
+          failures.push(t("multiRename.errorFor", { name: pair.from, message }));
+          break;
+        }
+      }
+      await panel.reload();
+      for (const failure of failures) {
+        onError?.(failure);
+      }
+    },
+    [multiRenameState, deps, t, onError],
+  );
+
   // Обёртки «из активной панели» для клавиатурных шорткатов.
   const runCopyOrMove = useCallback(
     (move: boolean) => copyOrMoveFrom(activeId, move),
@@ -607,8 +780,23 @@ export function DualPanelManager({
   const runDelete = useCallback(() => deleteIn(activeId), [deleteIn, activeId]);
   const runTrash = useCallback(() => trashIn(activeId), [trashIn, activeId]);
   const runRename = useCallback(() => renameIn(activeId), [renameIn, activeId]);
+  const runOpenMultiRename = useCallback(
+    () => openMultiRenameFor(activePanel, targetsOf()),
+    [openMultiRenameFor, activePanel, targetsOf],
+  );
   // Ctrl+A: выделяет все записи активной панели (шорткат ОС-проводников).
   const runSelectAll = useCallback(() => activePanel.selectAll(), [activePanel]);
+
+  // Обёртки буфера обмена «из активной панели» для клавиатурных шорткатов.
+  const runClipCopy = useCallback(
+    () => clipboardCopyFrom(activeId, "copy"),
+    [clipboardCopyFrom, activeId],
+  );
+  const runClipCut = useCallback(
+    () => clipboardCopyFrom(activeId, "cut"),
+    [clipboardCopyFrom, activeId],
+  );
+  const runClipPaste = useCallback(() => pasteInto(activeId), [pasteInto, activeId]);
 
   const runView = useCallback(async () => {
     const entries = targetsOf();
@@ -686,6 +874,7 @@ export function DualPanelManager({
         propsState !== null ||
         searchOpen ||
         archiveMode !== null ||
+        multiRenameState !== null ||
         pendingPrompt !== null ||
         pendingConfirm !== null
       ) {
@@ -697,9 +886,35 @@ export function DualPanelManager({
       // Навигация курсором стрелками (без Ctrl/Alt). Обычные стрелки двигают
       // курсор и заменяют выделение; Shift+стрелки расширяют выделение. Скролл
       // видимой области к позиции курсора делает сама панель (FilePanel).
-      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      // В режиме плиток (tilesSmall/tilesLarge) работают все четыре стрелки:
+      // Left/Right — на соседнюю плитку, Up/Down — на строку сетки (число
+      // колонок меряется по факту раскладки DOM активной панели); в
+      // списке/дереве Left/Right не привязаны (моделируют одномерный порядок).
+      const isArrow =
+        e.key === "ArrowDown" ||
+        e.key === "ArrowUp" ||
+        e.key === "ArrowLeft" ||
+        e.key === "ArrowRight";
+      if (isArrow && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        const isTiles = viewMode === "tilesSmall" || viewMode === "tilesLarge";
+        if (!isTiles && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+          return;
+        }
         e.preventDefault();
-        activePanel.moveCursor(e.key === "ArrowDown" ? "down" : "up", e.shiftKey);
+        const direction =
+          e.key === "ArrowDown"
+            ? "down"
+            : e.key === "ArrowUp"
+              ? "up"
+              : e.key === "ArrowRight"
+                ? "right"
+                : "left";
+        const columns = isTiles
+          ? columnsForTileGrid(
+              document.querySelector<HTMLElement>(`[data-testid="panel-tiles-${activeId}"]`),
+            )
+          : 1;
+        activePanel.moveCursor(direction, e.shiftKey, columns);
         return;
       }
       const action = actionForEvent(e.key, e.altKey, e.shiftKey, e.ctrlKey || e.metaKey);
@@ -771,6 +986,23 @@ export function DualPanelManager({
           // Ctrl+Tab — следующая вкладка активной панели по кругу.
           tabsOf(activeId).nextTab();
           break;
+        case "multiRename":
+          // Ctrl+M — групповое переименование (Multi-Rename Tool) для цели
+          // активной панели.
+          runOpenMultiRename();
+          break;
+        case "clipCopy":
+          // Ctrl+C — копировать цель активной панели в буфер обмена.
+          runClipCopy();
+          break;
+        case "clipCut":
+          // Ctrl+X — вырезать цель активной панели в буфер обмена.
+          runClipCut();
+          break;
+        case "clipPaste":
+          // Ctrl+V — вставить буфер в текущую директорию активной панели.
+          void runClipPaste();
+          break;
       }
     };
     window.addEventListener("keydown", onKey);
@@ -780,6 +1012,7 @@ export function DualPanelManager({
     propsState,
     searchOpen,
     archiveMode,
+    multiRenameState,
     pendingPrompt,
     pendingConfirm,
     targetsOf,
@@ -793,9 +1026,14 @@ export function DualPanelManager({
     runArchive,
     runExtract,
     runSelectAll,
+    runOpenMultiRename,
+    runClipCopy,
+    runClipCut,
+    runClipPaste,
     activePanel,
     tabsOf,
     activeId,
+    viewMode,
   ]);
 
   // Действия тулбара для панели `side`. Клик по кнопке делает панель активной
@@ -834,6 +1072,13 @@ export function DualPanelManager({
         onRename: () => {
           setActiveId(side);
           void renameIn(side);
+        },
+        onSearch: () => {
+          // Активируем панель `side`, чтобы диалог поиска (рендерится ниже от
+          // `activePanel`) взял её путь корнем обхода — поиск всегда идёт от
+          // директории панели, чья кнопка нажата, а не от прежде активной.
+          setActiveId(side);
+          setSearchOpen(true);
         },
         hasTarget: targetsOfPanel(panel).length > 0,
       };
@@ -900,6 +1145,33 @@ export function DualPanelManager({
       : (dir: string) => diskUsage(rightSource, dir);
   }, [deps.diskUsage, rightSource]);
 
+  // Имена записей, помеченных как «вырезанные» (cut), для затемнения — только
+  // для панели, чей (source, path) совпадает с источником cut-буфера. Ссылки
+  // МЕМОИЗИРУЮТСЯ по стабильным зависимостям: нестабильное множество как проп
+  // заставляло бы FilePanel перерисовываться/перезапускать эффекты на каждый
+  // рендер менеджера. `EMPTY_CUT_NAMES` — стабильная пустая ссылка для панелей
+  // без cut (чтобы проп не менялся между рендерами).
+  const leftCutNames = useMemo(
+    () =>
+      clipboard !== null &&
+      clipboard.mode === "cut" &&
+      sameSource(clipboard.source, leftSource) &&
+      clipboard.dir === left.path
+        ? new Set(clipboard.entries.map((e) => e.name))
+        : EMPTY_CUT_NAMES,
+    [clipboard, leftSource, left.path],
+  );
+  const rightCutNames = useMemo(
+    () =>
+      clipboard !== null &&
+      clipboard.mode === "cut" &&
+      sameSource(clipboard.source, rightSource) &&
+      clipboard.dir === right.path
+        ? new Set(clipboard.entries.map((e) => e.name))
+        : EMPTY_CUT_NAMES,
+    [clipboard, rightSource, right.path],
+  );
+
   // Пункты контекстного меню (ПКМ) для записи панели `side`: Переименовать /
   // В корзину / Удалить безвозвратно / Свойства. Клик ПКМ уже выделил ровно
   // эту запись (см. `FilePanel.onRowContextMenu`), поэтому направленные
@@ -907,6 +1179,26 @@ export function DualPanelManager({
   const contextMenuItemsFor = useCallback(
     (side: PanelId) =>
       (entry: FileEntry): ContextMenuItem[] => [
+        {
+          key: "clipCopy",
+          label: t("contextMenu.copy"),
+          onSelect: () => clipboardCopyFrom(side, "copy"),
+        },
+        {
+          key: "clipCut",
+          label: t("contextMenu.cut"),
+          onSelect: () => clipboardCopyFrom(side, "cut"),
+        },
+        // «Вставить» доступна только при непустом буфере (в директорию панели).
+        ...(clipboard !== null
+          ? [
+              {
+                key: "clipPaste",
+                label: t("contextMenu.paste"),
+                onSelect: () => void pasteInto(side),
+              },
+            ]
+          : []),
         {
           key: "rename",
           label: t("contextMenu.rename"),
@@ -928,8 +1220,44 @@ export function DualPanelManager({
           label: t("contextMenu.properties"),
           onSelect: () => void openPropertiesFor(panelOf(side), entry),
         },
+        {
+          key: "multiRename",
+          label: t("contextMenu.multiRename"),
+          // ПКМ уже выставил выделение (см. FilePanel.onRowContextMenu) —
+          // targetsOfPanel вернёт его (или саму запись под курсором).
+          onSelect: () => openMultiRenameFor(panelOf(side), targetsOfPanel(panelOf(side))),
+        },
       ],
-    [t, renameIn, trashIn, deleteIn, openPropertiesFor, panelOf],
+    [
+      t,
+      clipboard,
+      clipboardCopyFrom,
+      pasteInto,
+      renameIn,
+      trashIn,
+      deleteIn,
+      openPropertiesFor,
+      openMultiRenameFor,
+      targetsOfPanel,
+      panelOf,
+    ],
+  );
+
+  // Пункты контекстного меню фона панели `side` (ПКМ по пустой области, не по
+  // записи): единственное действие — «Вставить» буфер в директорию панели.
+  // Пусто, если буфер пуст (тогда FilePanel не открывает фоновое меню).
+  const backgroundContextMenuItemsFor = useCallback(
+    (side: PanelId): ContextMenuItem[] =>
+      clipboard === null
+        ? []
+        : [
+            {
+              key: "clipPaste",
+              label: t("contextMenu.paste"),
+              onSelect: () => void pasteInto(side),
+            },
+          ],
+    [t, clipboard, pasteInto],
   );
 
   // Приём drop в панель `targetId`: копирование перетащенных записей из
@@ -1001,6 +1329,8 @@ export function DualPanelManager({
           actions={leftActions}
           onDropEntries={(dir, payload) => dropInto("left", dir, payload)}
           contextMenuItems={contextMenuItemsFor("left")}
+          backgroundContextMenuItems={backgroundContextMenuItemsFor("left")}
+          cutNames={leftCutNames}
           {...(leftCountDir !== undefined ? { countDir: leftCountDir } : {})}
           {...(leftDiskUsage !== undefined ? { diskUsage: leftDiskUsage } : {})}
           {...(deps.listDisks !== undefined ? { listDisks: deps.listDisks } : {})}
@@ -1038,6 +1368,8 @@ export function DualPanelManager({
           actions={rightActions}
           onDropEntries={(dir, payload) => dropInto("right", dir, payload)}
           contextMenuItems={contextMenuItemsFor("right")}
+          backgroundContextMenuItems={backgroundContextMenuItemsFor("right")}
+          cutNames={rightCutNames}
           {...(rightCountDir !== undefined ? { countDir: rightCountDir } : {})}
           {...(rightDiskUsage !== undefined ? { diskUsage: rightDiskUsage } : {})}
           {...(deps.listDisks !== undefined ? { listDisks: deps.listDisks } : {})}
@@ -1101,6 +1433,14 @@ export function DualPanelManager({
           mode={archiveMode}
           onDone={() => void activePanel.reload()}
           onClose={() => setArchiveMode(null)}
+        />
+      )}
+      {multiRenameState !== null && (
+        <MultiRenameDialog
+          entries={multiRenameState.entries}
+          siblingNames={multiRenameState.siblingNames}
+          onRename={runMultiRename}
+          onClose={() => setMultiRenameState(null)}
         />
       )}
       {pendingPrompt !== null && (

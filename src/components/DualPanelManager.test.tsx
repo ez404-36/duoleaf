@@ -418,6 +418,44 @@ describe("DualPanelManager", () => {
     expect(screen.queryByTestId("archive-dialog")).not.toBeInTheDocument();
   });
 
+  it("Ctrl+M открывает диалог группового переименования для выделенного", async () => {
+    const user = userEvent.setup();
+    await renderReady(makeDeps());
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{Control>}m{/Control}");
+    const dialog = await screen.findByTestId("multi-rename-dialog");
+    expect(dialog).toHaveTextContent("Групповое переименование");
+  });
+
+  it("Ctrl+M без выделения не открывает диалог", async () => {
+    const user = userEvent.setup();
+    await renderReady(makeDeps());
+    await user.keyboard("{Control>}m{/Control}");
+    expect(screen.queryByTestId("multi-rename-dialog")).not.toBeInTheDocument();
+  });
+
+  it("выполнение группового переименования вызывает renamePath и перезагружает панель", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{Control>}m{/Control}");
+    await screen.findByTestId("multi-rename-dialog");
+    await user.type(screen.getByTestId("mrt-find"), "a");
+    await user.type(screen.getByTestId("mrt-replace"), "x");
+    (deps.loadDir as ReturnType<typeof vi.fn>).mockClear();
+    await user.click(screen.getByTestId("mrt-run"));
+    await waitFor(() =>
+      expect(deps.renamePath).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt", "/home/x.txt"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("multi-rename-dialog")).not.toBeInTheDocument(),
+    );
+    await waitFor(() => expect(deps.loadDir).toHaveBeenCalled());
+  });
+
   it("завершение создания архива перезагружает панель и закрывает диалог", async () => {
     const user = userEvent.setup();
     const deps = makeDeps();
@@ -664,6 +702,32 @@ describe("DualPanelManager — тулбар кнопок (направленны
     );
   });
 
+  it("поиск из тулбара правой панели открывает диалог с корнем правой панели, даже если активна левая", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      loadDir: vi.fn((_source, path: string) =>
+        Promise.resolve(
+          path === "/home/dir" ? [file("inner")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    await ready(deps);
+    // Заходим в поддиректорию только правой панели (index 1), оставляя
+    // левую в /home и активной — она была выделена последней.
+    const dirRows = screen.getAllByTestId("panel-row-dir");
+    await user.dblClick(dirRows[1]!);
+    await screen.findAllByTestId("panel-row-inner");
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!); // активируем левую
+
+    // Клик по кнопке поиска правого тулбара должен переключить активность на
+    // правую панель и открыть диалог с её путём (/home/dir) как корнем —
+    // не с путём прежде активной левой панели (/home).
+    const searchButtons = screen.getAllByTestId("action-search");
+    await user.click(searchButtons[1]!); // правый тулбар
+    const dialog = await screen.findByTestId("search-dialog");
+    expect(dialog).toHaveTextContent("/home/dir");
+  });
+
   it("удалить из тулбара с подтверждением", async () => {
     const user = userEvent.setup();
     const { confirm: _c, ...deps } = makeDeps();
@@ -802,7 +866,7 @@ describe("DualPanelManager — drag-and-drop между панелями", () =>
 });
 
 describe("DualPanelManager — контекстное меню (ПКМ)", () => {
-  it("ПКМ по записи открывает меню с 4 пунктами", async () => {
+  it("ПКМ по записи открывает меню с 5 пунктами", async () => {
     const deps = makeDeps();
     await renderReady(deps);
     fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
@@ -814,6 +878,9 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
       "Удалить безвозвратно",
     );
     expect(screen.getByTestId("context-menu-properties")).toHaveTextContent("Свойства");
+    expect(screen.getByTestId("context-menu-multiRename")).toHaveTextContent(
+      "Групповое переименование",
+    );
   });
 
   it("ПКМ по невыделенной записи заменяет выделение ею", async () => {
@@ -892,6 +959,15 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     fireEvent.contextMenu(rightRow);
     await user.click(await screen.findByTestId("context-menu-trash"));
     await waitFor(() => expect(deps.trashPath).toHaveBeenCalled());
+  });
+
+  it("пункт «Групповое переименование» открывает MultiRenameDialog для записи под ПКМ", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.click(await screen.findByTestId("context-menu-multiRename"));
+    expect(await screen.findByTestId("multi-rename-dialog")).toBeInTheDocument();
   });
 });
 
@@ -1387,6 +1463,44 @@ describe("DualPanelManager — статус-бар (сводка активно�
   });
 });
 
+describe("DualPanelManager — эксклюзивное выделение между панелями", () => {
+  it("выделение в правой панели сбрасывает выделение левой", async () => {
+    const user = userEvent.setup();
+    await renderReady(makeDeps());
+    const fileRows = screen.getAllByTestId("panel-row-a.txt");
+    // Выделяем в левой панели.
+    await user.click(fileRows[0]!);
+    await waitFor(() => expect(fileRows[0]!).toHaveAttribute("aria-selected", "true"));
+    // Кликаем в правой панели → активной становится правая, левое выделение сбрасывается.
+    await user.click(fileRows[1]!);
+    await waitFor(() => expect(fileRows[1]!).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("panel-row-a.txt")[0]!).toHaveAttribute(
+        "aria-selected",
+        "false",
+      ),
+    );
+  });
+
+  it("возврат фокуса на левую панель сбрасывает выделение правой", async () => {
+    const user = userEvent.setup();
+    await renderReady(makeDeps());
+    // Выделяем в правой панели.
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[1]!);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("panel-row-a.txt")[1]!).toHaveAttribute("aria-selected", "true"),
+    );
+    // Кликаем в левой панели → правое выделение сбрасывается.
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("panel-row-a.txt")[1]!).toHaveAttribute(
+        "aria-selected",
+        "false",
+      ),
+    );
+  });
+});
+
 describe("DualPanelManager — вкладки директорий (folder tabs)", () => {
   it("каждая панель стартует с одной вкладки", async () => {
     await renderReady(makeDeps());
@@ -1490,6 +1604,115 @@ describe("DualPanelManager — вкладки директорий (folder tabs)
   });
 });
 
+describe("DualPanelManager — файловый буфер обмена (Ctrl+C/X/V)", () => {
+  it("Ctrl+C затем Ctrl+V копирует (move=false) в текущую директорию", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!); // выделяем в левой
+    fireEvent.keyDown(window, { key: "c", ctrlKey: true }); // копировать в буфер
+    fireEvent.keyDown(window, { key: "v", ctrlKey: true }); // вставить
+    await waitFor(() =>
+      expect(deps.copyEntries).toHaveBeenCalledWith(
+        { kind: "local" },
+        { kind: "local" },
+        "/home",
+        "/home",
+        expect.arrayContaining([expect.objectContaining({ name: "a.txt" })]),
+        false,
+      ),
+    );
+  });
+
+  it("Ctrl+X затем Ctrl+V в ту же директорию — no-op (перемещать некуда)", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    fireEvent.keyDown(window, { key: "x", ctrlKey: true }); // вырезать
+    fireEvent.keyDown(window, { key: "v", ctrlKey: true }); // вставить туда же
+    // copyEntries не вызывается — источник и приёмник совпадают.
+    expect(deps.copyEntries).not.toHaveBeenCalled();
+  });
+
+  it("Ctrl+X затем навигация + Ctrl+V перемещает (move=true)", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      loadDir: vi.fn((_src: PanelSource, path: string) => {
+        if (path === "/home/dir") {
+          return Promise.resolve([file("inner")]);
+        }
+        return Promise.resolve([file("a.txt"), file("dir", "directory")]);
+      }),
+    });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!); // выделяем a.txt в левой
+    fireEvent.keyDown(window, { key: "x", ctrlKey: true }); // вырезать (источник /home)
+    // Уводим активную (левую) панель в /home/dir.
+    await user.dblClick(screen.getAllByTestId("panel-row-dir")[0]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/dir"));
+    fireEvent.keyDown(window, { key: "v", ctrlKey: true }); // вставить в /home/dir
+    await waitFor(() =>
+      expect(deps.copyEntries).toHaveBeenCalledWith(
+        { kind: "local" },
+        { kind: "local" },
+        "/home",
+        "/home/dir",
+        expect.arrayContaining([expect.objectContaining({ name: "a.txt" })]),
+        true,
+      ),
+    );
+  });
+
+  it("Ctrl+V без буфера — no-op", async () => {
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+    expect(deps.copyEntries).not.toHaveBeenCalled();
+  });
+
+  it("Ctrl+C без цели ничего не копирует (последующая вставка — no-op)", async () => {
+    const deps = makeDeps();
+    await renderReady(deps);
+    // Ничего не выделено, курсора нет.
+    fireEvent.keyDown(window, { key: "c", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+    expect(deps.copyEntries).not.toHaveBeenCalled();
+  });
+
+  it("после Ctrl+X вырезанная запись затемняется в панели-источнике", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    const row = screen.getAllByTestId("panel-row-a.txt")[0]!;
+    await user.click(row);
+    fireEvent.keyDown(window, { key: "x", ctrlKey: true });
+    await waitFor(() => expect(row.className).toMatch(/cutRow/));
+  });
+
+  it("ошибка вставки репортится через onError", async () => {
+    const user = userEvent.setup();
+    const onError = vi.fn();
+    const deps = makeDeps({
+      loadDir: vi.fn((_src: PanelSource, path: string) => {
+        if (path === "/home/dir") {
+          return Promise.resolve([file("inner")]);
+        }
+        return Promise.resolve([file("a.txt"), file("dir", "directory")]);
+      }),
+      copyEntries: vi.fn(() => Promise.reject(new Error("нет доступа"))),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" onError={onError} />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    fireEvent.keyDown(window, { key: "c", ctrlKey: true });
+    await user.dblClick(screen.getAllByTestId("panel-row-dir")[0]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/dir"));
+    fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+    await waitFor(() => expect(onError).toHaveBeenCalledWith("нет доступа"));
+  });
+});
+
 describe("DualPanelManager — общий тулбар режимов отображения", () => {
   it("тулбар режимов один на обе панели", async () => {
     const deps = makeDeps();
@@ -1513,5 +1736,46 @@ describe("DualPanelManager — общий тулбар режимов отобр
     expect(screen.getByTestId("panel-tiles-right")).toBeInTheDocument();
     expect(screen.queryByTestId("panel-list-left")).toBeNull();
     expect(screen.queryByTestId("panel-list-right")).toBeNull();
+  });
+});
+
+describe("DualPanelManager — навигация стрелками в режиме плиток", () => {
+  // По умолчанию foldersFirst=true: в sortedEntries директория идёт первой
+  // ("dir", затем "a.txt") — курсор двигается в этом порядке.
+  it("ArrowRight/ArrowLeft двигают курсор по плиткам", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    await user.click(screen.getByTestId("view-mode-toolbar-tilesSmall"));
+    const tileDir = screen.getAllByTestId("panel-tile-dir")[0]!;
+    const tileA = screen.getAllByTestId("panel-tile-a.txt")[0]!;
+    await user.click(tileDir);
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(tileA.className).toMatch(/cursorTile/);
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(tileDir.className).toMatch(/cursorTile/);
+  });
+
+  it("ArrowDown/ArrowUp в режиме плиток двигают курсор (jsdom без layout — шаг 1)", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    await user.click(screen.getByTestId("view-mode-toolbar-tilesSmall"));
+    const tileDir = screen.getAllByTestId("panel-tile-dir")[0]!;
+    const tileA = screen.getAllByTestId("panel-tile-a.txt")[0]!;
+    await user.click(tileDir);
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(tileA.className).toMatch(/cursorTile/);
+  });
+
+  it("ArrowLeft/ArrowRight в списочном режиме — no-op", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    const rowA = screen.getAllByTestId("panel-row-a.txt")[0]!;
+    await user.click(rowA);
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(rowA.className).toMatch(/cursorRow/);
+    expect(screen.getAllByTestId("panel-row-dir")[0]!.className).not.toMatch(/cursorRow/);
   });
 });
