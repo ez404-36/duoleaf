@@ -694,6 +694,14 @@ export function DualPanelManager({
       if (isEditableTarget(e.target)) {
         return; // фокус в строке пути/поле ввода — не перехватываем шорткаты
       }
+      // Навигация курсором стрелками (без Ctrl/Alt). Обычные стрелки двигают
+      // курсор и заменяют выделение; Shift+стрелки расширяют выделение. Скролл
+      // видимой области к позиции курсора делает сама панель (FilePanel).
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        activePanel.moveCursor(e.key === "ArrowDown" ? "down" : "up", e.shiftKey);
+        return;
+      }
       const action = actionForEvent(e.key, e.altKey, e.shiftKey, e.ctrlKey || e.metaKey);
       if (action === null) {
         return;
@@ -872,18 +880,25 @@ export function DualPanelManager({
   // Обёртки diskUsage «из этой панели» — привязывают загрузчик места к source
   // конкретной панели. undefined, если deps не предоставляет diskUsage (тогда
   // FilePanel не показывает индикатор свободного места).
-  const diskUsageFor = useCallback(
-    (panel: PanelController): ((dir: string) => Promise<DiskUsage | null>) | undefined => {
-      const diskUsage = deps.diskUsage;
-      if (diskUsage === undefined) {
-        return undefined;
-      }
-      return (dir: string) => diskUsage(panel.source, dir);
-    },
-    [deps],
-  );
-  const leftDiskUsage = diskUsageFor(left);
-  const rightDiskUsage = diskUsageFor(right);
+  //
+  // Ссылки МЕМОИЗИРУЮТСЯ по [deps.diskUsage, source]: без этого на каждый рендер
+  // менеджера (в т.ч. при смене курсора/выделения) создавалась новая функция →
+  // эффект useDiskUsage перезапускался, сбрасывал показатель в null и грузил
+  // заново. Это давало мелькающий «артефакт» вверху панели (индикатор свободного
+  // места исчезал и появлялся), из-за чего высота шапки на миг менялась и
+  // казалось, что панель «прыгает».
+  const leftDiskUsage = useMemo(() => {
+    const diskUsage = deps.diskUsage;
+    return diskUsage === undefined
+      ? undefined
+      : (dir: string) => diskUsage(leftSource, dir);
+  }, [deps.diskUsage, leftSource]);
+  const rightDiskUsage = useMemo(() => {
+    const diskUsage = deps.diskUsage;
+    return diskUsage === undefined
+      ? undefined
+      : (dir: string) => diskUsage(rightSource, dir);
+  }, [deps.diskUsage, rightSource]);
 
   // Пункты контекстного меню (ПКМ) для записи панели `side`: Переименовать /
   // В корзину / Удалить безвозвратно / Свойства. Клик ПКМ уже выделил ровно

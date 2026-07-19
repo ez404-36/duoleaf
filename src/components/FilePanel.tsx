@@ -202,6 +202,9 @@ export function FilePanel({
   // ref через границу компонентов): растёт при requestFilterFocus, эффект
   // реагирует и фокусирует input активной панели.
   const filterInputRef = useRef<HTMLInputElement>(null);
+  // Скролл-контейнер списка (режим list). Нужен для авто-подкрутки видимой
+  // области к позиции курсора при навигации стрелками (см. эффект ниже).
+  const listRef = useRef<HTMLUListElement>(null);
   const filterFocusRequest = panel.filterFocusRequest;
   useEffect(() => {
     if (filterFocusRequest > 0) {
@@ -209,6 +212,51 @@ export function FilePanel({
       filterInputRef.current?.select();
     }
   }, [filterFocusRequest]);
+
+  // Авто-подкрутка списка к курсору при навигации стрелками. Когда курсор
+  // становится крайним в видимой зоне (или уходит за её край), прокручиваем на
+  // одну строку так, чтобы курсор оказался предпоследним видимым элементом, а
+  // не вплотную к краю — так виден «следующий» элемент по ходу движения.
+  const cursorName = panel.cursor;
+  const cursorIndex = cursorName === null ? -1 : panel.sortedEntries.findIndex((e) => e.name === cursorName);
+  const entryCount = panel.sortedEntries.length;
+  useEffect(() => {
+    const list = listRef.current;
+    if (list === null || cursorName === null || cursorIndex === -1) {
+      return;
+    }
+    const row = list.querySelector<HTMLElement>(
+      `[data-testid="panel-row-${CSS.escape(cursorName)}"]`,
+    );
+    if (row === null) {
+      return;
+    }
+    // Позиции считаем через getBoundingClientRect (координаты вьюпорта), а не
+    // через offsetTop: у .list нет position, поэтому offsetParent строки — не
+    // сам список, и offsetTop давал бы позицию относительно чужого предка (из-за
+    // этого панель «прыгала» даже при клике по видимой строке).
+    const listRect = list.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    const rowH = rowRect.height;
+    // Запас в одну строку нужен только если за курсором есть сосед по ходу
+    // движения — у самого первого/последнего элемента запаса нет (иначе список
+    // проматывался бы в пустоту, «уводя» крайний элемент от края).
+    const marginTop = cursorIndex > 0 ? rowH : 0;
+    const marginBottom = cursorIndex < entryCount - 1 ? rowH : 0;
+    // Порог против subpixel-джиттера getBoundingClientRect: доли пикселя не
+    // должны инициировать скролл (иначе панель мелко «дрожит» и вызывает reflow,
+    // задевающий соседнюю панель).
+    const EPS = 1;
+    // Скроллим ТОЛЬКО когда курсор (с учётом запаса) реально вышел за видимую
+    // зону — если строка полностью видна, список не трогаем.
+    const overTop = listRect.top + marginTop - rowRect.top;
+    const overBottom = rowRect.bottom - (listRect.bottom - marginBottom);
+    if (overTop > EPS) {
+      list.scrollTop -= overTop;
+    } else if (overBottom > EPS) {
+      list.scrollTop += overBottom;
+    }
+  }, [cursorName, cursorIndex, entryCount]);
 
   // Escape в поле фильтра: очищает фильтр (если непустой) и возвращает фокус
   // списку. Обрабатывается локально на input, т.к. глобальный keydown-хендлер
@@ -463,6 +511,7 @@ export function FilePanel({
         />
       ) : (
         <ul
+          ref={listRef}
           className={cx(styles.list, dropTarget === null && styles.dropBody)}
           data-testid={`panel-list-${idSuffix ?? panel.source.kind}`}
           onDragOver={

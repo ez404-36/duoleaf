@@ -257,6 +257,91 @@ describe("usePanel", () => {
     expect(result.current.cursor).toBe("a");
   });
 
+  describe("moveCursor (навигация стрелками)", () => {
+    it("без курсора: вниз ставит первую запись, вверх — последнюю", async () => {
+      const load = makeLoader({ "/home": [file("a"), file("b"), file("c")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(3));
+      act(() => result.current.moveCursor("down", false));
+      expect(result.current.cursor).toBe("a");
+      expect([...result.current.selected]).toEqual(["a"]);
+
+      act(() => result.current.setCursor(null));
+      act(() => result.current.clearSelection());
+      act(() => result.current.moveCursor("up", false));
+      expect(result.current.cursor).toBe("c");
+      expect([...result.current.selected]).toEqual(["c"]);
+    });
+
+    it("обычные стрелки двигают курсор и заменяют выделение", async () => {
+      const load = makeLoader({ "/home": [file("a"), file("b"), file("c")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(3));
+      act(() => result.current.setCursor("a"));
+      act(() => result.current.selectOnly("a"));
+      act(() => result.current.moveCursor("down", false));
+      expect(result.current.cursor).toBe("b");
+      expect([...result.current.selected]).toEqual(["b"]);
+      act(() => result.current.moveCursor("down", false));
+      expect(result.current.cursor).toBe("c");
+      expect([...result.current.selected]).toEqual(["c"]);
+    });
+
+    it("курсор упирается в края без переноса по кругу", async () => {
+      const load = makeLoader({ "/home": [file("a"), file("b")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(2));
+      act(() => result.current.setCursor("a"));
+      act(() => result.current.selectOnly("a"));
+      act(() => result.current.moveCursor("up", false));
+      expect(result.current.cursor).toBe("a");
+      act(() => result.current.setCursor("b"));
+      act(() => result.current.moveCursor("down", false));
+      expect(result.current.cursor).toBe("b");
+    });
+
+    it("Shift+стрелка расширяет выделение диапазоном от якоря", async () => {
+      const load = makeLoader({
+        "/home": [file("a"), file("b"), file("c"), file("d")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(4));
+      act(() => result.current.setCursor("a"));
+      act(() => result.current.selectOnly("a")); // якорь = a
+      act(() => result.current.moveCursor("down", true));
+      expect(result.current.cursor).toBe("b");
+      expect([...result.current.selected].sort()).toEqual(["a", "b"]);
+      act(() => result.current.moveCursor("down", true));
+      expect(result.current.cursor).toBe("c");
+      expect([...result.current.selected].sort()).toEqual(["a", "b", "c"]);
+    });
+
+    it("Shift+стрелка назад сужает выделение (якорь не двигается)", async () => {
+      const load = makeLoader({
+        "/home": [file("a"), file("b"), file("c")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.entries).toHaveLength(3));
+      act(() => result.current.setCursor("a"));
+      act(() => result.current.selectOnly("a")); // якорь = a
+      act(() => result.current.moveCursor("down", true));
+      act(() => result.current.moveCursor("down", true));
+      expect([...result.current.selected].sort()).toEqual(["a", "b", "c"]);
+      act(() => result.current.moveCursor("up", true));
+      expect(result.current.cursor).toBe("b");
+      expect([...result.current.selected].sort()).toEqual(["a", "b"]);
+    });
+
+    it("moveCursor на пустой директории — no-op", async () => {
+      const load = makeLoader({ "/home": [] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      act(() => result.current.moveCursor("down", false));
+      expect(result.current.cursor).toBeNull();
+      expect(result.current.selected.size).toBe(0);
+    });
+  });
+
   it("reload перезагружает текущий путь", async () => {
     const load = makeLoader({ "/home": [file("a")] });
     const { result } = renderHook(() => usePanel(local, "/home", load));

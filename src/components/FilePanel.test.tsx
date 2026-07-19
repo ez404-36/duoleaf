@@ -61,6 +61,7 @@ function makeController(overrides?: Partial<PanelController>): PanelController {
     ),
     restore: vi.fn(),
     setCursor: vi.fn(),
+    moveCursor: vi.fn(),
     setFilter: vi.fn(),
     clearFilter: vi.fn(),
     requestFilterFocus: vi.fn(),

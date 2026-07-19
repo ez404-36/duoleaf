@@ -100,6 +100,21 @@ export interface PanelController {
    */
   restore: (snap: PanelSnapshot) => void;
   setCursor: (name: string | null) => void;
+  /**
+   * Перемещает курсор на одну запись вверх (`"up"`) или вниз (`"down"`) в
+   * порядке {@link sortedEntries} (навигация стрелками). На краю списка курсор
+   * не переносится по кругу (упирается в первую/последнюю запись).
+   *
+   * - `extend === false` (обычные стрелки): курсор переезжает на соседнюю
+   *   запись и она становится единственным выделением (как одиночный клик).
+   * - `extend === true` (Shift+стрелки): курсор переезжает на соседнюю запись,
+   *   а выделение расширяется диапазоном от якоря до новой позиции курсора
+   *   (как Shift+клик). Якорь не двигается.
+   *
+   * Если выделения/курсора ещё нет, первый шаг ставит курсор на крайнюю запись
+   * (первую при `"down"`, последнюю при `"up"`).
+   */
+  moveCursor: (direction: "up" | "down", extend: boolean) => void;
   /** Задаёт строку inline-фильтра списка (сужает {@link sortedEntries}). */
   setFilter: (value: string) => void;
   /** Сбрасывает inline-фильтр (эквивалент `setFilter("")`). */
@@ -413,6 +428,50 @@ export function usePanel(
     }
   }, [sortedEntries]);
 
+  // Навигация стрелками: перемещает курсор на соседнюю запись в порядке
+  // sortedEntries (без переноса по кругу). Обычные стрелки заменяют выделение
+  // (selectOnly), Shift+стрелки расширяют диапазон от якоря (как Shift+клик,
+  // якорь не двигается).
+  const moveCursor = useCallback(
+    (direction: "up" | "down", extend: boolean) => {
+      const names = sortedEntries.map((e) => e.name);
+      if (names.length === 0) {
+        return;
+      }
+      const step = direction === "down" ? 1 : -1;
+      const curIdx = cursor === null ? -1 : names.indexOf(cursor);
+      let nextIdx: number;
+      if (curIdx === -1) {
+        // Курсора нет: первый шаг ставит его на крайнюю запись по направлению.
+        nextIdx = direction === "down" ? 0 : names.length - 1;
+      } else {
+        nextIdx = Math.min(Math.max(curIdx + step, 0), names.length - 1);
+      }
+      const next = names[nextIdx];
+      if (next === undefined) {
+        return;
+      }
+      setCursor(next);
+      if (!extend) {
+        setSelected(new Set([next]));
+        anchorRef.current = next;
+        return;
+      }
+      // Shift+стрелки: диапазон от якоря (или текущего курсора, если якоря нет)
+      // до новой позиции курсора. Якорь остаётся на месте.
+      const anchor = anchorRef.current ?? cursor ?? next;
+      anchorRef.current = anchor;
+      const anchorIdx = names.indexOf(anchor);
+      if (anchorIdx === -1) {
+        setSelected(new Set([next]));
+        return;
+      }
+      const [from, to] = anchorIdx <= nextIdx ? [anchorIdx, nextIdx] : [nextIdx, anchorIdx];
+      setSelected(new Set(names.slice(from, to + 1)));
+    },
+    [sortedEntries, cursor],
+  );
+
   const selectedEntries = useCallback(
     () => entries.filter((e) => selected.has(e.name)),
     [entries, selected],
@@ -447,6 +506,7 @@ export function usePanel(
     snapshot,
     restore,
     setCursor,
+    moveCursor,
     setFilter,
     clearFilter,
     requestFilterFocus,
