@@ -4,6 +4,7 @@
 //! источники. На Windows поля uid/gid деградируют в `None` (см. AGENTS.md —
 //! Windows-деградация прав).
 
+pub mod disks;
 pub mod path;
 
 use std::fs;

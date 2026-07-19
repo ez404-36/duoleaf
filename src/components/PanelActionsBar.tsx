@@ -2,6 +2,7 @@ import type { JSX } from "react";
 import { useSettings } from "@/settings/useSettings";
 import ArrowLeftIcon from "@/assets/icons/arrow-left.svg?react";
 import ArrowRightIcon from "@/assets/icons/arrow-right.svg?react";
+import ReloadIcon from "@/assets/icons/reload.svg?react";
 import NewFolderIcon from "@/assets/icons/new-folder.svg?react";
 import CopyIcon from "@/assets/icons/copy.svg?react";
 import RenameIcon from "@/assets/icons/rename.svg?react";
@@ -19,6 +20,8 @@ export interface PanelActions {
   readonly canGoBack: boolean;
   /** Есть ли директория для перехода вперёд — гейт кнопки «Вперёд». */
   readonly canGoForward: boolean;
+  /** Перечитать листинг текущей директории этой панели. */
+  readonly onReload: () => void;
   /** Создать новую папку в этой панели. */
   readonly onMkdir: () => void;
   /** Копировать цель этой панели в соседнюю. */
@@ -53,6 +56,7 @@ export function PanelActionsBar({ actions }: PanelActionsBarProps): JSX.Element 
     onForward,
     canGoBack,
     canGoForward,
+    onReload,
     onMkdir,
     onCopy,
     onRename,
@@ -90,6 +94,20 @@ export function PanelActionsBar({ actions }: PanelActionsBarProps): JSX.Element 
           }}
         >
           <ArrowRightIcon aria-hidden="true" />
+        </button>
+      </Tooltip>
+      <Tooltip label={t("actions.reload")}>
+        <button
+          type="button"
+          className={styles.button}
+          aria-label={t("actions.reload")}
+          data-testid="action-reload"
+          onClick={(e) => {
+            e.stopPropagation();
+            onReload();
+          }}
+        >
+          <ReloadIcon aria-hidden="true" />
         </button>
       </Tooltip>
       <Tooltip label={t("actions.mkdir")}>

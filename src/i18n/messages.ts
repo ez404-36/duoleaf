@@ -56,6 +56,10 @@ export const ru = {
   // Свободное/общее место ФС источника (показатель в шапке панели)
   "disk.usage": "свободно {free} из {total}",
 
+  // Селектор дисков (кнопки дисков/точек монтирования над путём панели)
+  "disk.select": "Выбор диска",
+  "disk.selectDrive": "Перейти к {path}",
+
   // Быстрый inline-фильтр списка (по имени)
   "filter.placeholder": "Фильтр (по имени)",
   "filter.label": "Фильтр списка по имени",
@@ -67,6 +71,7 @@ export const ru = {
   // Функциональные кнопки панели
   "actions.back": "Назад",
   "actions.forward": "Вперёд",
+  "actions.reload": "Обновить",
   "actions.mkdir": "Новая папка",
   "actions.copy": "Копировать в соседнюю панель",
   "actions.delete": "Удалить безвозвратно",
@@ -226,6 +231,9 @@ export const en: Record<MessageKey, string> = {
 
   "disk.usage": "{free} free of {total}",
 
+  "disk.select": "Select drive",
+  "disk.selectDrive": "Go to {path}",
+
   "filter.placeholder": "Filter (by name)",
   "filter.label": "Filter list by name",
 
@@ -234,6 +242,7 @@ export const en: Record<MessageKey, string> = {
 
   "actions.back": "Back",
   "actions.forward": "Forward",
+  "actions.reload": "Reload",
   "actions.mkdir": "New folder",
   "actions.copy": "Copy to the other panel",
   "actions.delete": "Delete permanently",

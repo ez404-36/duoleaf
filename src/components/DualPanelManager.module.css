@@ -1,27 +1,31 @@
 .manager {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  grid-template-rows: auto 1fr auto auto;
+  grid-template-rows: 1fr auto auto;
   gap: 1px;
   height: 100%;
   min-height: 0;
   background: var(--color-border);
 }
 
-.bookmarks {
-  grid-column: 1 / -1;
-}
-
 /*
- * Колонка панели: строка вкладок (auto) над файловой панелью (1fr). min-height:0
- * обязателен, чтобы вложенный список FilePanel (overflow:auto) корректно
- * скроллился внутри грид-ячейки, а не растягивал её.
+ * Колонка панели: хост-селектор (auto) над строкой вкладок (auto) над файловой
+ * панелью (1fr). min-height:0 обязателен, чтобы вложенный список FilePanel
+ * (overflow:auto) корректно скроллился внутри грид-ячейки, а не растягивал её.
  */
 .panelColumn {
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto 1fr;
   min-height: 0;
   min-width: 0;
+}
+
+/* Ряд хост-селектора над вкладками директорий (переключение local ↔ SSH-хост). */
+.hostBar {
+  display: flex;
+  align-items: center;
+  padding: var(--space-2) var(--space-4);
+  background: var(--color-bg-panel);
 }
 
 .functionKeys {

@@ -1,19 +1,92 @@
 /**
  * Чистые операции над путями панелей (TS-зеркало Rust `core::local_fs::path`).
- * Local-пути в MVP тоже трактуются как POSIX (целевые платформы + Tauri
- * нормализуют). Remote — всегда POSIX.
+ *
+ * Remote-пути — всегда POSIX (`/`). Local-пути в основном POSIX, но на Windows
+ * backend отдаёт нативные пути с буквой диска (`C:\`) и обратными слэшами. Эти
+ * функции распознают оба стиля:
+ *   - POSIX: `/home/user`, корень `/`;
+ *   - Windows drive-letter: `C:\Users`, корень `C:\`;
+ *   - Windows UNC: `\\server\share\dir`, корень `\\server\share`.
+ * Для Windows-путей сохраняется нативный разделитель (`\`), но и `/` тоже
+ * трактуется как разделитель (Windows API их эквивалентны). POSIX-ветка
+ * поведения не меняется — существующие пути и вызовы работают как прежде.
  */
 
-/** Соединяет POSIX-путь с именем дочерней записи. */
+/** Совпадение вида `C:` в начале строки (буква диска Windows). */
+const DRIVE_LETTER_RE = /^[A-Za-z]:/;
+
+/** Является ли путь Windows-путём (буква диска или UNC `\\`). */
+function isWindowsPath(path: string): boolean {
+  return DRIVE_LETTER_RE.test(path) || path.startsWith("\\\\");
+}
+
+/**
+ * Корень Windows-пути (`C:` → `C:\`, UNC-share → `\\server\share`) или `null`,
+ * если путь не Windows. Возвращаемый корень нормализован к нативному
+ * разделителю `\`.
+ */
+function windowsRoot(path: string): string | null {
+  if (DRIVE_LETTER_RE.test(path)) {
+    // Буква диска: корень — `C:\` (с завершающим разделителем).
+    return `${path.slice(0, 2)}\\`;
+  }
+  if (path.startsWith("\\\\")) {
+    // UNC: корень — `\\server\share` (первые два непустых сегмента после `\\`).
+    const rest = path.slice(2);
+    const segments = rest.split(/[\\/]+/).filter((s) => s !== "");
+    if (segments.length >= 2) {
+      return `\\\\${segments[0]}\\${segments[1]}`;
+    }
+    // Неполный UNC (только `\\server`) — считаем корнем весь путь без хвостовых
+    // разделителей (нормализуем к `\`).
+    return `\\\\${segments.join("\\")}`.replace(/[\\/]+$/, "");
+  }
+  return null;
+}
+
+/** Убирает хвостовые разделители (`/` и `\`), не трогая пустую строку. */
+function trimTrailingSep(path: string): string {
+  return path.replace(/[\\/]+$/, "");
+}
+
+/** Соединяет путь панели с именем дочерней записи (POSIX или Windows). */
 export function joinPath(base: string, name: string): string {
+  if (isWindowsPath(base)) {
+    const cleanName = name.replace(/^[\\/]+/, "");
+    const root = windowsRoot(base);
+    // База уже является корнем диска (`C:\`) — не удваиваем разделитель.
+    if (root !== null && trimTrailingSep(base) === trimTrailingSep(root)) {
+      return `${trimTrailingSep(root)}\\${cleanName}`;
+    }
+    return `${trimTrailingSep(base)}\\${cleanName}`;
+  }
   if (base === "" || base === "/") {
     return `/${name.replace(/^\/+/, "")}`;
   }
   return `${base.replace(/\/+$/, "")}/${name.replace(/^\/+/, "")}`;
 }
 
-/** Родитель POSIX-пути. Корень остаётся `/`. */
+/** Родитель пути. Корень (POSIX `/` или Windows-корень диска) остаётся собой. */
 export function parentPath(path: string): string {
+  if (isWindowsPath(path)) {
+    const root = windowsRoot(path);
+    const trimmed = trimTrailingSep(path);
+    // Уже корень диска/шары — родитель равен самому корню.
+    if (root !== null && trimmed === trimTrailingSep(root)) {
+      return root;
+    }
+    const idx = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+    if (idx < 0) {
+      return path;
+    }
+    const parent = trimmed.slice(0, idx);
+    // Родитель верхнего уровня (`C:\Users` → `C:`) схлопывается в корень диска
+    // `C:\`, чтобы не остаться без завершающего разделителя.
+    if (root !== null && trimTrailingSep(parent) === trimTrailingSep(root)) {
+      return root;
+    }
+    return parent;
+  }
   const trimmed = path.replace(/\/+$/, "");
   if (trimmed === "") {
     return "/";
@@ -25,13 +98,26 @@ export function parentPath(path: string): string {
   return trimmed.slice(0, idx);
 }
 
-/** Является ли путь корнем. */
+/** Является ли путь корнем (POSIX `/` или Windows-корень диска/шары). */
 export function isRoot(path: string): boolean {
+  if (isWindowsPath(path)) {
+    const root = windowsRoot(path);
+    return root !== null && trimTrailingSep(path) === trimTrailingSep(root);
+  }
   return path.replace(/\/+$/, "") === "";
 }
 
-/** Последний компонент пути (basename). */
+/** Последний компонент пути (basename). Для Windows-корня — сам корень. */
 export function baseName(path: string): string {
+  if (isWindowsPath(path)) {
+    const root = windowsRoot(path);
+    const trimmed = trimTrailingSep(path);
+    if (root !== null && trimmed === trimTrailingSep(root)) {
+      return trimmed;
+    }
+    const idx = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+    return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
+  }
   const trimmed = path.replace(/\/+$/, "");
   const idx = trimmed.lastIndexOf("/");
   return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;

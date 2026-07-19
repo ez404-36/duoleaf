@@ -20,6 +20,11 @@
   white-space: nowrap;
 }
 
+.diskBar {
+  display: flex;
+  padding: var(--space-1) var(--space-4) 0;
+}
+
 .header {
   display: flex;
   align-items: center;

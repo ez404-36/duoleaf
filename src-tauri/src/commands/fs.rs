@@ -14,6 +14,7 @@ use crate::core::attrs::AttrChange;
 use crate::core::disk_usage::DiskUsage;
 use crate::core::fileops;
 use crate::core::local_fs;
+use crate::core::local_fs::disks::MountPoint;
 use crate::core::sftp_native::entry::FileEntry;
 use crate::core::sftp_native::transfer::Progress;
 use crate::core::ssh_transport::{reject_unknown_policy, trust_all_policy};
@@ -66,6 +67,14 @@ pub fn fs_local_count_entries(path: String) -> Result<u64, String> {
 #[tauri::command]
 pub fn fs_local_disk_usage(path: String) -> Result<Option<DiskUsage>, String> {
     local_fs::disk_usage(&PathBuf::from(path)).map_err(|e| e.to_string())
+}
+
+/// Перечисляет диски/точки монтирования локальной ФС (для селектора дисков
+/// панели). Windows — логические диски; Linux — точки монтирования из
+/// `/proc/mounts`; прочие Unix — корень `/`.
+#[tauri::command]
+pub fn fs_local_disks() -> Result<Vec<MountPoint>, String> {
+    local_fs::disks::list_disks().map_err(|e| e.to_string())
 }
 
 /// Создаёт локальную директорию.
@@ -562,6 +571,13 @@ mod tests {
     fn local_disk_usage_error_maps_to_string() {
         let err = fs_local_disk_usage("/nonexistent/duoleaf/xyz".into()).unwrap_err();
         assert!(!err.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_disks_lists_root() {
+        let disks = fs_local_disks().unwrap();
+        assert!(disks.iter().any(|d| d.path == "/"));
     }
 
     #[cfg(not(unix))]

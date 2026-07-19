@@ -162,6 +162,34 @@ export async function diskUsage(source: PanelSource, path: string): Promise<Disk
   return result;
 }
 
+/** Одна запись селектора дисков: метка кнопки + путь корня диска/точки монтирования. */
+export interface MountPoint {
+  readonly name: string;
+  readonly path: string;
+}
+
+/** Type guard: провалидированный {@link MountPoint} из invoke (граница). */
+function isMountPoint(value: unknown): value is MountPoint {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return typeof v.name === "string" && typeof v.path === "string";
+}
+
+/**
+ * Перечисляет диски/точки монтирования локальной ФС (для селектора дисков
+ * панели). Windows — логические диски; Linux — точки монтирования; прочие
+ * Unix — корень `/`. Валидация массива на границе (как в {@link listDir}).
+ */
+export async function localDisks(): Promise<MountPoint[]> {
+  const result = await invoke("fs_local_disks");
+  if (!Array.isArray(result) || !result.every(isMountPoint)) {
+    throw new Error("fs_local_disks вернул данные неожиданного формата");
+  }
+  return result;
+}
+
 /** Домашняя директория (стартовый путь панели). */
 export async function homeDir(): Promise<string | null> {
   const result = await invoke("fs_home_dir");

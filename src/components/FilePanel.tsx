@@ -16,7 +16,6 @@ import { useColumnResize } from "@/hooks/useColumnResize";
 import type { ColumnKey } from "@/lib/columns";
 import { gridTemplate, isToggleable, sortKeyForColumn, visibleColumns } from "@/lib/columns";
 import { formatMtime, formatPermissions, formatSize } from "@/lib/fileSort";
-import type { PanelSource } from "@/types/panel";
 import { describeSource } from "@/types/panel";
 import { useSettings } from "@/settings/useSettings";
 import type { MessageKey } from "@/i18n";
@@ -31,7 +30,8 @@ import { PanelActionsBar } from "./PanelActionsBar";
 import type { PanelActions } from "./PanelActionsBar";
 import { ContextMenu } from "./ContextMenu";
 import type { ContextMenuItem } from "./ContextMenu";
-import { HostSelector } from "./HostSelector";
+import { DiskSelector } from "./DiskSelector";
+import type { MountPoint } from "@/services/fs";
 import { FileTypeIcon } from "./fileIcon";
 import styles from "./FilePanel.module.css";
 
@@ -87,18 +87,20 @@ export interface FilePanelProps {
    * (как раньше). Вызывается лениво, точечно для каждой видимой директории
    * (не при листинге — см. `useDirCounts`).
    */
-  readonly countDir?: CountDir;
-  /**
-   * Смена источника панели (local ↔ SSH-хост) через хост-селектор,
-   * рендерящийся над тулбаром. Если не задан — селектор не отображается.
-   */
-   readonly onSourceChange?: (source: PanelSource) => void;
+   readonly countDir?: CountDir;
   /**
    * Загрузчик свободного/общего места ФС источника (показатель в шапке,
    * привязан к source панели). Если не задан — индикатор не отображается.
    * Возвращает `null`, когда статистика недоступна (тогда индикатор скрыт).
    */
   readonly diskUsage?: LoadDiskUsage;
+  /**
+   * Загрузчик списка дисков/точек монтирования локальной ФС для селектора
+   * дисков ({@link DiskSelector}) над путём. Если не задан — селектор не
+   * отображается. Рендерится только для local-панелей (на remote-источниках
+   * понятия «диск» нет).
+   */
+  readonly listDisks?: () => Promise<MountPoint[]>;
 }
 
 const COLUMN_LABEL: Record<ColumnKey, MessageKey> = {
@@ -146,8 +148,8 @@ export function FilePanel({
   onDropEntries,
   contextMenuItems,
   countDir,
-  onSourceChange,
   diskUsage,
+  listDisks,
 }: FilePanelProps): JSX.Element {
   const { t } = useSettings();
   const columns = usePanelColumns(panel.source);
@@ -316,19 +318,23 @@ export function FilePanel({
       aria-label={`Панель: ${describeSource(panel.source)}`}
       onClick={activate}
     >
-      {(onSourceChange !== undefined || usage !== null) && (
+      {usage !== null && (
         <div className={styles.sourceBar}>
-          {onSourceChange !== undefined && (
-            <HostSelector source={panel.source} onSelect={onSourceChange} />
-          )}
-          {usage !== null && (
-            <span className={styles.diskUsage} data-testid="disk-usage">
-              {t("disk.usage", {
-                free: formatSize(usage.freeBytes, false),
-                total: formatSize(usage.totalBytes, false),
-              })}
-            </span>
-          )}
+          <span className={styles.diskUsage} data-testid="disk-usage">
+            {t("disk.usage", {
+              free: formatSize(usage.freeBytes, false),
+              total: formatSize(usage.totalBytes, false),
+            })}
+          </span>
+        </div>
+      )}
+      {panel.source.kind === "local" && listDisks !== undefined && (
+        <div className={styles.diskBar}>
+          <DiskSelector
+            currentPath={panel.path}
+            onSelect={(target) => void panel.navigateTo(target)}
+            deps={{ listDisks }}
+          />
         </div>
       )}
       <div className={styles.header}>

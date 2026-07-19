@@ -14,17 +14,14 @@ import { joinPath, parentPath } from "@/lib/fsPath";
 import type { DragPayload } from "@/lib/dragPayload";
 import { isSameLocation } from "@/lib/dragPayload";
 import { useSettings } from "@/settings/useSettings";
-import { targetOf } from "@/types/bookmarks";
-import type { Bookmark } from "@/types/bookmarks";
 import type { SearchHit } from "@/types/search";
 import type { ArchiveSource } from "@/services/archive";
-import type { DiskUsage } from "@/services/fs";
+import type { DiskUsage, MountPoint } from "@/services/fs";
 import type { ConnectResult } from "@/services/sshInventory";
 import type { HostKeyDecision } from "@/types/hostKey";
 import { FilePanel } from "./FilePanel";
 import { FileViewer } from "./FileViewer";
 import { PropertiesDialog } from "./PropertiesDialog";
-import { BookmarksBar } from "./BookmarksBar";
 import { SearchDialog } from "./SearchDialog";
 import { ArchiveDialog } from "./ArchiveDialog";
 import type { ArchiveMode } from "./ArchiveDialog";
@@ -35,6 +32,7 @@ import { PasswordPrompt } from "./PasswordPrompt";
 import { FunctionKeyBar } from "./FunctionKeyBar";
 import type { FunctionKeyActions } from "./FunctionKeyBar";
 import { PanelTabsBar } from "./PanelTabsBar";
+import { HostSelector } from "./HostSelector";
 import { StatusBar } from "./StatusBar";
 import { computePanelStats } from "@/lib/panelStats";
 import type { PanelActions } from "./PanelActionsBar";
@@ -105,6 +103,13 @@ export interface DualPanelDeps {
    * — тогда показатель тоже скрыт. Вызывается лениво при смене пути/источника.
    */
   readonly diskUsage?: (source: PanelSource, path: string) => Promise<DiskUsage | null>;
+  /**
+   * Перечисляет диски/точки монтирования локальной ФС для селектора дисков
+   * ({@link DiskSelector}) над путём {@link FilePanel}. Необязателен: если не
+   * задан, селектор дисков не отображается. Не зависит от источника панели —
+   * селектор рендерится только для local-панелей.
+   */
+  readonly listDisks?: () => Promise<MountPoint[]>;
   /**
    * Подключается (или переиспользует сессию) к SSH-хосту `alias` для смены
    * источника панели через {@link HostSelector}. Двухфазный TOFU-флоу:
@@ -612,28 +617,6 @@ export function DualPanelManager({
     }
   }, [targetsOf, openViewer]);
 
-  const sameSource = useCallback(
-    (bookmark: Bookmark): boolean => {
-      const src = activePanel.source;
-      if (bookmark.kind === "local") {
-        return src.kind === "local";
-      }
-      return src.kind === "remote" && src.alias === bookmark.alias;
-    },
-    [activePanel],
-  );
-
-  const openBookmark = useCallback(
-    (bookmark: Bookmark): void => {
-      // Навигация в пределах текущего источника активной панели. Смена
-      // источника панели (local↔remote) — отдельная фича вне Фазы 5.
-      if (sameSource(bookmark)) {
-        void activePanel.navigateTo(bookmark.path);
-      }
-    },
-    [activePanel, sameSource],
-  );
-
   const openSearchHit = useCallback(
     (hit: SearchHit): void => {
       // Переходим в директорию найденной записи (родитель для файла, сам путь
@@ -823,6 +806,10 @@ export function DualPanelManager({
         },
         canGoBack: panel.canGoBack,
         canGoForward: panel.canGoForward,
+        onReload: () => {
+          setActiveId(side);
+          void panel.reload();
+        },
         onMkdir: () => {
           setActiveId(side);
           void mkdirIn(side);
@@ -963,13 +950,13 @@ export function DualPanelManager({
 
   return (
     <div className={styles.manager} data-testid="dual-panel">
-      <div className={styles.bookmarks}>
-        <BookmarksBar
-          currentTarget={targetOf(activePanel.source, activePanel.path)}
-          onOpen={openBookmark}
-        />
-      </div>
       <div className={styles.panelColumn}>
+        <div className={styles.hostBar}>
+          <HostSelector
+            source={left.source}
+            onSelect={(source) => void changeSource("left", source)}
+          />
+        </div>
         <PanelTabsBar
           tabs={leftTabs.tabs}
           activeTabId={leftTabs.activeTabId}
@@ -994,12 +981,18 @@ export function DualPanelManager({
           actions={leftActions}
           onDropEntries={(dir, payload) => dropInto("left", dir, payload)}
           contextMenuItems={contextMenuItemsFor("left")}
-          onSourceChange={(source) => void changeSource("left", source)}
           {...(leftCountDir !== undefined ? { countDir: leftCountDir } : {})}
           {...(leftDiskUsage !== undefined ? { diskUsage: leftDiskUsage } : {})}
+          {...(deps.listDisks !== undefined ? { listDisks: deps.listDisks } : {})}
         />
       </div>
       <div className={styles.panelColumn}>
+        <div className={styles.hostBar}>
+          <HostSelector
+            source={right.source}
+            onSelect={(source) => void changeSource("right", source)}
+          />
+        </div>
         <PanelTabsBar
           tabs={rightTabs.tabs}
           activeTabId={rightTabs.activeTabId}
@@ -1024,9 +1017,9 @@ export function DualPanelManager({
           actions={rightActions}
           onDropEntries={(dir, payload) => dropInto("right", dir, payload)}
           contextMenuItems={contextMenuItemsFor("right")}
-          onSourceChange={(source) => void changeSource("right", source)}
           {...(rightCountDir !== undefined ? { countDir: rightCountDir } : {})}
           {...(rightDiskUsage !== undefined ? { diskUsage: rightDiskUsage } : {})}
+          {...(deps.listDisks !== undefined ? { listDisks: deps.listDisks } : {})}
         />
       </div>
       <div className={styles.functionKeys}>

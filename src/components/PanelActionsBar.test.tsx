@@ -11,6 +11,7 @@ function makeActions(over?: Partial<PanelActions>): PanelActions {
     onForward: vi.fn(),
     canGoBack: true,
     canGoForward: true,
+    onReload: vi.fn(),
     onMkdir: vi.fn(),
     onCopy: vi.fn(),
     onRename: vi.fn(),
@@ -27,12 +28,14 @@ describe("PanelActionsBar", () => {
     renderWithProviders(<PanelActionsBar actions={actions} />);
     await user.click(screen.getByTestId("action-back"));
     await user.click(screen.getByTestId("action-forward"));
+    await user.click(screen.getByTestId("action-reload"));
     await user.click(screen.getByTestId("action-mkdir"));
     await user.click(screen.getByTestId("action-copy"));
     await user.click(screen.getByTestId("action-rename"));
     await user.click(screen.getByTestId("action-delete"));
     expect(actions.onBack).toHaveBeenCalledTimes(1);
     expect(actions.onForward).toHaveBeenCalledTimes(1);
+    expect(actions.onReload).toHaveBeenCalledTimes(1);
     expect(actions.onMkdir).toHaveBeenCalledTimes(1);
     expect(actions.onCopy).toHaveBeenCalledTimes(1);
     expect(actions.onRename).toHaveBeenCalledTimes(1);
@@ -64,6 +67,7 @@ describe("PanelActionsBar", () => {
     renderWithProviders(<PanelActionsBar actions={makeActions()} />);
     expect(screen.getByTestId("action-back")).toHaveAccessibleName("Назад");
     expect(screen.getByTestId("action-forward")).toHaveAccessibleName("Вперёд");
+    expect(screen.getByTestId("action-reload")).toHaveAccessibleName("Обновить");
     expect(screen.getByTestId("action-mkdir")).toHaveAccessibleName("Новая папка");
     expect(screen.getByTestId("action-rename")).toHaveAccessibleName("Переименовать");
     expect(screen.getByTestId("action-delete")).toHaveAccessibleName("Удалить безвозвратно");

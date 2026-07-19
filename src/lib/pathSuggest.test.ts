@@ -42,6 +42,21 @@ describe("splitTypedPath", () => {
     expect(splitTypedPath("var/lo")).toBeNull();
     expect(splitTypedPath("")).toBeNull();
   });
+  it("Windows: буква диска — dir с завершающим разделителем", () => {
+    expect(splitTypedPath("C:\\Us")).toEqual({ dir: "C:\\", leaf: "Us" });
+  });
+  it("Windows: вложенный путь", () => {
+    expect(splitTypedPath("C:\\Users\\do")).toEqual({ dir: "C:\\Users", leaf: "do" });
+  });
+  it("Windows: завершающий разделитель — листать без фильтра", () => {
+    expect(splitTypedPath("C:\\Users\\")).toEqual({ dir: "C:\\Users", leaf: "" });
+  });
+  it("Windows: UNC-путь", () => {
+    expect(splitTypedPath("\\\\server\\share\\di")).toEqual({
+      dir: "\\\\server\\share",
+      leaf: "di",
+    });
+  });
 });
 
 describe("filterDirSuggestions", () => {
@@ -78,5 +93,11 @@ describe("completePath", () => {
     // splitTypedPath вернёт null для относительного draft, база = draft,
     // joinPath("garbage","x") = "garbage/x" → добавляется завершающий "/".
     expect(completePath("garbage", "x")).toBe("garbage/x/");
+  });
+  it("Windows: дополняет с нативным разделителем", () => {
+    expect(completePath("C:\\Us", "Users")).toBe("C:\\Users\\");
+  });
+  it("Windows: после завершающего разделителя дополняет вложенную папку", () => {
+    expect(completePath("C:\\Users\\", "docs")).toBe("C:\\Users\\docs\\");
   });
 });

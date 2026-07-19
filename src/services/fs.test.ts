@@ -11,6 +11,7 @@ import {
   endpointOf,
   homeDir,
   listDir,
+  localDisks,
   makeDir,
   readLink,
   remoteHomeDir,
@@ -129,6 +130,38 @@ describe("diskUsage", () => {
   it("пробрасывает ошибку backend (напр. нет активной сессии)", async () => {
     invokeMock.mockRejectedValueOnce(new Error("нет активной сессии для web"));
     await expect(diskUsage(remote, "/x")).rejects.toThrow("нет активной сессии");
+  });
+});
+
+describe("localDisks", () => {
+  it("вызывает fs_local_disks и возвращает список", async () => {
+    const disks = [
+      { name: "/", path: "/" },
+      { name: "/mnt/data", path: "/mnt/data" },
+    ];
+    invokeMock.mockResolvedValueOnce(disks);
+    await expect(localDisks()).resolves.toEqual(disks);
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_disks");
+  });
+
+  it("возвращает пустой список без ошибки", async () => {
+    invokeMock.mockResolvedValueOnce([]);
+    await expect(localDisks()).resolves.toEqual([]);
+  });
+
+  it("бросает при не-массиве", async () => {
+    invokeMock.mockResolvedValueOnce("nope");
+    await expect(localDisks()).rejects.toThrow("неожиданного формата");
+  });
+
+  it("бросает при некорректной записи", async () => {
+    invokeMock.mockResolvedValueOnce([{ name: "/", path: 5 }]);
+    await expect(localDisks()).rejects.toThrow("неожиданного формата");
+  });
+
+  it("пробрасывает ошибку backend", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("сбой чтения /proc/mounts"));
+    await expect(localDisks()).rejects.toThrow("сбой чтения");
   });
 });
 

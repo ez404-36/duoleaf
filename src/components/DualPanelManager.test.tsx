@@ -7,7 +7,6 @@ import { listen } from "@tauri-apps/api/event";
 import { DRAG_MIME } from "@/lib/dragPayload";
 import type { FileEntry } from "@/types/sftp";
 import type { ViewContent } from "@/types/fsView";
-import type { Bookmark } from "@/types/bookmarks";
 import type { PanelSource } from "@/types/panel";
 import type { DualPanelDeps } from "./DualPanelManager";
 import { DualPanelManager } from "./DualPanelManager";
@@ -392,22 +391,6 @@ describe("DualPanelManager", () => {
     expect(screen.queryByTestId("properties-dialog")).not.toBeInTheDocument();
   });
 
-  it("клик по совместимой закладке навигирует активную панель", async () => {
-    const user = userEvent.setup();
-    const bookmark: Bookmark = { id: "b1", name: "log", kind: "local", path: "/var/log" };
-    // BookmarksBar использует дефолтные deps → вызывает invoke("bookmarks_list").
-    vi.mocked(invoke).mockImplementation((cmd: string) =>
-      Promise.resolve(cmd === "bookmarks_list" ? [bookmark] : undefined),
-    );
-    const deps = makeDeps();
-    render(<DualPanelManager deps={deps} initialPath="/home" />);
-    await screen.findByTestId("bookmark-b1");
-    await user.click(screen.getByRole("button", { name: "Открыть /var/log" }));
-    await waitFor(() =>
-      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "local" }, "/var/log"),
-    );
-  });
-
   it("Alt+F5 открывает диалог создания архива для выделенного", async () => {
     const user = userEvent.setup();
     await renderReady(makeDeps());
@@ -506,29 +489,6 @@ describe("DualPanelManager", () => {
     );
   });
 
-  it("клик по remote-закладке при local-панели не навигирует", async () => {
-    const user = userEvent.setup();
-    const bookmark: Bookmark = {
-      id: "b2",
-      name: "srv",
-      kind: "remote",
-      path: "/srv",
-      alias: "web",
-    };
-    vi.mocked(invoke).mockImplementation((cmd: string) =>
-      Promise.resolve(cmd === "bookmarks_list" ? [bookmark] : undefined),
-    );
-    const deps = makeDeps();
-    render(<DualPanelManager deps={deps} initialPath="/home" />);
-    await screen.findByTestId("bookmark-b2");
-    (deps.loadDir as ReturnType<typeof vi.fn>).mockClear();
-    await user.click(screen.getByRole("button", { name: "Открыть /srv" }));
-    // Источник панели — local, закладка remote → навигации нет.
-    expect(deps.loadDir).not.toHaveBeenCalledWith(
-      { kind: "remote", alias: "web" },
-      "/srv",
-    );
-  });
 });
 
 describe("DualPanelManager — строка пути", () => {

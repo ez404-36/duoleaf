@@ -49,6 +49,7 @@ pub fn run() {
             commands::fs::fs_local_list,
             commands::fs::fs_local_count_entries,
             commands::fs::fs_local_disk_usage,
+            commands::fs::fs_local_disks,
             commands::fs::fs_local_mkdir,
             commands::fs::fs_local_create_file,
             commands::fs::fs_local_rename,
