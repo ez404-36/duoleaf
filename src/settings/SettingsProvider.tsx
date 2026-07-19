@@ -2,10 +2,11 @@ import type { JSX, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Locale, MessageKey, TranslateParams } from "@/i18n";
 import { translate } from "@/i18n";
+import type { ViewMode } from "@/lib/viewMode";
 import { SettingsContext } from "./SettingsContext";
 import type { SettingsContextValue } from "./SettingsContext";
 import type { ThemePreference } from "./settingsStore";
-import { loadSettings, resolveTheme, saveLocale, saveTheme } from "./settingsStore";
+import { loadSettings, resolveTheme, saveLocale, saveTheme, saveViewMode } from "./settingsStore";
 
 export interface SettingsProviderProps {
   readonly children: ReactNode;
@@ -13,6 +14,8 @@ export interface SettingsProviderProps {
   readonly initialLocale?: Locale;
   /** Переопределение начальной темы (тесты). */
   readonly initialTheme?: ThemePreference;
+  /** Переопределение начального режима отображения (тесты). */
+  readonly initialViewMode?: ViewMode;
 }
 
 /** Безопасно возвращает `localStorage` (или `undefined` вне браузера). */
@@ -41,6 +44,7 @@ export function SettingsProvider({
   children,
   initialLocale,
   initialTheme,
+  initialViewMode,
 }: SettingsProviderProps): JSX.Element {
   const storage = getStorage();
 
@@ -56,6 +60,13 @@ export function SettingsProvider({
       return initialTheme;
     }
     return loadSettings(storage, globalThis.navigator?.language).theme;
+  });
+
+  const [viewMode, setViewModeState] = useState<ViewMode>(() => {
+    if (initialViewMode !== undefined) {
+      return initialViewMode;
+    }
+    return loadSettings(storage, globalThis.navigator?.language).viewMode;
   });
 
   const [prefersDark, setPrefersDark] = useState<boolean>(
@@ -104,14 +115,22 @@ export function SettingsProvider({
     [storage],
   );
 
+  const setViewMode = useCallback(
+    (next: ViewMode) => {
+      setViewModeState(next);
+      saveViewMode(storage, next);
+    },
+    [storage],
+  );
+
   const t = useCallback(
     (key: MessageKey, params?: TranslateParams) => translate(locale, key, params),
     [locale],
   );
 
   const value = useMemo<SettingsContextValue>(
-    () => ({ locale, theme, resolvedTheme, t, setLocale, setTheme }),
-    [locale, theme, resolvedTheme, t, setLocale, setTheme],
+    () => ({ locale, theme, resolvedTheme, viewMode, t, setLocale, setTheme, setViewMode }),
+    [locale, theme, resolvedTheme, viewMode, t, setLocale, setTheme, setViewMode],
   );
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;

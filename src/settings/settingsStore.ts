@@ -7,6 +7,8 @@
  */
 import type { Locale } from "@/i18n";
 import { LOCALES } from "@/i18n";
+import type { ViewMode } from "@/lib/viewMode";
+import { DEFAULT_VIEW_MODE, isViewMode } from "@/lib/viewMode";
 
 /** Предпочтение темы. `system` следует настройке ОС. */
 export type ThemePreference = "light" | "dark" | "system";
@@ -18,10 +20,13 @@ export type ResolvedTheme = "light" | "dark";
 export interface Settings {
   readonly locale: Locale;
   readonly theme: ThemePreference;
+  /** Режим отображения записей ФС — общий для обеих панелей. */
+  readonly viewMode: ViewMode;
 }
 
 const LOCALE_KEY = "duoleaf.locale";
 const THEME_KEY = "duoleaf.theme";
+const VIEW_MODE_KEY = "duoleaf.viewMode";
 
 const THEME_VALUES: readonly ThemePreference[] = ["light", "dark", "system"];
 
@@ -50,6 +55,7 @@ export function loadSettings(
 ): Settings {
   let locale = defaultLocale(navigatorLanguage);
   let theme: ThemePreference = "system";
+  let viewMode: ViewMode = DEFAULT_VIEW_MODE;
   if (storage !== undefined) {
     const storedLocale = safeGet(storage, LOCALE_KEY);
     if (isLocale(storedLocale)) {
@@ -59,8 +65,12 @@ export function loadSettings(
     if (isThemePreference(storedTheme)) {
       theme = storedTheme;
     }
+    const storedViewMode = safeGet(storage, VIEW_MODE_KEY);
+    if (isViewMode(storedViewMode)) {
+      viewMode = storedViewMode;
+    }
   }
-  return { locale, theme };
+  return { locale, theme, viewMode };
 }
 
 /** Сохраняет локаль в хранилище (тихо игнорирует сбой записи). */
@@ -71,6 +81,11 @@ export function saveLocale(storage: Storage | undefined, locale: Locale): void {
 /** Сохраняет предпочтение темы в хранилище. */
 export function saveTheme(storage: Storage | undefined, theme: ThemePreference): void {
   safeSet(storage, THEME_KEY, theme);
+}
+
+/** Сохраняет режим отображения в хранилище (тихо игнорирует сбой записи). */
+export function saveViewMode(storage: Storage | undefined, viewMode: ViewMode): void {
+  safeSet(storage, VIEW_MODE_KEY, viewMode);
 }
 
 /**

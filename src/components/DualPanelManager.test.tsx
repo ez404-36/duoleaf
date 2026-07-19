@@ -1489,3 +1489,29 @@ describe("DualPanelManager — вкладки директорий (folder tabs)
     );
   });
 });
+
+describe("DualPanelManager — общий тулбар режимов отображения", () => {
+  it("тулбар режимов один на обе панели", async () => {
+    const deps = makeDeps();
+    await renderReady(deps);
+    // Единственный общий тулбар (не по одному на панель).
+    expect(screen.getAllByTestId("view-mode-toolbar")).toHaveLength(1);
+  });
+
+  it("переключение режима меняет обе панели", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    // По умолчанию — список: обе панели показывают табличный вид.
+    expect(screen.getByTestId("panel-list-left")).toBeInTheDocument();
+    expect(screen.getByTestId("panel-list-right")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("view-mode-toolbar-tilesLarge"));
+
+    // Обе панели переключились на плитки, списков больше нет.
+    expect(screen.getByTestId("panel-tiles-left")).toBeInTheDocument();
+    expect(screen.getByTestId("panel-tiles-right")).toBeInTheDocument();
+    expect(screen.queryByTestId("panel-list-left")).toBeNull();
+    expect(screen.queryByTestId("panel-list-right")).toBeNull();
+  });
+});

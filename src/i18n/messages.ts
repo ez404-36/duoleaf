@@ -111,6 +111,16 @@ export const ru = {
   "column.resize": "Изменить ширину колонки {name}",
   "column.itemCount": "{count} объект(ов)",
 
+  // Режим отображения записей (общий на обе панели)
+  "viewMode.menu.open": "Режим отображения",
+  "viewMode.menu.title": "Отображение",
+  "viewMode.list": "Список",
+  "viewMode.tree": "Дерево",
+  "viewMode.tilesSmall": "Маленькие плитки",
+  "viewMode.tilesLarge": "Большие плитки",
+  "tree.expand": "Развернуть {name}",
+  "tree.collapse": "Свернуть {name}",
+
   // Строка пути (инпут + автодополнение)
   "path.label": "Текущий путь (Enter — перейти)",
   "path.suggest.label": "Директории",
@@ -275,6 +285,15 @@ export const en: Record<MessageKey, string> = {
   "column.menu.title": "Columns",
   "column.resize": "Resize {name} column",
   "column.itemCount": "{count} item(s)",
+
+  "viewMode.menu.open": "View mode",
+  "viewMode.menu.title": "View",
+  "viewMode.list": "List",
+  "viewMode.tree": "Tree",
+  "viewMode.tilesSmall": "Small tiles",
+  "viewMode.tilesLarge": "Large tiles",
+  "tree.expand": "Expand {name}",
+  "tree.collapse": "Collapse {name}",
 
   "path.label": "Current path (Enter to go)",
   "path.suggest.label": "Folders",

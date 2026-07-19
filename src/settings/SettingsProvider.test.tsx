@@ -6,18 +6,23 @@ import { useSettings } from "./useSettings";
 
 /** Пробник, отображающий значения контекста и управляющий ими. */
 function Probe(): React.JSX.Element {
-  const { locale, theme, resolvedTheme, t, setLocale, setTheme } = useSettings();
+  const { locale, theme, resolvedTheme, viewMode, t, setLocale, setTheme, setViewMode } =
+    useSettings();
   return (
     <div>
       <span data-testid="locale">{locale}</span>
       <span data-testid="theme">{theme}</span>
       <span data-testid="resolved">{resolvedTheme}</span>
+      <span data-testid="view-mode">{viewMode}</span>
       <span data-testid="translated">{t("app.status.ready")}</span>
       <button type="button" data-testid="to-en" onClick={() => setLocale("en")}>
         en
       </button>
       <button type="button" data-testid="to-dark" onClick={() => setTheme("dark")}>
         dark
+      </button>
+      <button type="button" data-testid="to-tree" onClick={() => setViewMode("tree")}>
+        tree
       </button>
     </div>
   );
@@ -71,6 +76,27 @@ describe("SettingsProvider", () => {
       </SettingsProvider>,
     );
     await waitFor(() => expect(document.documentElement.getAttribute("lang")).toBe("en"));
+  });
+
+  it("предоставляет режим отображения по умолчанию и позволяет его менять", async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsProvider initialLocale="ru" initialTheme="light">
+        <Probe />
+      </SettingsProvider>,
+    );
+    expect(screen.getByTestId("view-mode")).toHaveTextContent("list");
+    await user.click(screen.getByTestId("to-tree"));
+    expect(screen.getByTestId("view-mode")).toHaveTextContent("tree");
+  });
+
+  it("уважает initialViewMode", () => {
+    render(
+      <SettingsProvider initialLocale="ru" initialTheme="light" initialViewMode="tilesLarge">
+        <Probe />
+      </SettingsProvider>,
+    );
+    expect(screen.getByTestId("view-mode")).toHaveTextContent("tilesLarge");
   });
 
   it("useSettings вне провайдера бросает", () => {

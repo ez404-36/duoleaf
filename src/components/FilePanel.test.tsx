@@ -488,4 +488,44 @@ describe("FilePanel", () => {
       expect(input).toHaveFocus();
     });
   });
+
+  describe("режимы отображения", () => {
+    it("list (по умолчанию) рендерит табличный список и заголовки колонок", () => {
+      renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />);
+      expect(screen.getByTestId("panel-list-local")).toBeInTheDocument();
+      expect(screen.getByTestId("column-menu-trigger")).toBeInTheDocument();
+    });
+
+    it("tree рендерит дерево и скрывает меню колонок", () => {
+      renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />, {
+        viewMode: "tree",
+      });
+      expect(screen.getByTestId("panel-tree-local")).toBeInTheDocument();
+      expect(screen.queryByTestId("panel-list-local")).toBeNull();
+      expect(screen.queryByTestId("column-menu-trigger")).toBeNull();
+    });
+
+    it("tilesSmall рендерит сетку плиток", () => {
+      renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />, {
+        viewMode: "tilesSmall",
+      });
+      expect(screen.getByTestId("panel-tiles-local")).toBeInTheDocument();
+      expect(screen.getByTestId("panel-tile-a.txt")).toBeInTheDocument();
+      expect(screen.queryByTestId("panel-list-local")).toBeNull();
+    });
+
+    it("tilesLarge рендерит сетку плиток", () => {
+      renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />, {
+        viewMode: "tilesLarge",
+      });
+      expect(screen.getByTestId("panel-tiles-local")).toBeInTheDocument();
+    });
+
+    it("переключатель режимов в шапку панели не встроен (он в общем тулбаре)", () => {
+      renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />, {
+        viewMode: "tree",
+      });
+      expect(screen.queryByTestId("view-mode-toolbar")).toBeNull();
+    });
+  });
 });

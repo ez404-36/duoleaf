@@ -5,7 +5,7 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
 } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelController } from "@/hooks/usePanel";
 import type { DragEntry, DragPayload } from "@/lib/dragPayload";
@@ -17,6 +17,7 @@ import type { ColumnKey } from "@/lib/columns";
 import { gridTemplate, isToggleable, sortKeyForColumn, visibleColumns } from "@/lib/columns";
 import { formatMtime, formatPermissions, formatSize } from "@/lib/fileSort";
 import { describeSource } from "@/types/panel";
+import type { RowHandlers } from "@/lib/panelRowHandlers";
 import { useSettings } from "@/settings/useSettings";
 import type { MessageKey } from "@/i18n";
 import type { ListDir } from "@/hooks/usePathSuggestions";
@@ -24,7 +25,11 @@ import type { CountDir } from "@/hooks/useDirCounts";
 import { useDirCounts } from "@/hooks/useDirCounts";
 import type { LoadDiskUsage } from "@/hooks/useDiskUsage";
 import { useDiskUsage } from "@/hooks/useDiskUsage";
+import type { LoadChildren } from "@/hooks/useFileTree";
+import { useFileTree } from "@/hooks/useFileTree";
 import { ColumnMenu } from "./ColumnMenu";
+import { FileTiles } from "./FileTiles";
+import { FileTree } from "./FileTree";
 import { PathInput } from "./PathInput";
 import { PanelActionsBar } from "./PanelActionsBar";
 import type { PanelActions } from "./PanelActionsBar";
@@ -101,6 +106,12 @@ export interface FilePanelProps {
    * понятия «диск» нет).
    */
   readonly listDisks?: () => Promise<MountPoint[]>;
+  /**
+   * Загрузчик детей поддиректории для режима «дерево» (привязан к источнику
+   * панели). Если не задан — дерево строится только из корня без ленивой
+   * загрузки поддиректорий (одиночный рендер/тесты).
+   */
+  readonly loadChildren?: LoadChildren;
 }
 
 const COLUMN_LABEL: Record<ColumnKey, MessageKey> = {
@@ -150,8 +161,9 @@ export function FilePanel({
   countDir,
   diskUsage,
   listDisks,
+  loadChildren,
 }: FilePanelProps): JSX.Element {
-  const { t } = useSettings();
+  const { t, viewMode } = useSettings();
   const columns = usePanelColumns(panel.source);
   const { onResizeStart } = useColumnResize(columns.resize);
   // Имя директории под курсором при перетаскивании (для подсветки drop-таргета).
@@ -167,6 +179,12 @@ export function FilePanel({
   const cols = visibleColumns(columns.config);
   const gridStyle: CSSProperties = { gridTemplateColumns: gridTemplate(columns.config) };
   const dndEnabled = onDropEntries !== undefined;
+
+  // Дерево директорий (режим `tree`). Хук вызывается всегда (правила хуков), но
+  // его состояние используется только в режиме дерева. Без `loadChildren`
+  // (одиночный рендер/тесты) дети не грузятся — дерево показывает только корень.
+  const emptyLoadChildren = useCallback<LoadChildren>(() => Promise.resolve([]), []);
+  const tree = useFileTree(panel.source, panel.path, loadChildren ?? emptyLoadChildren);
 
   // Ленивый подсчёт числа объектов для видимых директорий (колонка «Размер»).
   const visibleDirNames = cols.includes("size")
@@ -311,6 +329,20 @@ export function FilePanel({
     performDrop(panel.path, e);
   };
 
+  // Общие обработчики взаимодействия с записью — переиспользуются плитками и
+  // деревом (то же поведение, что и в списке). Ссылки хендлеров пересоздаются
+  // каждый рендер (замыкания на panel/state), поэтому мемоизация по значению не
+  // даёт выгоды — собираем объект напрямую.
+  const rowHandlers: RowHandlers = {
+    onClick: onRowClick,
+    onDouble: onRowDouble,
+    onContextMenu: onRowContextMenu,
+    onDragStart: onRowDragStart,
+    dndEnabled,
+    allowDrop,
+    onDropOnDir,
+  };
+
   return (
     <section
       className={cx(styles.panel, active && styles.active)}
@@ -345,7 +377,7 @@ export function FilePanel({
           onNavigate={(target) => void panel.navigateTo(target)}
           idSuffix={idSuffix ?? panel.source.kind}
         />
-        <ColumnMenu config={columns.config} onToggle={columns.toggle} />
+        {viewMode === "list" && <ColumnMenu config={columns.config} onToggle={columns.toggle} />}
       </div>
       <div className={styles.filterBar}>
         <input
@@ -361,41 +393,43 @@ export function FilePanel({
           onClick={(e) => e.stopPropagation()}
         />
       </div>
-      <div className={styles.columns} style={gridStyle}>
-        {cols.map((col) => {
-          const sortKey = sortKeyForColumn(col);
-          return (
-            <div key={col} className={styles.colCell}>
-              <button
-                type="button"
-                className={styles.colButton}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  panel.setSort(sortKey);
-                }}
-              >
-                {t(COLUMN_LABEL[col])}
-                {panel.sort.key === sortKey
-                  ? panel.sort.dir === "asc"
-                    ? " ↑"
-                    : " ↓"
-                  : ""}
-              </button>
-              {isToggleable(col) && (
-                <span
-                  className={styles.resizeHandle}
-                  role="separator"
-                  aria-orientation="vertical"
-                  aria-label={t("column.resize").replace("{name}", t(COLUMN_LABEL[col]))}
-                  data-testid={`column-resize-${col}`}
-                  onClick={(e) => e.stopPropagation()}
-                  onPointerDown={(e) => onResizeStart(col, columns.config.widths[col], e)}
-                />
-              )}
-            </div>
-          );
-        })}
-      </div>
+      {viewMode === "list" && (
+        <div className={styles.columns} style={gridStyle}>
+          {cols.map((col) => {
+            const sortKey = sortKeyForColumn(col);
+            return (
+              <div key={col} className={styles.colCell}>
+                <button
+                  type="button"
+                  className={styles.colButton}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    panel.setSort(sortKey);
+                  }}
+                >
+                  {t(COLUMN_LABEL[col])}
+                  {panel.sort.key === sortKey
+                    ? panel.sort.dir === "asc"
+                      ? " ↑"
+                      : " ↓"
+                    : ""}
+                </button>
+                {isToggleable(col) && (
+                  <span
+                    className={styles.resizeHandle}
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={t("column.resize").replace("{name}", t(COLUMN_LABEL[col]))}
+                    data-testid={`column-resize-${col}`}
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => onResizeStart(col, columns.config.widths[col], e)}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {panel.error !== null && (
         <div className={styles.error} role="alert">
@@ -407,6 +441,26 @@ export function FilePanel({
         <div className={styles.loading}>{t("viewer.loading")}</div>
       ) : panel.sortedEntries.length === 0 && panel.error === null ? (
         <div className={styles.empty}>{t("panel.empty")}</div>
+      ) : viewMode === "tree" ? (
+        <FileTree
+          rootEntries={panel.sortedEntries}
+          rootPath={panel.path}
+          sort={panel.sort}
+          tree={tree}
+          cursor={panel.cursor}
+          selected={panel.selected}
+          handlers={rowHandlers}
+          idSuffix={idSuffix ?? panel.source.kind}
+        />
+      ) : viewMode === "tilesSmall" || viewMode === "tilesLarge" ? (
+        <FileTiles
+          entries={panel.sortedEntries}
+          cursor={panel.cursor}
+          selected={panel.selected}
+          size={viewMode === "tilesLarge" ? "large" : "small"}
+          handlers={rowHandlers}
+          idSuffix={idSuffix ?? panel.source.kind}
+        />
       ) : (
         <ul
           className={cx(styles.list, dropTarget === null && styles.dropBody)}

@@ -33,6 +33,7 @@ import { FunctionKeyBar } from "./FunctionKeyBar";
 import type { FunctionKeyActions } from "./FunctionKeyBar";
 import { PanelTabsBar } from "./PanelTabsBar";
 import { HostSelector } from "./HostSelector";
+import { ViewModeToolbar } from "./ViewModeToolbar";
 import { StatusBar } from "./StatusBar";
 import { computePanelStats } from "@/lib/panelStats";
 import type { PanelActions } from "./PanelActionsBar";
@@ -950,6 +951,9 @@ export function DualPanelManager({
 
   return (
     <div className={styles.manager} data-testid="dual-panel">
+      <div className={styles.viewModeBar}>
+        <ViewModeToolbar />
+      </div>
       <div className={styles.panelColumn}>
         <div className={styles.hostBar}>
           <HostSelector
@@ -977,6 +981,7 @@ export function DualPanelManager({
           onActivate={() => setActiveId("left")}
           onOpenFile={(entry) => void openViewer(entry)}
           listDir={(dir) => deps.loadDir(left.source, dir)}
+          loadChildren={(dir) => deps.loadDir(left.source, dir)}
           idSuffix="left"
           actions={leftActions}
           onDropEntries={(dir, payload) => dropInto("left", dir, payload)}
@@ -1013,6 +1018,7 @@ export function DualPanelManager({
           onActivate={() => setActiveId("right")}
           onOpenFile={(entry) => void openViewer(entry)}
           listDir={(dir) => deps.loadDir(right.source, dir)}
+          loadChildren={(dir) => deps.loadDir(right.source, dir)}
           idSuffix="right"
           actions={rightActions}
           onDropEntries={(dir, payload) => dropInto("right", dir, payload)}

@@ -1,0 +1,85 @@
+.grid {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+}
+
+.small {
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+}
+
+.large {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  user-select: none;
+  text-align: center;
+  font-size: var(--font-size-sm);
+}
+
+.tile:hover {
+  background: var(--color-bg-hover);
+}
+
+.cursorTile {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.selectedTile {
+  background: var(--color-bg-selected);
+}
+
+.icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* FileTypeIcon рендерит фиксированные 16px (span + svg/img). В плитках нужен
+   крупный значок — переопределяем размеры вложенных элементов иконки. */
+.small .icon :global(span),
+.small .icon svg,
+.small .icon img {
+  width: 32px;
+  height: 32px;
+}
+
+.large .icon :global(span),
+.large .icon svg,
+.large .icon img {
+  width: 48px;
+  height: 48px;
+}
+
+.name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.large .name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.dirName {
+  font-weight: 600;
+}

@@ -5,6 +5,7 @@ import {
   resolveTheme,
   saveLocale,
   saveTheme,
+  saveViewMode,
 } from "./settingsStore";
 
 /** Простой in-memory Storage для тестов. */
@@ -72,49 +73,79 @@ describe("defaultLocale", () => {
 
 describe("loadSettings", () => {
   it("возвращает дефолты при пустом хранилище", () => {
-    expect(loadSettings(storage, "en-US")).toEqual({ locale: "en", theme: "system" });
-    expect(loadSettings(storage, "ru-RU")).toEqual({ locale: "ru", theme: "system" });
+    expect(loadSettings(storage, "en-US")).toEqual({
+      locale: "en",
+      theme: "system",
+      viewMode: "list",
+    });
+    expect(loadSettings(storage, "ru-RU")).toEqual({
+      locale: "ru",
+      theme: "system",
+      viewMode: "list",
+    });
   });
 
   it("читает сохранённые валидные значения", () => {
     saveLocale(storage, "en");
     saveTheme(storage, "dark");
-    expect(loadSettings(storage, "ru-RU")).toEqual({ locale: "en", theme: "dark" });
+    saveViewMode(storage, "tree");
+    expect(loadSettings(storage, "ru-RU")).toEqual({
+      locale: "en",
+      theme: "dark",
+      viewMode: "tree",
+    });
   });
 
   it("игнорирует некорректные сохранённые значения", () => {
     storage.setItem("duoleaf.locale", "xx");
     storage.setItem("duoleaf.theme", "neon");
-    expect(loadSettings(storage, "ru-RU")).toEqual({ locale: "ru", theme: "system" });
+    storage.setItem("duoleaf.viewMode", "grid");
+    expect(loadSettings(storage, "ru-RU")).toEqual({
+      locale: "ru",
+      theme: "system",
+      viewMode: "list",
+    });
   });
 
   it("работает без хранилища (undefined)", () => {
-    expect(loadSettings(undefined, "ru")).toEqual({ locale: "ru", theme: "system" });
+    expect(loadSettings(undefined, "ru")).toEqual({
+      locale: "ru",
+      theme: "system",
+      viewMode: "list",
+    });
   });
 
   it("деградирует к дефолтам, если чтение бросает", () => {
     const throwing = new ThrowingStorage();
-    expect(loadSettings(throwing, "en")).toEqual({ locale: "en", theme: "system" });
+    expect(loadSettings(throwing, "en")).toEqual({
+      locale: "en",
+      theme: "system",
+      viewMode: "list",
+    });
   });
 });
 
-describe("saveLocale / saveTheme", () => {
+describe("saveLocale / saveTheme / saveViewMode", () => {
   it("персистят значения", () => {
     saveLocale(storage, "ru");
     saveTheme(storage, "light");
+    saveViewMode(storage, "tilesLarge");
     expect(storage.getItem("duoleaf.locale")).toBe("ru");
     expect(storage.getItem("duoleaf.theme")).toBe("light");
+    expect(storage.getItem("duoleaf.viewMode")).toBe("tilesLarge");
   });
 
   it("не бросают при undefined-хранилище", () => {
     expect(() => saveLocale(undefined, "ru")).not.toThrow();
     expect(() => saveTheme(undefined, "dark")).not.toThrow();
+    expect(() => saveViewMode(undefined, "tree")).not.toThrow();
   });
 
   it("не бросают, если запись недоступна", () => {
     const throwing = new ThrowingStorage();
     expect(() => saveLocale(throwing, "ru")).not.toThrow();
     expect(() => saveTheme(throwing, "dark")).not.toThrow();
+    expect(() => saveViewMode(throwing, "tree")).not.toThrow();
   });
 });
 
