@@ -220,6 +220,34 @@ describe("FilePanel", () => {
     expect(panel.navigateInto).toHaveBeenCalled();
   });
 
+  it("строка «..» рендерится первой в списке, если путь не корень", () => {
+    renderWithProviders(<FilePanel panel={makeController({ path: "/home" })} active onActivate={vi.fn()} />);
+    const list = screen.getByTestId("panel-list-local");
+    const rows = list.querySelectorAll("li");
+    expect(rows[0]).toBe(screen.getByTestId("panel-row-.."));
+  });
+
+  it("строка «..» не рендерится в корне ФС", () => {
+    renderWithProviders(<FilePanel panel={makeController({ path: "/" })} active onActivate={vi.fn()} />);
+    expect(screen.queryByTestId("panel-row-..")).toBeNull();
+  });
+
+  it("клик по строке «..» вызывает navigateUp", async () => {
+    const user = userEvent.setup();
+    const panel = makeController({ path: "/home" });
+    renderWithProviders(<FilePanel panel={panel} active onActivate={vi.fn()} />);
+    await user.click(screen.getByTestId("panel-row-.."));
+    expect(panel.navigateUp).toHaveBeenCalled();
+  });
+
+  it("двойной клик по строке «..» вызывает navigateUp", async () => {
+    const user = userEvent.setup();
+    const panel = makeController({ path: "/home" });
+    renderWithProviders(<FilePanel panel={panel} active onActivate={vi.fn()} />);
+    await user.dblClick(screen.getByTestId("panel-row-.."));
+    expect(panel.navigateUp).toHaveBeenCalled();
+  });
+
   it("двойной клик по файлу вызывает onOpenFile", async () => {
     const user = userEvent.setup();
     const onOpenFile = vi.fn();

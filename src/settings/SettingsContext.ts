@@ -19,6 +19,10 @@ export interface SettingsContextValue {
   readonly resolvedTheme: ResolvedTheme;
   /** Режим отображения записей ФС — общий для обеих панелей. */
   readonly viewMode: ViewMode;
+  /** Показывать ли скрытые файлы/папки (имя начинается с `.`). */
+  readonly showHidden: boolean;
+  /** Группировать ли папки выше файлов при сортировке. */
+  readonly foldersFirst: boolean;
   /** Переводит ключ в текущей локали с подстановкой параметров. */
   readonly t: (key: MessageKey, params?: TranslateParams) => string;
   /** Меняет и сохраняет локаль. */
@@ -27,6 +31,10 @@ export interface SettingsContextValue {
   readonly setTheme: (theme: ThemePreference) => void;
   /** Меняет и сохраняет режим отображения. */
   readonly setViewMode: (viewMode: ViewMode) => void;
+  /** Меняет и сохраняет настройку показа скрытых файлов. */
+  readonly setShowHidden: (showHidden: boolean) => void;
+  /** Меняет и сохраняет настройку группировки папок выше файлов. */
+  readonly setFoldersFirst: (foldersFirst: boolean) => void;
 }
 
 export const SettingsContext = createContext<SettingsContextValue | null>(null);

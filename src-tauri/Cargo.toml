@@ -28,6 +28,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 tar = "0.4"
 flate2 = "1"
 trash = "5"
+regex = "1"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.29", features = ["user", "fs"] }

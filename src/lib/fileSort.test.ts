@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FileEntry } from "@/types/sftp";
 import {
   filterEntries,
+  filterHidden,
   formatMtime,
   formatPermissions,
   formatSize,
@@ -101,6 +102,24 @@ describe("sortEntries", () => {
     const sorted = sortEntries([b, a], { key: "mtime", dir: "asc" });
     expect(sorted.map((e) => e.name)).toEqual(["a", "b"]);
   });
+
+  it("foldersFirst=false: папки не группируются, сортировка идёт только по ключу", () => {
+    const list = [entry("b.txt", "file"), entry("a-dir", "directory")];
+    const sorted = sortEntries(list, { key: "name", dir: "asc" }, false);
+    expect(sorted.map((e) => e.name)).toEqual(["a-dir", "b.txt"]);
+  });
+
+  it("foldersFirst=false: файл может оказаться выше директории по алфавиту", () => {
+    const list = [entry("z-dir", "directory"), entry("a.txt", "file")];
+    const sorted = sortEntries(list, { key: "name", dir: "asc" }, false);
+    expect(sorted.map((e) => e.name)).toEqual(["a.txt", "z-dir"]);
+  });
+
+  it("foldersFirst по умолчанию true (обратная совместимость)", () => {
+    const list = [entry("b.txt", "file"), entry("a-dir", "directory")];
+    const sorted = sortEntries(list, { key: "name", dir: "asc" });
+    expect(sorted.map((e) => e.name)).toEqual(["a-dir", "b.txt"]);
+  });
 });
 
 describe("filterEntries", () => {
@@ -140,6 +159,24 @@ describe("filterEntries", () => {
     const list = [entry("a", "file"), entry("b", "file")];
     filterEntries(list, "a");
     expect(list.map((e) => e.name)).toEqual(["a", "b"]);
+  });
+});
+
+describe("filterHidden", () => {
+  it("showHidden=false отсекает записи с именем, начинающимся на точку", () => {
+    const list = [entry(".bashrc", "file"), entry("readme.md", "file"), entry(".git", "directory")];
+    expect(filterHidden(list, false).map((e) => e.name)).toEqual(["readme.md"]);
+  });
+
+  it("showHidden=true возвращает весь список в том же порядке", () => {
+    const list = [entry(".bashrc", "file"), entry("readme.md", "file")];
+    expect(filterHidden(list, true).map((e) => e.name)).toEqual([".bashrc", "readme.md"]);
+  });
+
+  it("не мутирует исходный массив", () => {
+    const list = [entry(".hidden", "file"), entry("visible", "file")];
+    filterHidden(list, false);
+    expect(list.map((e) => e.name)).toEqual([".hidden", "visible"]);
   });
 });
 

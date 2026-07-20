@@ -1,9 +1,10 @@
 import type { JSX } from "react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { Locale } from "@/i18n";
 import { LOCALES } from "@/i18n";
 import { useSettings } from "@/settings/useSettings";
 import type { ThemePreference } from "@/settings/settingsStore";
+import { ToggleSwitch } from "./ToggleSwitch";
 import styles from "./SettingsDialog.module.css";
 
 export interface SettingsDialogProps {
@@ -29,12 +30,33 @@ const THEME_LABEL_KEY = {
   system: "settings.theme.system",
 } as const;
 
+type SettingsTab = "general" | "appearance";
+
+const TABS: readonly SettingsTab[] = ["general", "appearance"];
+
+const TAB_LABEL_KEY = {
+  general: "settings.tab.general",
+  appearance: "settings.tab.appearance",
+} as const;
+
 /**
- * Диалог настроек: выбор языка (RU/EN) и темы (light/dark/system). Кастомный
+ * Диалог настроек: вкладки General (язык) и Appearance (тема). Кастомный
  * overlay; изменения применяются сразу (через контекст настроек) и персистятся.
+ * Табы — задел на будущее (в диалоге со временем появится больше секций).
  */
 export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
-  const { locale, theme, t, setLocale, setTheme } = useSettings();
+  const {
+    locale,
+    theme,
+    showHidden,
+    foldersFirst,
+    t,
+    setLocale,
+    setTheme,
+    setShowHidden,
+    setFoldersFirst,
+  } = useSettings();
+  const [activeTab, setActiveTab] = useState<SettingsTab>("general");
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -58,41 +80,81 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
       >
         <h2 className={styles.title}>{t("settings.title")}</h2>
 
-        <section className={styles.section}>
-          <h3 className={styles.sectionTitle}>{t("settings.language")}</h3>
-          <div className={styles.options} role="group" aria-label={t("settings.language")}>
-            {LOCALES.map((option: Locale) => (
-              <button
-                key={option}
-                type="button"
-                className={cx(styles.option, option === locale && styles.optionActive)}
-                aria-pressed={option === locale}
-                data-testid={`settings-locale-${option}`}
-                onClick={() => setLocale(option)}
-              >
-                {t(LOCALE_LABEL_KEY[option])}
-              </button>
-            ))}
-          </div>
-        </section>
+        <div className={styles.tabs} role="tablist" aria-label={t("settings.title")}>
+          {TABS.map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              aria-selected={tab === activeTab}
+              className={cx(styles.tab, tab === activeTab && styles.tabActive)}
+              data-testid={`settings-tab-${tab}`}
+              onClick={() => setActiveTab(tab)}
+            >
+              {t(TAB_LABEL_KEY[tab])}
+            </button>
+          ))}
+        </div>
 
-        <section className={styles.section}>
-          <h3 className={styles.sectionTitle}>{t("settings.theme")}</h3>
-          <div className={styles.options} role="group" aria-label={t("settings.theme")}>
-            {THEMES.map((option) => (
-              <button
-                key={option}
-                type="button"
-                className={cx(styles.option, option === theme && styles.optionActive)}
-                aria-pressed={option === theme}
-                data-testid={`settings-theme-${option}`}
-                onClick={() => setTheme(option)}
-              >
-                {t(THEME_LABEL_KEY[option])}
-              </button>
-            ))}
-          </div>
-        </section>
+        <div className={styles.tabPanel} role="tabpanel">
+          {activeTab === "general" && (
+            <>
+              <section className={styles.section}>
+                <h3 className={styles.sectionTitle}>{t("settings.language")}</h3>
+                <select
+                  className={styles.select}
+                  aria-label={t("settings.language")}
+                  data-testid="settings-locale-select"
+                  value={locale}
+                  onChange={(e) => setLocale(e.target.value as Locale)}
+                >
+                  {LOCALES.map((option: Locale) => (
+                    <option key={option} value={option}>
+                      {t(LOCALE_LABEL_KEY[option])}
+                    </option>
+                  ))}
+                </select>
+              </section>
+
+              <section className={styles.section}>
+                <div className={styles.toggles}>
+                  <ToggleSwitch
+                    checked={showHidden}
+                    onChange={setShowHidden}
+                    label={t("settings.showHidden")}
+                    testId="settings-show-hidden"
+                  />
+                  <ToggleSwitch
+                    checked={foldersFirst}
+                    onChange={setFoldersFirst}
+                    label={t("settings.foldersFirst")}
+                    testId="settings-folders-first"
+                  />
+                </div>
+              </section>
+            </>
+          )}
+
+          {activeTab === "appearance" && (
+            <section className={styles.section}>
+              <h3 className={styles.sectionTitle}>{t("settings.theme")}</h3>
+              <div className={styles.options} role="group" aria-label={t("settings.theme")}>
+                {THEMES.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    className={cx(styles.option, option === theme && styles.optionActive)}
+                    aria-pressed={option === theme}
+                    data-testid={`settings-theme-${option}`}
+                    onClick={() => setTheme(option)}
+                  >
+                    {t(THEME_LABEL_KEY[option])}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
 
         <div className={styles.actions}>
           <button

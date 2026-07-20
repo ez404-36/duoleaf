@@ -10,7 +10,7 @@ import type { FileEntry } from "@/types/sftp";
 import type { PanelController } from "@/hooks/usePanel";
 import type { DragEntry, DragPayload } from "@/lib/dragPayload";
 import { DRAG_MIME, decodeDragPayload, encodeDragPayload } from "@/lib/dragPayload";
-import { joinPath } from "@/lib/fsPath";
+import { isRoot, joinPath } from "@/lib/fsPath";
 import { usePanelColumns } from "@/hooks/usePanelColumns";
 import { useColumnResize } from "@/hooks/useColumnResize";
 import type { ColumnKey } from "@/lib/columns";
@@ -38,6 +38,8 @@ import type { ContextMenuItem } from "./ContextMenu";
 import { DiskSelector } from "./DiskSelector";
 import type { MountPoint } from "@/services/fs";
 import { FileTypeIcon } from "./fileIcon";
+import FolderIcon from "@/assets/icons/folder.svg?react";
+import iconStyles from "./fileIcon.module.css";
 import styles from "./FilePanel.module.css";
 
 /** Объединяет CSS-классы, отбрасывая пустые/undefined. */
@@ -133,6 +135,9 @@ const COLUMN_LABEL: Record<ColumnKey, MessageKey> = {
   perms: "column.perms",
   mtime: "column.mtime",
 };
+
+/** Имя строки «Вверх» (`..`) — переход в родительскую директорию. */
+const UP_NAME = "..";
 
 /**
  * Значение ячейки строки для заданной колонки. Для колонки «Размер» у
@@ -535,30 +540,36 @@ export function FilePanel({
 
       {panel.loading && panel.entries.length === 0 ? (
         <div className={styles.loading}>{t("viewer.loading")}</div>
-      ) : panel.sortedEntries.length === 0 && panel.error === null ? (
-        <div className={styles.empty}>{t("panel.empty")}</div>
       ) : viewMode === "tree" ? (
-        <FileTree
-          rootEntries={panel.sortedEntries}
-          rootPath={panel.path}
-          sort={panel.sort}
-          tree={tree}
-          cursor={panel.cursor}
-          selected={panel.selected}
-          {...(cutNames !== undefined ? { cutNames } : {})}
-          handlers={rowHandlers}
-          idSuffix={idSuffix ?? panel.source.kind}
-        />
+        panel.sortedEntries.length === 0 && panel.error === null ? (
+          <div className={styles.empty}>{t("panel.empty")}</div>
+        ) : (
+          <FileTree
+            rootEntries={panel.sortedEntries}
+            rootPath={panel.path}
+            sort={panel.sort}
+            tree={tree}
+            cursor={panel.cursor}
+            selected={panel.selected}
+            {...(cutNames !== undefined ? { cutNames } : {})}
+            handlers={rowHandlers}
+            idSuffix={idSuffix ?? panel.source.kind}
+          />
+        )
       ) : viewMode === "tilesSmall" || viewMode === "tilesLarge" ? (
-        <FileTiles
-          entries={panel.sortedEntries}
-          cursor={panel.cursor}
-          selected={panel.selected}
-          {...(cutNames !== undefined ? { cutNames } : {})}
-          size={viewMode === "tilesLarge" ? "large" : "small"}
-          handlers={rowHandlers}
-          idSuffix={idSuffix ?? panel.source.kind}
-        />
+        panel.sortedEntries.length === 0 && panel.error === null ? (
+          <div className={styles.empty}>{t("panel.empty")}</div>
+        ) : (
+          <FileTiles
+            entries={panel.sortedEntries}
+            cursor={panel.cursor}
+            selected={panel.selected}
+            {...(cutNames !== undefined ? { cutNames } : {})}
+            size={viewMode === "tilesLarge" ? "large" : "small"}
+            handlers={rowHandlers}
+            idSuffix={idSuffix ?? panel.source.kind}
+          />
+        )
       ) : (
         <ul
           ref={listRef}
@@ -578,6 +589,38 @@ export function FilePanel({
           onContextMenu={hasBackgroundMenu ? onBackgroundContextMenu : undefined}
           onClick={onEmptyClick}
         >
+          {!isRoot(panel.path) && (
+            <li
+              className={styles.row}
+              style={gridStyle}
+              data-testid={`panel-row-${UP_NAME}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                activate();
+                void panel.navigateUp();
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                void panel.navigateUp();
+              }}
+            >
+              {cols.map((col) =>
+                col === "name" ? (
+                  <span key={col} className={styles.nameCell}>
+                    <span className={iconStyles.icon} aria-hidden="true">
+                      <FolderIcon />
+                    </span>
+                    <span className={cx(styles.name, styles.dirName)}>{UP_NAME}</span>
+                  </span>
+                ) : (
+                  <span key={col} className={styles.mono} />
+                ),
+              )}
+            </li>
+          )}
+          {panel.sortedEntries.length === 0 && panel.error === null && (
+            <li className={styles.empty}>{t("panel.empty")}</li>
+          )}
           {panel.sortedEntries.map((entry) => {
             const isDir = entry.kind === "directory";
             const isDropDir = dndEnabled && isDir;

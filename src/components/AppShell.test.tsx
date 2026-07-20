@@ -8,6 +8,17 @@ import { renderWithProviders } from "@/test/renderWithProviders";
 
 function makeDeps(): DualPanelDeps {
   const empty: FileEntry[] = [];
+  const entry: FileEntry = {
+    name: "x",
+    kind: "file",
+    size: null,
+    uid: null,
+    gid: null,
+    permissions: null,
+    atime: null,
+    mtime: null,
+    birthtime: null,
+  };
   return {
     loadDir: vi.fn(() => Promise.resolve(empty)),
     viewFile: vi.fn(() => Promise.reject(new Error("no"))),
@@ -18,6 +29,7 @@ function makeDeps(): DualPanelDeps {
     copyEntries: vi.fn(() => Promise.resolve()),
     setAttrs: vi.fn(() => Promise.resolve()),
     readLink: vi.fn(() => Promise.resolve("/target")),
+    statPath: vi.fn(() => Promise.resolve(entry)),
     promptName: vi.fn(() => Promise.resolve(null)),
     confirm: vi.fn(() => Promise.resolve(false)),
   };

@@ -5,34 +5,71 @@ import { SettingsDialog } from "./SettingsDialog";
 import { renderWithProviders } from "@/test/renderWithProviders";
 
 describe("SettingsDialog", () => {
-  it("рендерит заголовок и опции языка/темы (RU)", () => {
+  it("рендерит заголовок, вкладки и селектор языка (RU) на вкладке General", () => {
     renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
     expect(screen.getByTestId("settings-dialog")).toHaveTextContent("Настройки");
-    expect(screen.getByTestId("settings-locale-ru")).toHaveTextContent("Русский");
-    expect(screen.getByTestId("settings-locale-en")).toHaveTextContent("English");
+    expect(screen.getByTestId("settings-tab-general")).toHaveTextContent("Общие");
+    expect(screen.getByTestId("settings-tab-appearance")).toHaveTextContent("Оформление");
+    expect(screen.getByTestId("settings-locale-select")).toHaveValue("ru");
+    expect(screen.getByTestId("settings-locale-select")).toHaveTextContent("Русский");
+    expect(screen.getByTestId("settings-locale-select")).toHaveTextContent("English");
+  });
+
+  it("вкладка Appearance показывает опции темы", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
+    await user.click(screen.getByTestId("settings-tab-appearance"));
     expect(screen.getByTestId("settings-theme-light")).toHaveTextContent("Светлая");
     expect(screen.getByTestId("settings-theme-dark")).toHaveTextContent("Тёмная");
     expect(screen.getByTestId("settings-theme-system")).toHaveTextContent("Как в системе");
+    expect(screen.getByTestId("settings-tab-appearance")).toHaveAttribute("aria-selected", "true");
   });
 
-  it("активная локаль отмечена aria-pressed", () => {
+  it("General: показывает переключатели скрытых файлов и порядка папок", () => {
     renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
-    expect(screen.getByTestId("settings-locale-ru")).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("settings-locale-en")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("settings-show-hidden")).toHaveTextContent(
+      "Отображать скрытые папки и файлы",
+    );
+    expect(screen.getByTestId("settings-folders-first")).toHaveTextContent("Папки всегда сверху");
+    expect(screen.getByTestId("settings-show-hidden-input")).not.toBeChecked();
+    expect(screen.getByTestId("settings-folders-first-input")).toBeChecked();
   });
 
-  it("переключение языка перерисовывает интерфейс на EN", async () => {
+  it("переключатель скрытых файлов вызывает setShowHidden", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru", showHidden: false });
+    await user.click(screen.getByTestId("settings-show-hidden-input"));
+    expect(screen.getByTestId("settings-show-hidden-input")).toBeChecked();
+  });
+
+  it("переключатель порядка папок вызывает setFoldersFirst", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsDialog onClose={vi.fn()} />, {
+      locale: "ru",
+      foldersFirst: true,
+    });
+    await user.click(screen.getByTestId("settings-folders-first-input"));
+    expect(screen.getByTestId("settings-folders-first-input")).not.toBeChecked();
+  });
+
+  it("селектор языка отражает текущую локаль", () => {
+    renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
+    expect(screen.getByTestId("settings-locale-select")).toHaveValue("ru");
+  });
+
+  it("переключение языка через select перерисовывает интерфейс на EN", async () => {
     const user = userEvent.setup();
     renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
-    await user.click(screen.getByTestId("settings-locale-en"));
+    await user.selectOptions(screen.getByTestId("settings-locale-select"), "en");
     expect(screen.getByTestId("settings-dialog")).toHaveTextContent("Settings");
-    expect(screen.getByTestId("settings-theme-light")).toHaveTextContent("Light");
-    expect(screen.getByTestId("settings-locale-en")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("settings-tab-appearance")).toHaveTextContent("Appearance");
+    expect(screen.getByTestId("settings-locale-select")).toHaveValue("en");
   });
 
   it("переключение темы обновляет data-theme и активную кнопку", async () => {
     const user = userEvent.setup();
     renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { theme: "light" });
+    await user.click(screen.getByTestId("settings-tab-appearance"));
     await user.click(screen.getByTestId("settings-theme-dark"));
     expect(screen.getByTestId("settings-theme-dark")).toHaveAttribute("aria-pressed", "true");
     await waitFor(() =>

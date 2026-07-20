@@ -19,6 +19,10 @@ export interface ProviderOptions {
   readonly theme?: ThemePreference;
   /** Начальный режим отображения записей (по умолчанию — плоский список). */
   readonly viewMode?: ViewMode;
+  /** Начальный показ скрытых файлов (по умолчанию — выключен). */
+  readonly showHidden?: boolean;
+  /** Начальная группировка папок выше файлов (по умолчанию — включена). */
+  readonly foldersFirst?: boolean;
 }
 
 /** Оборачивает `ui` в провайдеры настроек и toast для теста. */
@@ -26,10 +30,23 @@ export function renderWithProviders(
   ui: ReactElement,
   options?: ProviderOptions & Omit<RenderOptions, "wrapper">,
 ): RenderResult {
-  const { locale = "ru", theme = "light", viewMode = "list", ...renderOptions } = options ?? {};
+  const {
+    locale = "ru",
+    theme = "light",
+    viewMode = "list",
+    showHidden = false,
+    foldersFirst = true,
+    ...renderOptions
+  } = options ?? {};
   function Wrapper({ children }: { children: ReactNode }): ReactElement {
     return (
-      <SettingsProvider initialLocale={locale} initialTheme={theme} initialViewMode={viewMode}>
+      <SettingsProvider
+        initialLocale={locale}
+        initialTheme={theme}
+        initialViewMode={viewMode}
+        initialShowHidden={showHidden}
+        initialFoldersFirst={foldersFirst}
+      >
         <ToastProvider>{children}</ToastProvider>
       </SettingsProvider>
     );

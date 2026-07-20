@@ -7,6 +7,7 @@ import NewFolderIcon from "@/assets/icons/new-folder.svg?react";
 import CopyIcon from "@/assets/icons/copy.svg?react";
 import RenameIcon from "@/assets/icons/rename.svg?react";
 import TrashIcon from "@/assets/icons/trash.svg?react";
+import SearchIcon from "@/assets/icons/search.svg?react";
 import { Tooltip } from "./Tooltip";
 import styles from "./PanelActionsBar.module.css";
 
@@ -30,6 +31,8 @@ export interface PanelActions {
   readonly onRename: () => void;
   /** Удалить цель этой панели безвозвратно. */
   readonly onDelete: () => void;
+  /** Открыть диалог поиска с корнем — текущей директорией этой панели. */
+  readonly onSearch: () => void;
   /** Есть ли цель (выделение/курсор) — гейт для copy/rename/delete. */
   readonly hasTarget: boolean;
 }
@@ -61,6 +64,7 @@ export function PanelActionsBar({ actions }: PanelActionsBarProps): JSX.Element 
     onCopy,
     onRename,
     onDelete,
+    onSearch,
     hasTarget,
   } = actions;
 
@@ -122,6 +126,20 @@ export function PanelActionsBar({ actions }: PanelActionsBarProps): JSX.Element 
           }}
         >
           <NewFolderIcon aria-hidden="true" />
+        </button>
+      </Tooltip>
+      <Tooltip label={t("actions.search")}>
+        <button
+          type="button"
+          className={styles.button}
+          aria-label={t("actions.search")}
+          data-testid="action-search"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSearch();
+          }}
+        >
+          <SearchIcon aria-hidden="true" />
         </button>
       </Tooltip>
       <Tooltip label={t("actions.copy")}>

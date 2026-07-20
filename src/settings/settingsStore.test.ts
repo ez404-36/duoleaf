@@ -3,7 +3,9 @@ import {
   defaultLocale,
   loadSettings,
   resolveTheme,
+  saveFoldersFirst,
   saveLocale,
+  saveShowHidden,
   saveTheme,
   saveViewMode,
 } from "./settingsStore";
@@ -77,11 +79,15 @@ describe("loadSettings", () => {
       locale: "en",
       theme: "system",
       viewMode: "list",
+      showHidden: false,
+      foldersFirst: true,
     });
     expect(loadSettings(storage, "ru-RU")).toEqual({
       locale: "ru",
       theme: "system",
       viewMode: "list",
+      showHidden: false,
+      foldersFirst: true,
     });
   });
 
@@ -89,10 +95,14 @@ describe("loadSettings", () => {
     saveLocale(storage, "en");
     saveTheme(storage, "dark");
     saveViewMode(storage, "tree");
+    saveShowHidden(storage, true);
+    saveFoldersFirst(storage, false);
     expect(loadSettings(storage, "ru-RU")).toEqual({
       locale: "en",
       theme: "dark",
       viewMode: "tree",
+      showHidden: true,
+      foldersFirst: false,
     });
   });
 
@@ -100,10 +110,14 @@ describe("loadSettings", () => {
     storage.setItem("duoleaf.locale", "xx");
     storage.setItem("duoleaf.theme", "neon");
     storage.setItem("duoleaf.viewMode", "grid");
+    storage.setItem("duoleaf.showHidden", "yes");
+    storage.setItem("duoleaf.foldersFirst", "nope");
     expect(loadSettings(storage, "ru-RU")).toEqual({
       locale: "ru",
       theme: "system",
       viewMode: "list",
+      showHidden: false,
+      foldersFirst: true,
     });
   });
 
@@ -112,6 +126,8 @@ describe("loadSettings", () => {
       locale: "ru",
       theme: "system",
       viewMode: "list",
+      showHidden: false,
+      foldersFirst: true,
     });
   });
 
@@ -121,24 +137,32 @@ describe("loadSettings", () => {
       locale: "en",
       theme: "system",
       viewMode: "list",
+      showHidden: false,
+      foldersFirst: true,
     });
   });
 });
 
-describe("saveLocale / saveTheme / saveViewMode", () => {
+describe("saveLocale / saveTheme / saveViewMode / saveShowHidden / saveFoldersFirst", () => {
   it("персистят значения", () => {
     saveLocale(storage, "ru");
     saveTheme(storage, "light");
     saveViewMode(storage, "tilesLarge");
+    saveShowHidden(storage, true);
+    saveFoldersFirst(storage, false);
     expect(storage.getItem("duoleaf.locale")).toBe("ru");
     expect(storage.getItem("duoleaf.theme")).toBe("light");
     expect(storage.getItem("duoleaf.viewMode")).toBe("tilesLarge");
+    expect(storage.getItem("duoleaf.showHidden")).toBe("true");
+    expect(storage.getItem("duoleaf.foldersFirst")).toBe("false");
   });
 
   it("не бросают при undefined-хранилище", () => {
     expect(() => saveLocale(undefined, "ru")).not.toThrow();
     expect(() => saveTheme(undefined, "dark")).not.toThrow();
     expect(() => saveViewMode(undefined, "tree")).not.toThrow();
+    expect(() => saveShowHidden(undefined, true)).not.toThrow();
+    expect(() => saveFoldersFirst(undefined, false)).not.toThrow();
   });
 
   it("не бросают, если запись недоступна", () => {
@@ -146,6 +170,8 @@ describe("saveLocale / saveTheme / saveViewMode", () => {
     expect(() => saveLocale(throwing, "ru")).not.toThrow();
     expect(() => saveTheme(throwing, "dark")).not.toThrow();
     expect(() => saveViewMode(throwing, "tree")).not.toThrow();
+    expect(() => saveShowHidden(throwing, true)).not.toThrow();
+    expect(() => saveFoldersFirst(throwing, false)).not.toThrow();
   });
 });
 

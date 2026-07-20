@@ -13,6 +13,7 @@ const query: SearchQuery = {
   root: "/home",
   pattern: "*.rs",
   caseSensitive: false,
+  mode: "glob",
   maxDepth: 10,
   maxResults: 100,
 };

@@ -68,6 +68,7 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
     copyEntries,
     setAttrs: (source, path, change) => fs.setAttrs(source, path, change),
     readLink: (source, path) => fs.readLink(source, path),
+    statPath: (source, path) => fs.statPath(source, path),
     countEntries: (source, path) => fs.countEntries(source, path),
     diskUsage: (source, path) => fs.diskUsage(source, path),
     listDisks: () => fs.localDisks(),

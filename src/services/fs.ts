@@ -115,6 +115,22 @@ export async function readLink(source: PanelSource, path: string): Promise<strin
   return result;
 }
 
+/**
+ * Метаданные одной записи без следования по симлинку (lstat) — нужно для
+ * диалога свойств, открытого не из листинга панели (напр. по результату
+ * поиска), где нет уже готового `FileEntry` из обычного обхода директории.
+ */
+export async function statPath(source: PanelSource, path: string): Promise<FileEntry> {
+  const result =
+    source.kind === "local"
+      ? await invoke("fs_local_lstat", { path })
+      : await invoke("fs_remote_lstat", { alias: source.alias, path });
+  if (!isFileEntry(result)) {
+    throw new Error("lstat вернул данные неожиданного формата");
+  }
+  return result;
+}
+
 /** Просмотр локального файла (F3). */
 export async function viewLocalFile(path: string): Promise<ViewContent> {
   const result = await invoke("fs_local_view", { path });

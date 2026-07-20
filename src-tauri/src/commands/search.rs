@@ -248,4 +248,11 @@ mod tests {
             SearchSource::Local => panic!("ожидался remote"),
         }
     }
+
+    #[test]
+    fn search_query_deserializes_regex_mode_from_frontend_payload() {
+        let json = r#"{"root":"/","pattern":"^lib.*\\.rs$","caseSensitive":true,"mode":"regex"}"#;
+        let query: crate::core::search::SearchQuery = serde_json::from_str(json).unwrap();
+        assert_eq!(query.mode, crate::core::search::MatchMode::Regex);
+    }
 }

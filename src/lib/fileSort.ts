@@ -1,6 +1,7 @@
 /**
  * Чистые утилиты сортировки и форматирования записей ФС для панелей.
- * Директории всегда группируются выше файлов.
+ * Директории группируются выше файлов, если не отключено настройкой
+ * `foldersFirst`.
  */
 import type { FileEntry } from "@/types/sftp";
 
@@ -14,7 +15,10 @@ export interface SortState {
   readonly dir: SortDir;
 }
 
-function dirRank(entry: FileEntry): number {
+function dirRank(entry: FileEntry, foldersFirst: boolean): number {
+  if (!foldersFirst) {
+    return 0;
+  }
   return entry.kind === "directory" ? 0 : 1;
 }
 
@@ -34,13 +38,18 @@ function compareByKey(a: FileEntry, b: FileEntry, key: SortKey): number {
 }
 
 /**
- * Сортирует записи: сначала директории, затем по выбранному ключу и
- * направлению. Возвращает новый массив (не мутирует вход).
+ * Сортирует записи по выбранному ключу и направлению. Если `foldersFirst`
+ * (по умолчанию `true`), директории группируются выше файлов независимо от
+ * ключа/направления. Возвращает новый массив (не мутирует вход).
  */
-export function sortEntries(entries: readonly FileEntry[], sort: SortState): FileEntry[] {
+export function sortEntries(
+  entries: readonly FileEntry[],
+  sort: SortState,
+  foldersFirst = true,
+): FileEntry[] {
   const copy = [...entries];
   copy.sort((a, b) => {
-    const dirDiff = dirRank(a) - dirRank(b);
+    const dirDiff = dirRank(a, foldersFirst) - dirRank(b, foldersFirst);
     if (dirDiff !== 0) {
       return dirDiff;
     }
@@ -64,6 +73,18 @@ export function filterEntries(entries: readonly FileEntry[], query: string): Fil
     return [...entries];
   }
   return entries.filter((e) => e.name.toLocaleLowerCase().includes(needle));
+}
+
+/**
+ * Отфильтровывает скрытые записи (имя начинается с `.`, кроме служебных `.`/
+ * `..`, которые backend не отдаёт в листинге). Если `showHidden` — возвращает
+ * исходный массив без изменений (тот же порядок).
+ */
+export function filterHidden(entries: readonly FileEntry[], showHidden: boolean): FileEntry[] {
+  if (showHidden) {
+    return [...entries];
+  }
+  return entries.filter((e) => !e.name.startsWith("."));
 }
 
 /** Переключает направление сортировки для того же ключа или задаёт новый ключ (asc). */

@@ -38,6 +38,9 @@ function makeDeps(overrides?: Partial<DualPanelDeps>): DualPanelDeps {
     copyEntries: vi.fn(() => Promise.resolve()),
     setAttrs: vi.fn(() => Promise.resolve()),
     readLink: vi.fn(() => Promise.resolve("/target")),
+    statPath: vi.fn((_source: PanelSource, path: string) =>
+      Promise.resolve(file(path.split("/").pop() ?? path)),
+    ),
     promptName: vi.fn(() => Promise.resolve("newdir")),
     confirm: vi.fn(() => Promise.resolve(true)),
     ...overrides,
@@ -475,7 +478,7 @@ describe("DualPanelManager", () => {
     await waitFor(() => expect(deps.loadDir).toHaveBeenCalled());
   });
 
-  it("клик по результату поиска навигирует в директорию найденного файла", async () => {
+  it("двойной клик по результату поиска навигирует в директорию найденного файла", async () => {
     const user = userEvent.setup();
     // Мокаем listen так, чтобы захватить обработчик search://hit по имени
     // события; id генерируется сервисом — эмитим на тот же id из invoke.
@@ -509,10 +512,47 @@ describe("DualPanelManager", () => {
     });
     const hitButton = await screen.findByTestId("search-hit-found.txt");
     (deps.loadDir as ReturnType<typeof vi.fn>).mockClear();
-    await user.click(hitButton);
+    await user.dblClick(hitButton);
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "local" }, "/deep"),
     );
+  });
+
+  it("ПКМ по результату поиска и «Свойства» открывает PropertiesDialog", async () => {
+    const user = userEvent.setup();
+    const listeners: Record<string, (e: { payload: unknown }) => void> = {};
+    vi.mocked(listen).mockImplementation(((event: string, handler: (e: { payload: unknown }) => void) => {
+      listeners[event] = handler;
+      return Promise.resolve(() => {});
+    }) as unknown as typeof listen);
+    let searchId = "";
+    vi.mocked(invoke).mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "bookmarks_list") {
+        return Promise.resolve([]);
+      }
+      if (cmd === "search_start") {
+        searchId = (args as { id: string }).id;
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const deps = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    await user.keyboard("{Alt>}{F7}{/Alt}");
+    await screen.findByTestId("search-dialog");
+    await user.click(screen.getByTestId("search-run"));
+    await waitFor(() => expect(searchId).not.toBe(""));
+
+    listeners["search://hit"]?.({
+      payload: { id: searchId, hits: [{ path: "/deep/found.txt", name: "found.txt", isDir: false }] },
+    });
+    const hitButton = await screen.findByTestId("search-hit-found.txt");
+    fireEvent.contextMenu(hitButton);
+    await user.click(await screen.findByTestId("context-menu-properties"));
+
+    expect(await screen.findByTestId("properties-dialog")).toBeInTheDocument();
+    await waitFor(() => expect(deps.statPath).toHaveBeenCalledWith({ kind: "local" }, "/deep/found.txt"));
   });
 
   it("Alt+F7 открывает диалог поиска", async () => {

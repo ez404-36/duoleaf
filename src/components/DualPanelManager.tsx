@@ -100,6 +100,12 @@ export interface DualPanelDeps {
   /** Читает цель симлинка. */
   readonly readLink: (source: PanelSource, path: string) => Promise<string>;
   /**
+   * Метаданные одной записи (lstat, без следования по симлинку) — нужно для
+   * диалога свойств, открытого без уже готового `FileEntry` из листинга
+   * панели (напр. по результату поиска в {@link SearchDialog}).
+   */
+  readonly statPath: (source: PanelSource, path: string) => Promise<FileEntry>;
+  /**
    * Запрос имени у пользователя. Необязателен: если не задан, менеджер
    * использует встроенный кастомный {@link PromptDialog} (Promise-мост).
    * Оставлен в интерфейсе для DI-тестов, которым удобнее подменить провайдер.
@@ -817,6 +823,30 @@ export function DualPanelManager({
     [activePanel],
   );
 
+  // Открывает диалог свойств для записи — результата поиска (пункт «Свойства»
+  // контекстного меню SearchDialog). В отличие от openPropertiesFor (панель),
+  // для хита нет готового FileEntry из листинга — читаем метаданные точечно
+  // через lstat (без следования по симлинку, как в панели).
+  const openPropertiesForHit = useCallback(
+    async (hit: SearchHit): Promise<void> => {
+      const source = activePanel.source;
+      const entry = await deps.statPath(source, hit.path).catch((e: unknown) => {
+        reportError(e);
+        return null;
+      });
+      if (entry === null) {
+        return;
+      }
+      let symlinkTarget: string | null = null;
+      if (entry.kind === "symlink") {
+        symlinkTarget = await deps.readLink(source, hit.path).catch(() => null);
+      }
+      setPropsState({ entry, path: hit.path, source, symlinkTarget });
+      setSearchOpen(false);
+    },
+    [activePanel, deps, reportError],
+  );
+
   const runArchive = useCallback(() => {
     const entries = targetsOf();
     if (entries.length === 0) {
@@ -1423,6 +1453,7 @@ export function DualPanelManager({
           source={activePanel.source}
           root={activePanel.path}
           onOpenHit={openSearchHit}
+          onShowProperties={(hit) => void openPropertiesForHit(hit)}
           onClose={() => setSearchOpen(false)}
         />
       )}

@@ -16,6 +16,7 @@ function makeActions(over?: Partial<PanelActions>): PanelActions {
     onCopy: vi.fn(),
     onRename: vi.fn(),
     onDelete: vi.fn(),
+    onSearch: vi.fn(),
     hasTarget: true,
     ...over,
   };
@@ -30,6 +31,7 @@ describe("PanelActionsBar", () => {
     await user.click(screen.getByTestId("action-forward"));
     await user.click(screen.getByTestId("action-reload"));
     await user.click(screen.getByTestId("action-mkdir"));
+    await user.click(screen.getByTestId("action-search"));
     await user.click(screen.getByTestId("action-copy"));
     await user.click(screen.getByTestId("action-rename"));
     await user.click(screen.getByTestId("action-delete"));
@@ -37,6 +39,7 @@ describe("PanelActionsBar", () => {
     expect(actions.onForward).toHaveBeenCalledTimes(1);
     expect(actions.onReload).toHaveBeenCalledTimes(1);
     expect(actions.onMkdir).toHaveBeenCalledTimes(1);
+    expect(actions.onSearch).toHaveBeenCalledTimes(1);
     expect(actions.onCopy).toHaveBeenCalledTimes(1);
     expect(actions.onRename).toHaveBeenCalledTimes(1);
     expect(actions.onDelete).toHaveBeenCalledTimes(1);
@@ -69,6 +72,7 @@ describe("PanelActionsBar", () => {
     expect(screen.getByTestId("action-forward")).toHaveAccessibleName("Вперёд");
     expect(screen.getByTestId("action-reload")).toHaveAccessibleName("Обновить");
     expect(screen.getByTestId("action-mkdir")).toHaveAccessibleName("Новая папка");
+    expect(screen.getByTestId("action-search")).toHaveAccessibleName("Поиск в этой папке");
     expect(screen.getByTestId("action-rename")).toHaveAccessibleName("Переименовать");
     expect(screen.getByTestId("action-delete")).toHaveAccessibleName("Удалить безвозвратно");
   });

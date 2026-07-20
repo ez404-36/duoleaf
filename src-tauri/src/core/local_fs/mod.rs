@@ -223,6 +223,23 @@ pub fn stat(path: &Path) -> Result<FileEntry, LocalFsError> {
     Ok(entry_from_metadata(name, &meta, &file_type))
 }
 
+/// Метаданные одной записи без следования по симлинку (тип — самого
+/// симлинка, как в `list_dir`) — нужно для диалога свойств, вызванного не из
+/// листинга панели (напр. по результату поиска), чтобы симлинк отображался
+/// как симлинк, а не как его цель.
+///
+/// # Errors
+/// [`LocalFsError`] при сбое.
+pub fn lstat(path: &Path) -> Result<FileEntry, LocalFsError> {
+    let meta = fs::symlink_metadata(path)?;
+    let file_type = meta.file_type();
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map_or_else(|| path.to_string_lossy().into_owned(), ToString::to_string);
+    Ok(entry_from_metadata(name, &meta, &file_type))
+}
+
 /// Создаёт директорию (и родителей).
 ///
 /// # Errors
@@ -551,6 +568,30 @@ mod tests {
         assert_eq!(entry.name, "s.txt");
         assert_eq!(entry.size, Some(5));
         assert_eq!(entry.kind, FileKind::File);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lstat_reports_symlink_itself_not_target() {
+        use std::os::unix::fs::symlink;
+        let td = TempDir::new("lstat");
+        let target = td.path.join("target.txt");
+        write_file(&target, b"hello");
+        let link = td.path.join("link.txt");
+        symlink(&target, &link).unwrap();
+
+        // `stat` следует по симлинку — тип цели (File).
+        assert_eq!(stat(&link).unwrap().kind, FileKind::File);
+        // `lstat` — тип самого симлинка.
+        let entry = lstat(&link).unwrap();
+        assert_eq!(entry.name, "link.txt");
+        assert_eq!(entry.kind, FileKind::Symlink);
+    }
+
+    #[test]
+    fn lstat_missing_errors() {
+        let td = TempDir::new("lstat-missing");
+        assert!(lstat(&td.path.join("nope")).is_err());
     }
 
     #[test]

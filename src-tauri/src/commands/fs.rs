@@ -53,6 +53,13 @@ pub fn fs_local_list(path: String) -> Result<Vec<FileEntry>, String> {
     local_fs::list_dir(&PathBuf::from(path)).map_err(|e| e.to_string())
 }
 
+/// Метаданные одной локальной записи без следования по симлинку (для диалога
+/// свойств, открытого не из листинга панели — напр. по результату поиска).
+#[tauri::command]
+pub fn fs_local_lstat(path: String) -> Result<FileEntry, String> {
+    local_fs::lstat(&PathBuf::from(path)).map_err(|e| e.to_string())
+}
+
 /// Считает количество записей в локальной директории (для колонки «Размер»
 /// у директорий в UI). Вызывается лениво, по требованию для видимой строки —
 /// не при обычном листинге.
@@ -179,6 +186,24 @@ pub async fn fs_remote_list(
         .await
         .map_err(|e| e.to_string())?;
     session.sftp().list_dir(&path).await.map_err(|e| e.to_string())
+}
+
+/// Метаданные одной remote-записи без следования по симлинку (для диалога
+/// свойств, открытого не из листинга панели — напр. по результату поиска).
+/// Требует уже открытой сессии (после `fs_remote_list`/`search_start`),
+/// аналогично `fs_remote_count_entries`.
+#[tauri::command]
+pub async fn fs_remote_lstat(
+    state: tauri::State<'_, AppState>,
+    alias: String,
+    path: String,
+) -> Result<FileEntry, String> {
+    let session = state
+        .manager
+        .get(&alias)
+        .await
+        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
+    session.sftp().lstat(&path).await.map_err(|e| e.to_string())
 }
 
 /// Домашняя директория remote-пользователя на хосте `alias` (стартовый путь
@@ -499,6 +524,22 @@ mod tests {
         fs_local_delete(sub.to_string_lossy().into_owned()).unwrap();
         let entries = fs_local_list(td.path.to_string_lossy().into_owned()).unwrap();
         assert!(!entries.iter().any(|e| e.name == "d"));
+    }
+
+    #[test]
+    fn local_lstat_returns_entry() {
+        let td = TempDir::new("lstat");
+        let f = td.path.join("f.txt");
+        std::fs::write(&f, b"hello").unwrap();
+        let entry = fs_local_lstat(f.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(entry.name, "f.txt");
+        assert_eq!(entry.size, Some(5));
+    }
+
+    #[test]
+    fn local_lstat_missing_errors() {
+        let err = fs_local_lstat("/nonexistent/duoleaf/xyz".into()).unwrap_err();
+        assert!(!err.is_empty());
     }
 
     #[test]

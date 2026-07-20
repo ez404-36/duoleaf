@@ -6,14 +6,28 @@ import { useSettings } from "./useSettings";
 
 /** Пробник, отображающий значения контекста и управляющий ими. */
 function Probe(): React.JSX.Element {
-  const { locale, theme, resolvedTheme, viewMode, t, setLocale, setTheme, setViewMode } =
-    useSettings();
+  const {
+    locale,
+    theme,
+    resolvedTheme,
+    viewMode,
+    showHidden,
+    foldersFirst,
+    t,
+    setLocale,
+    setTheme,
+    setViewMode,
+    setShowHidden,
+    setFoldersFirst,
+  } = useSettings();
   return (
     <div>
       <span data-testid="locale">{locale}</span>
       <span data-testid="theme">{theme}</span>
       <span data-testid="resolved">{resolvedTheme}</span>
       <span data-testid="view-mode">{viewMode}</span>
+      <span data-testid="show-hidden">{String(showHidden)}</span>
+      <span data-testid="folders-first">{String(foldersFirst)}</span>
       <span data-testid="translated">{t("app.status.ready")}</span>
       <button type="button" data-testid="to-en" onClick={() => setLocale("en")}>
         en
@@ -23,6 +37,20 @@ function Probe(): React.JSX.Element {
       </button>
       <button type="button" data-testid="to-tree" onClick={() => setViewMode("tree")}>
         tree
+      </button>
+      <button
+        type="button"
+        data-testid="toggle-show-hidden"
+        onClick={() => setShowHidden(!showHidden)}
+      >
+        toggle-show-hidden
+      </button>
+      <button
+        type="button"
+        data-testid="toggle-folders-first"
+        onClick={() => setFoldersFirst(!foldersFirst)}
+      >
+        toggle-folders-first
       </button>
     </div>
   );
@@ -97,6 +125,36 @@ describe("SettingsProvider", () => {
       </SettingsProvider>,
     );
     expect(screen.getByTestId("view-mode")).toHaveTextContent("tilesLarge");
+  });
+
+  it("предоставляет дефолты showHidden/foldersFirst и позволяет их менять", async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsProvider initialLocale="ru" initialTheme="light">
+        <Probe />
+      </SettingsProvider>,
+    );
+    expect(screen.getByTestId("show-hidden")).toHaveTextContent("false");
+    expect(screen.getByTestId("folders-first")).toHaveTextContent("true");
+    await user.click(screen.getByTestId("toggle-show-hidden"));
+    expect(screen.getByTestId("show-hidden")).toHaveTextContent("true");
+    await user.click(screen.getByTestId("toggle-folders-first"));
+    expect(screen.getByTestId("folders-first")).toHaveTextContent("false");
+  });
+
+  it("уважает initialShowHidden/initialFoldersFirst", () => {
+    render(
+      <SettingsProvider
+        initialLocale="ru"
+        initialTheme="light"
+        initialShowHidden={true}
+        initialFoldersFirst={false}
+      >
+        <Probe />
+      </SettingsProvider>,
+    );
+    expect(screen.getByTestId("show-hidden")).toHaveTextContent("true");
+    expect(screen.getByTestId("folders-first")).toHaveTextContent("false");
   });
 
   it("useSettings вне провайдера бросает", () => {

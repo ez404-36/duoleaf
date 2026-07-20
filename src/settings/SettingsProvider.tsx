@@ -6,7 +6,15 @@ import type { ViewMode } from "@/lib/viewMode";
 import { SettingsContext } from "./SettingsContext";
 import type { SettingsContextValue } from "./SettingsContext";
 import type { ThemePreference } from "./settingsStore";
-import { loadSettings, resolveTheme, saveLocale, saveTheme, saveViewMode } from "./settingsStore";
+import {
+  loadSettings,
+  resolveTheme,
+  saveFoldersFirst,
+  saveLocale,
+  saveShowHidden,
+  saveTheme,
+  saveViewMode,
+} from "./settingsStore";
 
 export interface SettingsProviderProps {
   readonly children: ReactNode;
@@ -16,6 +24,10 @@ export interface SettingsProviderProps {
   readonly initialTheme?: ThemePreference;
   /** Переопределение начального режима отображения (тесты). */
   readonly initialViewMode?: ViewMode;
+  /** Переопределение начального показа скрытых файлов (тесты). */
+  readonly initialShowHidden?: boolean;
+  /** Переопределение начальной группировки папок выше файлов (тесты). */
+  readonly initialFoldersFirst?: boolean;
 }
 
 /** Безопасно возвращает `localStorage` (или `undefined` вне браузера). */
@@ -45,6 +57,8 @@ export function SettingsProvider({
   initialLocale,
   initialTheme,
   initialViewMode,
+  initialShowHidden,
+  initialFoldersFirst,
 }: SettingsProviderProps): JSX.Element {
   const storage = getStorage();
 
@@ -67,6 +81,20 @@ export function SettingsProvider({
       return initialViewMode;
     }
     return loadSettings(storage, globalThis.navigator?.language).viewMode;
+  });
+
+  const [showHidden, setShowHiddenState] = useState<boolean>(() => {
+    if (initialShowHidden !== undefined) {
+      return initialShowHidden;
+    }
+    return loadSettings(storage, globalThis.navigator?.language).showHidden;
+  });
+
+  const [foldersFirst, setFoldersFirstState] = useState<boolean>(() => {
+    if (initialFoldersFirst !== undefined) {
+      return initialFoldersFirst;
+    }
+    return loadSettings(storage, globalThis.navigator?.language).foldersFirst;
   });
 
   const [prefersDark, setPrefersDark] = useState<boolean>(
@@ -123,14 +151,56 @@ export function SettingsProvider({
     [storage],
   );
 
+  const setShowHidden = useCallback(
+    (next: boolean) => {
+      setShowHiddenState(next);
+      saveShowHidden(storage, next);
+    },
+    [storage],
+  );
+
+  const setFoldersFirst = useCallback(
+    (next: boolean) => {
+      setFoldersFirstState(next);
+      saveFoldersFirst(storage, next);
+    },
+    [storage],
+  );
+
   const t = useCallback(
     (key: MessageKey, params?: TranslateParams) => translate(locale, key, params),
     [locale],
   );
 
   const value = useMemo<SettingsContextValue>(
-    () => ({ locale, theme, resolvedTheme, viewMode, t, setLocale, setTheme, setViewMode }),
-    [locale, theme, resolvedTheme, viewMode, t, setLocale, setTheme, setViewMode],
+    () => ({
+      locale,
+      theme,
+      resolvedTheme,
+      viewMode,
+      showHidden,
+      foldersFirst,
+      t,
+      setLocale,
+      setTheme,
+      setViewMode,
+      setShowHidden,
+      setFoldersFirst,
+    }),
+    [
+      locale,
+      theme,
+      resolvedTheme,
+      viewMode,
+      showHidden,
+      foldersFirst,
+      t,
+      setLocale,
+      setTheme,
+      setViewMode,
+      setShowHidden,
+      setFoldersFirst,
+    ],
   );
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;

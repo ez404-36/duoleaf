@@ -6,7 +6,7 @@ mod sshd_harness;
 use std::sync::{Arc, Mutex};
 
 use duoleaf_lib::core::search::listers::SftpLister;
-use duoleaf_lib::core::search::{search, SearchHit, SearchQuery};
+use duoleaf_lib::core::search::{search, MatchMode, SearchHit, SearchQuery};
 use duoleaf_lib::core::sftp_native::SftpClient;
 use duoleaf_lib::core::ssh_transport::{
     trust_all_policy, AuthConfig, AuthMethodKind, HostKeyVerifier, SshConnection,
@@ -56,6 +56,7 @@ async fn sftp_search_finds_matches_recursively() {
         root,
         pattern: "*.rs".into(),
         case_sensitive: false,
+        mode: MatchMode::Glob,
         max_depth: None,
         max_results: None,
     };
@@ -101,6 +102,7 @@ async fn sftp_search_respects_depth_and_limit() {
         root: root.clone(),
         pattern: "*.txt".into(),
         case_sensitive: false,
+        mode: MatchMode::Glob,
         max_depth: Some(1),
         max_results: None,
     };

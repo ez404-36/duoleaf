@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { PanelSource } from "@/types/panel";
 import type { SearchDoneEvent, SearchHit, SearchQuery } from "@/types/search";
@@ -61,13 +61,27 @@ describe("SearchDialog", () => {
   it("рендерит корень и предупреждение только для remote", () => {
     const { deps } = makeDeps();
     const { rerender } = render(
-      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onClose={vi.fn()} deps={deps} />,
+      <SearchDialog
+        source={local}
+        root="/home"
+        onOpenHit={vi.fn()}
+        onShowProperties={vi.fn()}
+        onClose={vi.fn()}
+        deps={deps}
+      />,
     );
     expect(screen.getByTestId("search-dialog")).toHaveTextContent("/home");
     expect(screen.queryByTestId("search-remote-warning")).not.toBeInTheDocument();
 
     rerender(
-      <SearchDialog source={remote} root="/srv" onOpenHit={vi.fn()} onClose={vi.fn()} deps={deps} />,
+      <SearchDialog
+        source={remote}
+        root="/srv"
+        onOpenHit={vi.fn()}
+        onShowProperties={vi.fn()}
+        onClose={vi.fn()}
+        deps={deps}
+      />,
     );
     expect(screen.getByTestId("search-remote-warning")).toBeInTheDocument();
   });
@@ -76,7 +90,7 @@ describe("SearchDialog", () => {
     const user = userEvent.setup();
     const h = makeDeps();
     render(
-      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
     );
     await user.type(screen.getByTestId("search-pattern"), "*.rs");
     await user.click(screen.getByTestId("search-case"));
@@ -87,13 +101,31 @@ describe("SearchDialog", () => {
     expect(q?.pattern).toBe("*.rs");
     expect(q?.caseSensitive).toBe(true);
     expect(q?.root).toBe("/home");
+    expect(q?.mode).toBe("glob");
+  });
+
+  it("режим поиска по умолчанию — glob, переключение на regex меняет query.mode", async () => {
+    const user = userEvent.setup();
+    const h = makeDeps();
+    render(
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
+    );
+    expect(screen.getByTestId("search-mode-glob")).toBeChecked();
+    expect(screen.getByTestId("search-mode-regex")).not.toBeChecked();
+
+    await user.click(screen.getByTestId("search-mode-regex"));
+    await user.type(screen.getByTestId("search-pattern"), "^lib.*\\.rs$");
+    await user.click(screen.getByTestId("search-run"));
+
+    await waitFor(() => expect(h.deps.startSearch).toHaveBeenCalled());
+    expect(h.lastQuery()?.mode).toBe("regex");
   });
 
   it("стримит результаты батчами и показывает статус", async () => {
     const user = userEvent.setup();
     const h = makeDeps();
     render(
-      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
     );
     await user.click(screen.getByTestId("search-run"));
     await waitFor(() => expect(h.deps.startSearch).toHaveBeenCalled());
@@ -107,25 +139,94 @@ describe("SearchDialog", () => {
     expect(await screen.findByTestId("search-status")).toHaveTextContent("Готово: 3");
   });
 
-  it("клик по результату вызывает onOpenHit", async () => {
+  it("клик по результату выделяет запись (не открывает)", async () => {
     const user = userEvent.setup();
     const onOpenHit = vi.fn();
     const h = makeDeps();
     render(
-      <SearchDialog source={local} root="/home" onOpenHit={onOpenHit} onClose={vi.fn()} deps={h.deps} />,
+      <SearchDialog source={local} root="/home" onOpenHit={onOpenHit} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
     );
     await user.click(screen.getByTestId("search-run"));
     await waitFor(() => expect(h.deps.startSearch).toHaveBeenCalled());
     h.emitHits([hit("found.txt")]);
-    await user.click(await screen.findByTestId("search-hit-found.txt"));
+    const row = await screen.findByTestId("search-hit-found.txt");
+    await user.click(row);
+    expect(onOpenHit).not.toHaveBeenCalled();
+    expect(row).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("двойной клик по результату вызывает onOpenHit", async () => {
+    const user = userEvent.setup();
+    const onOpenHit = vi.fn();
+    const h = makeDeps();
+    render(
+      <SearchDialog source={local} root="/home" onOpenHit={onOpenHit} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
+    );
+    await user.click(screen.getByTestId("search-run"));
+    await waitFor(() => expect(h.deps.startSearch).toHaveBeenCalled());
+    h.emitHits([hit("found.txt")]);
+    await user.dblClick(await screen.findByTestId("search-hit-found.txt"));
     expect(onOpenHit).toHaveBeenCalledWith(hit("found.txt"));
+  });
+
+  it("ПКМ по результату открывает меню с «Перейти» и «Свойства»", async () => {
+    const onOpenHit = vi.fn();
+    const onShowProperties = vi.fn();
+    const h = makeDeps();
+    render(
+      <SearchDialog
+        source={local}
+        root="/home"
+        onOpenHit={onOpenHit}
+        onShowProperties={onShowProperties}
+        onClose={vi.fn()}
+        deps={h.deps}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId("search-run"));
+    await waitFor(() => expect(h.deps.startSearch).toHaveBeenCalled());
+    h.emitHits([hit("found.txt")]);
+    const row = await screen.findByTestId("search-hit-found.txt");
+    fireEvent.contextMenu(row);
+
+    const menu = await screen.findByTestId("context-menu");
+    expect(menu).toBeInTheDocument();
+    expect(row).toHaveAttribute("aria-selected", "true");
+
+    await user.click(screen.getByTestId("context-menu-open"));
+    expect(onOpenHit).toHaveBeenCalledWith(hit("found.txt"));
+  });
+
+  it("пункт «Свойства» контекстного меню вызывает onShowProperties", async () => {
+    const onShowProperties = vi.fn();
+    const h = makeDeps();
+    render(
+      <SearchDialog
+        source={local}
+        root="/home"
+        onOpenHit={vi.fn()}
+        onShowProperties={onShowProperties}
+        onClose={vi.fn()}
+        deps={h.deps}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId("search-run"));
+    await waitFor(() => expect(h.deps.startSearch).toHaveBeenCalled());
+    h.emitHits([hit("found.txt")]);
+    const row = await screen.findByTestId("search-hit-found.txt");
+    fireEvent.contextMenu(row);
+
+    await user.click(await screen.findByTestId("context-menu-properties"));
+    expect(onShowProperties).toHaveBeenCalledWith(hit("found.txt"));
   });
 
   it("кнопка отмены активна во время поиска и вызывает cancel", async () => {
     const user = userEvent.setup();
     const h = makeDeps();
     render(
-      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
     );
     expect(screen.getByTestId("search-cancel")).toBeDisabled();
     await user.click(screen.getByTestId("search-run"));
@@ -138,7 +239,7 @@ describe("SearchDialog", () => {
     const user = userEvent.setup();
     const h = makeDeps();
     render(
-      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
     );
     await user.click(screen.getByTestId("search-run"));
     await waitFor(() => expect(h.deps.startSearch).toHaveBeenCalled());
@@ -153,7 +254,7 @@ describe("SearchDialog", () => {
       startSearch: vi.fn(() => Promise.reject(new Error("нет доступа"))),
     };
     render(
-      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onClose={vi.fn()} deps={deps} />,
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={deps} />,
     );
     await user.click(screen.getByTestId("search-run"));
     expect(await screen.findByRole("alert")).toHaveTextContent("нет доступа");
@@ -164,9 +265,20 @@ describe("SearchDialog", () => {
     const onClose = vi.fn();
     const { deps } = makeDeps();
     render(
-      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onClose={onClose} deps={deps} />,
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={onClose} deps={deps} />,
     );
     await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("кнопка «Закрыть» закрывает диалог", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const { deps } = makeDeps();
+    render(
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={onClose} deps={deps} />,
+    );
+    await user.click(screen.getByTestId("search-close"));
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -174,7 +286,7 @@ describe("SearchDialog", () => {
     const user = userEvent.setup();
     const h = makeDeps();
     render(
-      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
     );
     await user.click(screen.getByTestId("search-run"));
     await waitFor(() => expect(h.deps.startSearch).toHaveBeenCalled());

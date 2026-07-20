@@ -21,17 +21,32 @@ use tokio_util::sync::CancellationToken;
 
 use matcher::NameMatcher;
 
+/// Режим сопоставления имени с шаблоном поиска.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MatchMode {
+    /// Glob (`*`/`?`) или подстрока, если шаблон без подстановок.
+    #[default]
+    Glob,
+    /// Регулярное выражение (синтаксис crate `regex`).
+    Regex,
+}
+
 /// Параметры поискового запроса.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchQuery {
     /// Корневой путь для обхода.
     pub root: String,
-    /// Шаблон имени (`*`/`?` — glob; иначе подстрока).
+    /// Шаблон имени — трактуется согласно [`SearchQuery::mode`].
     pub pattern: String,
     /// Учитывать ли регистр.
     #[serde(default)]
     pub case_sensitive: bool,
+    /// Режим сопоставления шаблона (glob по умолчанию — обратная
+    /// совместимость со старыми вызовами без этого поля).
+    #[serde(default)]
+    pub mode: MatchMode,
     /// Максимальная глубина обхода (0 = только корень). `None` = без лимита.
     #[serde(default)]
     pub max_depth: Option<usize>,
@@ -70,6 +85,8 @@ pub enum SearchError {
     Cancelled,
     /// Ошибка листинга директории (сообщение адаптера).
     Lister(String),
+    /// Шаблон поиска не скомпилировался (невалидный regex).
+    InvalidPattern(String),
 }
 
 impl fmt::Display for SearchError {
@@ -77,6 +94,7 @@ impl fmt::Display for SearchError {
         match self {
             SearchError::Cancelled => write!(f, "поиск отменён"),
             SearchError::Lister(msg) => write!(f, "ошибка обхода: {msg}"),
+            SearchError::InvalidPattern(msg) => write!(f, "неверный шаблон поиска: {msg}"),
         }
     }
 }
@@ -119,6 +137,8 @@ pub struct SearchOutcome {
 ///
 /// # Errors
 /// [`SearchError::Cancelled`], если поиск отменён до завершения.
+/// [`SearchError::InvalidPattern`], если шаблон не скомпилировался (напр.
+/// невалидный regex) — возвращается сразу, до начала обхода.
 pub async fn search<L>(
     lister: &L,
     query: &SearchQuery,
@@ -129,7 +149,7 @@ pub async fn search<L>(
 where
     L: DirLister + ?Sized,
 {
-    let matcher = NameMatcher::new(&query.pattern, query.case_sensitive);
+    let matcher = NameMatcher::new(&query.pattern, query.case_sensitive, query.mode)?;
     let batch_size = batch_size.max(1);
 
     let mut queue: VecDeque<(String, usize)> = VecDeque::new();
@@ -272,6 +292,7 @@ mod tests {
             root: root.to_string(),
             pattern: pattern.to_string(),
             case_sensitive: false,
+            mode: MatchMode::Glob,
             max_depth: None,
             max_results: None,
         }
@@ -460,6 +481,9 @@ mod tests {
     fn error_display_and_std_error() {
         assert!(SearchError::Cancelled.to_string().contains("отменён"));
         assert!(SearchError::Lister("x".into()).to_string().contains("обхода"));
+        assert!(SearchError::InvalidPattern("x".into())
+            .to_string()
+            .contains("шаблон"));
         let _: &dyn std::error::Error = &SearchError::Cancelled;
     }
 
@@ -469,12 +493,14 @@ mod tests {
             root: "/".into(),
             pattern: "*.rs".into(),
             case_sensitive: true,
+            mode: MatchMode::Glob,
             max_depth: Some(3),
             max_results: Some(100),
         };
         let json = serde_json::to_string(&q).unwrap();
         assert!(json.contains(r#""caseSensitive":true"#));
         assert!(json.contains(r#""maxDepth":3"#));
+        assert!(json.contains(r#""mode":"glob""#));
         let back: SearchQuery = serde_json::from_str(&json).unwrap();
         assert_eq!(q, back);
 
@@ -485,5 +511,51 @@ mod tests {
         };
         let json = serde_json::to_string(&hit).unwrap();
         assert!(json.contains(r#""isDir":false"#));
+    }
+
+    #[test]
+    fn query_without_mode_field_defaults_to_glob() {
+        // Обратная совместимость: старый JSON без поля `mode` парсится как glob.
+        let json = r#"{"root":"/","pattern":"*.rs"}"#;
+        let q: SearchQuery = serde_json::from_str(json).unwrap();
+        assert_eq!(q.mode, MatchMode::Glob);
+    }
+
+    #[test]
+    fn mode_serializes_lowercase() {
+        let json = serde_json::to_string(&MatchMode::Regex).unwrap();
+        assert_eq!(json, r#""regex""#);
+        let json = serde_json::to_string(&MatchMode::Glob).unwrap();
+        assert_eq!(json, r#""glob""#);
+    }
+
+    #[tokio::test]
+    async fn regex_mode_finds_matches_recursively() {
+        let lister = MemLister::new()
+            .dir("/", &[("src", true), ("readme.md", false)])
+            .dir("/src", &[("main.rs", false), ("lib.rs", false), ("sub", true)])
+            .dir("/src/sub", &[("mod.rs", false)]);
+        let (hits, on_batch) = collect();
+        let cancel = CancellationToken::new();
+
+        let mut q = query("/", r"^lib.*\.rs$|^mod\.rs$");
+        q.mode = MatchMode::Regex;
+        search(&lister, &q, 10, &cancel, on_batch).await.unwrap();
+
+        let mut names: Vec<String> = hits.lock().unwrap().iter().map(|h| h.name.clone()).collect();
+        names.sort();
+        assert_eq!(names, ["lib.rs", "mod.rs"]);
+    }
+
+    #[tokio::test]
+    async fn regex_mode_invalid_pattern_returns_error_before_traversal() {
+        let lister = MemLister::new().dir("/", &[("a.txt", false)]);
+        let cancel = CancellationToken::new();
+
+        let mut q = query("/", "(");
+        q.mode = MatchMode::Regex;
+        let result = search(&lister, &q, 10, &cancel, |_| {}).await;
+
+        assert!(matches!(result, Err(SearchError::InvalidPattern(_))));
     }
 }

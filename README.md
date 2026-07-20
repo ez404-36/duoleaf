@@ -43,6 +43,12 @@ remote server over SSH — side by side.
 - 🗜️ **Archives** — zip / tar / tar.gz, created and extracted locally; remote sources transit
   through the local machine (download → archive → upload). Zip-Slip protected.
 - 🔖 **Bookmarks** — quick access to frequent local & remote paths.
+- ✏️ **Multi-Rename Tool** — batch rename with find/replace (literal or regex), a `[N]`/`[C]`
+  counter-based name pattern, and case conversion; live before/after preview with conflict
+  highlighting (`Ctrl+M` or context menu). Name swaps and rename chains (e.g. `a→b`, `b→a`) are
+  executed in a data-safe order — the tool never lets a rename silently overwrite a file that
+  hasn't been renamed away yet; if any step fails, execution stops instead of risking an
+  overwrite from a broken dependency chain.
 - 🌗 **Themes & i18n** — light / dark / system theme, RU / EN localization, unified toast layer
   for errors.
 - 🪟 **Graceful Windows degradation** — POSIX-only fields (uid/gid/chmod) are hidden, not
@@ -63,6 +69,7 @@ remote server over SSH — side by side.
 | `Alt+F7`    | Recursive search           |
 | `Alt+F5`    | Create archive             |
 | `Alt+F9`    | Extract archive            |
+| `Ctrl+M`    | Multi-Rename Tool          |
 
 ### 🧱 Tech Stack
 
@@ -172,6 +179,12 @@ Duoleaf — кроссплатформенное standalone-приложение
 - 🗜️ **Архивы** — zip / tar / tar.gz: создаются и распаковываются локально; remote-источники
   идут транзитом через локальную машину (download → архив → upload). Защита от Zip-Slip.
 - 🔖 **Закладки** — быстрый доступ к частым local- и remote-путям.
+- ✏️ **Групповое переименование** — Multi-Rename Tool: поиск/замена (литерал или regex), шаблон
+  имени со счётчиком `[N]`/`[C]`, изменение регистра; живое превью «было → станет» с подсветкой
+  конфликтов (`Ctrl+M` или контекстное меню). Перестановки и цепочки имён (напр. `a→b`, `b→a`)
+  выполняются в безопасном для данных порядке — инструмент не допускает, чтобы переименование
+  тихо перезаписало файл, который сам ещё не был переименован; при сбое любого шага выполнение
+  останавливается, а не продолжает рискованную цепочку.
 - 🌗 **Темы и локализация** — светлая / тёмная / системная тема, RU / EN, единый toast-слой
   для ошибок.
 - 🪟 **Корректная деградация на Windows** — POSIX-поля (uid/gid/chmod) скрываются, а не ломают
@@ -181,7 +194,7 @@ Duoleaf — кроссплатформенное standalone-приложение
 
 `F3` просмотр · `F5` копирование · `F6` перемещение · `F7` новая папка · `F8`/`Del` удаление ·
 `F2` обновить · `Backspace` вверх · `Alt+Enter` свойства/права · `Alt+F7` поиск ·
-`Alt+F5` упаковка · `Alt+F9` распаковка.
+`Alt+F5` упаковка · `Alt+F9` распаковка · `Ctrl+M` групповое переименование.
 
 ### 🧱 Технологический стек
 

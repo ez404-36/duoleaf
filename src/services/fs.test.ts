@@ -17,6 +17,7 @@ import {
   remoteHomeDir,
   renamePath,
   setAttrs,
+  statPath,
   trashPath,
   viewLocalFile,
 } from "./fs";
@@ -298,6 +299,28 @@ describe("readLink", () => {
   it("бросает при не-строке", async () => {
     invokeMock.mockResolvedValueOnce(42);
     await expect(readLink(local, "/link")).rejects.toThrow("неожиданного формата");
+  });
+});
+
+describe("statPath", () => {
+  it("local вызывает fs_local_lstat", async () => {
+    invokeMock.mockResolvedValueOnce(entry);
+    await expect(statPath(local, "/f")).resolves.toEqual(entry);
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_lstat", { path: "/f" });
+  });
+
+  it("remote вызывает fs_remote_lstat", async () => {
+    invokeMock.mockResolvedValueOnce(entry);
+    await statPath(remote, "/f");
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_lstat", {
+      alias: "web",
+      path: "/f",
+    });
+  });
+
+  it("бросает при данных неожиданного формата", async () => {
+    invokeMock.mockResolvedValueOnce({ bad: true });
+    await expect(statPath(local, "/f")).rejects.toThrow("неожиданного формата");
   });
 });
 

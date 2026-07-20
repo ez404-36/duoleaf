@@ -3,11 +3,16 @@
  * (Фаза 5, задача 12).
  */
 
+/** Режим сопоставления шаблона с именем (зеркало Rust `MatchMode`). */
+export type SearchMatchMode = "glob" | "regex";
+
 /** Параметры поискового запроса (зеркало `SearchQuery`, camelCase). */
 export interface SearchQuery {
   readonly root: string;
   readonly pattern: string;
   readonly caseSensitive: boolean;
+  /** Режим сопоставления шаблона: glob (`*`/`?`/подстрока) или regex. */
+  readonly mode: SearchMatchMode;
   /** Максимальная глубина обхода; null = без лимита. */
   readonly maxDepth: number | null;
   /** Максимальное число результатов; null = без лимита. */

@@ -22,11 +22,17 @@ export interface Settings {
   readonly theme: ThemePreference;
   /** Режим отображения записей ФС — общий для обеих панелей. */
   readonly viewMode: ViewMode;
+  /** Показывать ли скрытые файлы/папки (имя начинается с `.`). */
+  readonly showHidden: boolean;
+  /** Группировать ли папки выше файлов при сортировке. */
+  readonly foldersFirst: boolean;
 }
 
 const LOCALE_KEY = "duoleaf.locale";
 const THEME_KEY = "duoleaf.theme";
 const VIEW_MODE_KEY = "duoleaf.viewMode";
+const SHOW_HIDDEN_KEY = "duoleaf.showHidden";
+const FOLDERS_FIRST_KEY = "duoleaf.foldersFirst";
 
 const THEME_VALUES: readonly ThemePreference[] = ["light", "dark", "system"];
 
@@ -38,6 +44,17 @@ function isLocale(value: string | null): value is Locale {
 /** Валидна ли строка как предпочтение темы. */
 function isThemePreference(value: string | null): value is ThemePreference {
   return value !== null && (THEME_VALUES as readonly string[]).includes(value);
+}
+
+/** Парсит булеву настройку из хранилища (`"true"`/`"false"`), либо `null`. */
+function parseBoolean(value: string | null): boolean | null {
+  if (value === "true") {
+    return true;
+  }
+  if (value === "false") {
+    return false;
+  }
+  return null;
 }
 
 /** Локаль по умолчанию на основе языка браузера (`ru` при русском, иначе `en`). */
@@ -56,6 +73,8 @@ export function loadSettings(
   let locale = defaultLocale(navigatorLanguage);
   let theme: ThemePreference = "system";
   let viewMode: ViewMode = DEFAULT_VIEW_MODE;
+  let showHidden = false;
+  let foldersFirst = true;
   if (storage !== undefined) {
     const storedLocale = safeGet(storage, LOCALE_KEY);
     if (isLocale(storedLocale)) {
@@ -69,8 +88,16 @@ export function loadSettings(
     if (isViewMode(storedViewMode)) {
       viewMode = storedViewMode;
     }
+    const storedShowHidden = parseBoolean(safeGet(storage, SHOW_HIDDEN_KEY));
+    if (storedShowHidden !== null) {
+      showHidden = storedShowHidden;
+    }
+    const storedFoldersFirst = parseBoolean(safeGet(storage, FOLDERS_FIRST_KEY));
+    if (storedFoldersFirst !== null) {
+      foldersFirst = storedFoldersFirst;
+    }
   }
-  return { locale, theme, viewMode };
+  return { locale, theme, viewMode, showHidden, foldersFirst };
 }
 
 /** Сохраняет локаль в хранилище (тихо игнорирует сбой записи). */
@@ -86,6 +113,16 @@ export function saveTheme(storage: Storage | undefined, theme: ThemePreference):
 /** Сохраняет режим отображения в хранилище (тихо игнорирует сбой записи). */
 export function saveViewMode(storage: Storage | undefined, viewMode: ViewMode): void {
   safeSet(storage, VIEW_MODE_KEY, viewMode);
+}
+
+/** Сохраняет настройку показа скрытых файлов (тихо игнорирует сбой записи). */
+export function saveShowHidden(storage: Storage | undefined, showHidden: boolean): void {
+  safeSet(storage, SHOW_HIDDEN_KEY, String(showHidden));
+}
+
+/** Сохраняет настройку группировки папок выше файлов (тихо игнорирует сбой записи). */
+export function saveFoldersFirst(storage: Storage | undefined, foldersFirst: boolean): void {
+  safeSet(storage, FOLDERS_FIRST_KEY, String(foldersFirst));
 }
 
 /**

@@ -1270,6 +1270,7 @@ dependencies = [
  "flate2",
  "keyring",
  "nix 0.29.0",
+ "regex",
  "russh",
  "russh-sftp",
  "serde",
