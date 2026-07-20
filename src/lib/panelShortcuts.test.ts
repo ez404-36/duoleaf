@@ -1,117 +1,150 @@
 import { describe, expect, it } from "vitest";
 import { actionForEvent, isEditableTarget, requiresTarget } from "./panelShortcuts";
+import type { PanelAction } from "./panelShortcuts";
+import { DEFAULT_KEYMAP } from "./keymap";
+
+/**
+ * Обёртка над `actionForEvent` с дефолтной раскладкой — проверяет обратную
+ * совместимость: `DEFAULT_KEYMAP` даёт ровно прежнее поведение хардкода.
+ */
+function act(
+  key: string,
+  altKey: boolean,
+  shiftKey = false,
+  ctrlKey = false,
+): PanelAction | null {
+  return actionForEvent(DEFAULT_KEYMAP, key, altKey, shiftKey, ctrlKey);
+}
 
 describe("actionForEvent", () => {
   it("сопоставляет функциональные клавиши TC", () => {
-    expect(actionForEvent("F3", false)).toBe("view");
-    expect(actionForEvent("F5", false)).toBe("copy");
-    expect(actionForEvent("F6", false)).toBe("move");
-    expect(actionForEvent("F7", false)).toBe("mkdir");
-    expect(actionForEvent("F8", false)).toBe("delete");
-    expect(actionForEvent("Delete", false)).toBe("trash");
-    expect(actionForEvent("Backspace", false)).toBe("up");
-    expect(actionForEvent("F2", false)).toBe("refresh");
+    expect(act("F3", false)).toBe("view");
+    expect(act("F5", false)).toBe("copy");
+    expect(act("F6", false)).toBe("move");
+    expect(act("F7", false)).toBe("mkdir");
+    expect(act("F8", false)).toBe("delete");
+    expect(act("Delete", false)).toBe("trash");
+    expect(act("Backspace", false)).toBe("up");
+    expect(act("F2", false)).toBe("refresh");
   });
 
   it("Shift+Delete → delete (безвозвратно, минуя корзину)", () => {
-    expect(actionForEvent("Delete", false, true)).toBe("delete");
+    expect(act("Delete", false, true)).toBe("delete");
     // Обычный Delete без Shift — в корзину.
-    expect(actionForEvent("Delete", false, false)).toBe("trash");
+    expect(act("Delete", false, false)).toBe("trash");
   });
 
   it("Ctrl+A → selectAll", () => {
-    expect(actionForEvent("a", false, false, true)).toBe("selectAll");
-    expect(actionForEvent("A", false, false, true)).toBe("selectAll");
+    expect(act("a", false, false, true)).toBe("selectAll");
+    expect(act("A", false, false, true)).toBe("selectAll");
     // Без Ctrl — не привязано.
-    expect(actionForEvent("a", false, false, false)).toBeNull();
+    expect(act("a", false, false, false)).toBeNull();
     // Ctrl+Alt+A — не должно срабатывать как selectAll (Alt-ветка).
-    expect(actionForEvent("a", true, false, true)).toBeNull();
+    expect(act("a", true, false, true)).toBeNull();
   });
 
   it("Ctrl+F → filter (не конфликтует с Ctrl+A)", () => {
-    expect(actionForEvent("f", false, false, true)).toBe("filter");
-    expect(actionForEvent("F", false, false, true)).toBe("filter");
+    expect(act("f", false, false, true)).toBe("filter");
+    expect(act("F", false, false, true)).toBe("filter");
     // Ctrl+A остаётся selectAll — не перехвачен фильтром.
-    expect(actionForEvent("a", false, false, true)).toBe("selectAll");
+    expect(act("a", false, false, true)).toBe("selectAll");
     // Без Ctrl — не привязано.
-    expect(actionForEvent("f", false, false, false)).toBeNull();
+    expect(act("f", false, false, false)).toBeNull();
     // Ctrl+Alt+F — Alt-ветка, не фильтр.
-    expect(actionForEvent("f", true, false, true)).toBeNull();
+    expect(act("f", true, false, true)).toBeNull();
   });
 
   it("Ctrl+T/W/Tab → newTab/closeTab/nextTab (вкладки директорий)", () => {
-    expect(actionForEvent("t", false, false, true)).toBe("newTab");
-    expect(actionForEvent("T", false, false, true)).toBe("newTab");
-    expect(actionForEvent("w", false, false, true)).toBe("closeTab");
-    expect(actionForEvent("W", false, false, true)).toBe("closeTab");
-    expect(actionForEvent("Tab", false, false, true)).toBe("nextTab");
+    expect(act("t", false, false, true)).toBe("newTab");
+    expect(act("T", false, false, true)).toBe("newTab");
+    expect(act("w", false, false, true)).toBe("closeTab");
+    expect(act("W", false, false, true)).toBe("closeTab");
+    expect(act("Tab", false, false, true)).toBe("nextTab");
     // Не конфликтуют с Ctrl+A / Ctrl+F.
-    expect(actionForEvent("a", false, false, true)).toBe("selectAll");
-    expect(actionForEvent("f", false, false, true)).toBe("filter");
+    expect(act("a", false, false, true)).toBe("selectAll");
+    expect(act("f", false, false, true)).toBe("filter");
     // Без Ctrl — не привязаны (Tab без модификаторов — не nextTab).
-    expect(actionForEvent("t", false, false, false)).toBeNull();
-    expect(actionForEvent("Tab", false, false, false)).toBeNull();
+    expect(act("t", false, false, false)).toBeNull();
+    expect(act("Tab", false, false, false)).toBeNull();
     // Ctrl+Alt+T — Alt-ветка, не newTab.
-    expect(actionForEvent("t", true, false, true)).toBeNull();
+    expect(act("t", true, false, true)).toBeNull();
   });
 
   it("Alt+Enter → properties", () => {
-    expect(actionForEvent("Enter", true)).toBe("properties");
+    expect(act("Enter", true)).toBe("properties");
   });
 
   it("Ctrl+M → multiRename (групповое переименование)", () => {
-    expect(actionForEvent("m", false, false, true)).toBe("multiRename");
-    expect(actionForEvent("M", false, false, true)).toBe("multiRename");
+    expect(act("m", false, false, true)).toBe("multiRename");
+    expect(act("M", false, false, true)).toBe("multiRename");
     // Без Ctrl — не привязано.
-    expect(actionForEvent("m", false, false, false)).toBeNull();
+    expect(act("m", false, false, false)).toBeNull();
     // Ctrl+Alt+M — Alt-ветка, не multiRename.
-    expect(actionForEvent("m", true, false, true)).toBeNull();
+    expect(act("m", true, false, true)).toBeNull();
   });
 
   it("Ctrl+C/X/V → clipCopy/clipCut/clipPaste (файловый буфер обмена)", () => {
-    expect(actionForEvent("c", false, false, true)).toBe("clipCopy");
-    expect(actionForEvent("C", false, false, true)).toBe("clipCopy");
-    expect(actionForEvent("x", false, false, true)).toBe("clipCut");
-    expect(actionForEvent("X", false, false, true)).toBe("clipCut");
-    expect(actionForEvent("v", false, false, true)).toBe("clipPaste");
-    expect(actionForEvent("V", false, false, true)).toBe("clipPaste");
+    expect(act("c", false, false, true)).toBe("clipCopy");
+    expect(act("C", false, false, true)).toBe("clipCopy");
+    expect(act("x", false, false, true)).toBe("clipCut");
+    expect(act("X", false, false, true)).toBe("clipCut");
+    expect(act("v", false, false, true)).toBe("clipPaste");
+    expect(act("V", false, false, true)).toBe("clipPaste");
     // Без Ctrl — не привязано.
-    expect(actionForEvent("c", false, false, false)).toBeNull();
-    expect(actionForEvent("v", false, false, false)).toBeNull();
+    expect(act("c", false, false, false)).toBeNull();
+    expect(act("v", false, false, false)).toBeNull();
     // Ctrl+Alt+C/V — Alt-ветка, не буфер обмена.
-    expect(actionForEvent("c", true, false, true)).toBeNull();
-    expect(actionForEvent("v", true, false, true)).toBeNull();
+    expect(act("c", true, false, true)).toBeNull();
+    expect(act("v", true, false, true)).toBeNull();
   });
 
   it("Alt+F7 → search, F7 без Alt → mkdir", () => {
-    expect(actionForEvent("F7", true)).toBe("search");
-    expect(actionForEvent("F7", false)).toBe("mkdir");
+    expect(act("F7", true)).toBe("search");
+    expect(act("F7", false)).toBe("mkdir");
   });
 
   it("Alt+F5 → archive, F5 без Alt → copy", () => {
-    expect(actionForEvent("F5", true)).toBe("archive");
-    expect(actionForEvent("F5", false)).toBe("copy");
+    expect(act("F5", true)).toBe("archive");
+    expect(act("F5", false)).toBe("copy");
   });
 
   it("Alt+F9 → extract, F9 без Alt не привязан", () => {
-    expect(actionForEvent("F9", true)).toBe("extract");
-    expect(actionForEvent("F9", false)).toBeNull();
+    expect(act("F9", true)).toBe("extract");
+    expect(act("F9", false)).toBeNull();
   });
 
   it("Shift+F6 → rename, F6 без Shift → move", () => {
-    expect(actionForEvent("F6", false, true)).toBe("rename");
-    expect(actionForEvent("F6", false, false)).toBe("move");
-    // Shift без F6 не влияет на прочие клавиши.
-    expect(actionForEvent("F5", false, true)).toBe("copy");
+    expect(act("F6", false, true)).toBe("rename");
+    expect(act("F6", false, false)).toBe("move");
+    // F5 без Shift — copy.
+    expect(act("F5", false, false)).toBe("copy");
+    // Матчинг строгий по всем модификаторам: Shift+F5 НЕ привязан к copy
+    // (в отличие от прежнего «мягкого» свитча, игнорировавшего Shift для F5).
+    // Это осознанно — Shift+F5 в TC = «копировать с переименованием», иное
+    // действие; пользователь при желании может назначить его отдельно.
+    expect(act("F5", false, true)).toBeNull();
   });
 
   it("Enter без Alt не привязан", () => {
-    expect(actionForEvent("Enter", false)).toBeNull();
+    expect(act("Enter", false)).toBeNull();
   });
 
   it("null для непривязанных клавиш", () => {
-    expect(actionForEvent("a", false)).toBeNull();
-    expect(actionForEvent("F9", false)).toBeNull();
+    expect(act("a", false)).toBeNull();
+    expect(act("F9", false)).toBeNull();
+  });
+
+  it("использует переданную (кастомную) раскладку, а не дефолт", () => {
+    // Переназначаем view на Ctrl+E, отвязываем F3 полностью.
+    const custom = {
+      ...DEFAULT_KEYMAP,
+      view: [{ key: "e", alt: false, shift: false, ctrl: true }],
+    };
+    expect(actionForEvent(custom, "e", false, false, true)).toBe("view");
+    // F3 больше не привязан к view в кастомной раскладке.
+    expect(actionForEvent(custom, "F3", false)).toBeNull();
+    // Остальные действия — как в дефолте (copy на F5).
+    expect(actionForEvent(custom, "F5", false)).toBe("copy");
   });
 });
 

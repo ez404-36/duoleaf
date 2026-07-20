@@ -10,6 +10,7 @@ import { render } from "@testing-library/react";
 import type { RenderOptions, RenderResult } from "@testing-library/react";
 import type { Locale } from "@/i18n";
 import type { ViewMode } from "@/lib/viewMode";
+import type { Keymap } from "@/lib/keymap";
 import type { ThemePreference } from "@/settings/settingsStore";
 import { SettingsProvider } from "@/settings/SettingsProvider";
 import { ToastProvider } from "@/toast/ToastProvider";
@@ -23,6 +24,8 @@ export interface ProviderOptions {
   readonly showHidden?: boolean;
   /** Начальная группировка папок выше файлов (по умолчанию — включена). */
   readonly foldersFirst?: boolean;
+  /** Начальная раскладка горячих клавиш (по умолчанию — дефолтная). */
+  readonly keymap?: Keymap;
 }
 
 /** Оборачивает `ui` в провайдеры настроек и toast для теста. */
@@ -36,6 +39,7 @@ export function renderWithProviders(
     viewMode = "list",
     showHidden = false,
     foldersFirst = true,
+    keymap,
     ...renderOptions
   } = options ?? {};
   function Wrapper({ children }: { children: ReactNode }): ReactElement {
@@ -46,6 +50,7 @@ export function renderWithProviders(
         initialViewMode={viewMode}
         initialShowHidden={showHidden}
         initialFoldersFirst={foldersFirst}
+        {...(keymap !== undefined ? { initialKeymap: keymap } : {})}
       >
         <ToastProvider>{children}</ToastProvider>
       </SettingsProvider>

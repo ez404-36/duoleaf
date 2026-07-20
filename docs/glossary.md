@@ -163,7 +163,17 @@
   безвозвратно) / Backspace (up) / F2 (refresh) / Ctrl+A (selectAll) / Ctrl+F (filter, фокус
   поля inline-фильтра) / Ctrl+T (newTab) / Ctrl+W (closeTab) / Ctrl+Tab (nextTab) /
   Alt+Enter (properties) / Alt+F7 (search) / Alt+F5 (archive) /
-  Alt+F9 (extract). Реестр — `lib/panelShortcuts`.
+  Alt+F9 (extract). Это **дефолтная раскладка** (`DEFAULT_KEYMAP` в `lib/keymap`);
+  сопоставление события с действием делает `actionForEvent` в `lib/panelShortcuts`,
+  принимая раскладку параметром.
+- **Раскладка горячих клавиш (Keymap)** — настраиваемое сопоставление
+  `PanelAction → KeyCombo[]` (несколько комбинаций на действие). Модель и дефолты — в
+  `lib/keymap` (`KeyCombo`, `Keymap`, `DEFAULT_KEYMAP`, `comboMatches`, `formatCombo`,
+  `findComboConflict`, `parseKeymap`). Матчинг **строгий** по всем модификаторам
+  (`Shift+F5` ≠ `F5`). Персистится в `localStorage` (`settingsStore`: `loadKeymap`/
+  `saveKeymap`, ключ `duoleaf.keymap`), доступна через `useSettings` (`keymap`,
+  `setActionCombos`, `resetActionKeymap`, `resetKeymap`). UI переназначения — таб
+  «Горячие клавиши» в `SettingsDialog` + захват «вживую» через `ShortcutCapture`.
 - **Выделение по клику (селекция)** — конвенция ОС-проводников в `usePanel`: обычный клик
   заменяет выделение (`selectOnly`), Ctrl+клик переключает одну запись (`toggleSelected`),
   Shift+клик выделяет диапазон от якоря (`selectRange`), Ctrl+Shift+клик — диапазон,

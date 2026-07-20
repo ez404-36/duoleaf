@@ -1,6 +1,8 @@
 import type { JSX } from "react";
 import { useSettings } from "@/settings/useSettings";
 import type { MessageKey } from "@/i18n";
+import type { PanelAction } from "@/lib/panelShortcuts";
+import { formatCombo } from "@/lib/keymap";
 import styles from "./FunctionKeyBar.module.css";
 
 /**
@@ -28,28 +30,40 @@ export interface FunctionKeyBarProps {
   readonly actions: FunctionKeyActions;
 }
 
-/** Действие кнопки F-bar. */
-type FKeyAction = "view" | "copy" | "move" | "mkdir" | "delete";
+/**
+ * Действие кнопки F-bar — подмножество {@link PanelAction} (view/copy/move/
+ * mkdir/delete). Совпадение имён позволяет вывести badge клавиши из текущей
+ * раскладки `keymap[action]` без отдельного маппинга.
+ */
+type FKeyAction = Extract<PanelAction, "view" | "copy" | "move" | "mkdir" | "delete">;
 
 /**
- * Статический дескриптор кнопки: клавиша — непереводимый badge (F3/F5/…),
+ * Дескриптор кнопки: `action` — действие панели (и ключ раскладки для badge),
  * `label` — локализуемая подпись действия, `needsTarget` — гейт по `hasTarget`.
+ * Badge клавиши больше НЕ хардкодится — он выводится из назначенной комбинации.
  */
 interface FKeyButton {
   readonly action: FKeyAction;
-  readonly badge: string;
   readonly label: MessageKey;
   readonly needsTarget: boolean;
 }
 
 /** Слот F4 (редактор) намеренно отсутствует — вне объёма. */
 const BUTTONS: readonly FKeyButton[] = [
-  { action: "view", badge: "F3", label: "fkeys.view", needsTarget: true },
-  { action: "copy", badge: "F5", label: "fkeys.copy", needsTarget: true },
-  { action: "move", badge: "F6", label: "fkeys.move", needsTarget: true },
-  { action: "mkdir", badge: "F7", label: "fkeys.mkdir", needsTarget: false },
-  { action: "delete", badge: "F8", label: "fkeys.delete", needsTarget: true },
+  { action: "view", label: "fkeys.view", needsTarget: true },
+  { action: "copy", label: "fkeys.copy", needsTarget: true },
+  { action: "move", label: "fkeys.move", needsTarget: true },
+  { action: "mkdir", label: "fkeys.mkdir", needsTarget: false },
+  { action: "delete", label: "fkeys.delete", needsTarget: true },
 ];
+
+/**
+ * Метка клавиши для badge: первая назначенная комбинация действия в текущей
+ * раскладке (`formatCombo`), либо прочерк, если действие отвязано (комбинаций
+ * нет). Кнопка при этом остаётся кликабельной — действие доступно мышью
+ * независимо от наличия клавиши.
+ */
+const NO_KEY_BADGE = "—";
 
 /**
  * Строка функциональных клавиш (F-bar) внизу двухпанельного менеджера — как в
@@ -60,7 +74,7 @@ const BUTTONS: readonly FKeyButton[] = [
  * «только для icon-кнопок»).
  */
 export function FunctionKeyBar({ actions }: FunctionKeyBarProps): JSX.Element {
-  const { t } = useSettings();
+  const { t, keymap } = useSettings();
   const { onView, onCopy, onMove, onMkdir, onDelete, hasTarget } = actions;
 
   const handlerFor: Record<FKeyAction, () => void> = {
@@ -73,9 +87,13 @@ export function FunctionKeyBar({ actions }: FunctionKeyBarProps): JSX.Element {
 
   return (
     <div className={styles.bar} data-testid="function-key-bar">
-      {BUTTONS.map(({ action, badge, label, needsTarget }) => {
+      {BUTTONS.map(({ action, label, needsTarget }) => {
         const disabled = needsTarget && !hasTarget;
         const text = t(label);
+        // Badge — из текущей раскладки (первая назначенная комбинация), чтобы
+        // строка отражала переназначения хоткеев в настройках.
+        const combos = keymap[action];
+        const badge = combos.length > 0 ? formatCombo(combos[0]!) : NO_KEY_BADGE;
         return (
           <button
             key={action}

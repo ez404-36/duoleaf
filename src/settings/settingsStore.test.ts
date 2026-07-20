@@ -1,14 +1,18 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   defaultLocale,
+  loadKeymap,
   loadSettings,
   resolveTheme,
   saveFoldersFirst,
+  saveKeymap,
   saveLocale,
   saveShowHidden,
   saveTheme,
   saveViewMode,
 } from "./settingsStore";
+import { DEFAULT_KEYMAP } from "@/lib/keymap";
+import type { Keymap } from "@/lib/keymap";
 
 /** Простой in-memory Storage для тестов. */
 class MemStorage implements Storage {
@@ -81,6 +85,7 @@ describe("loadSettings", () => {
       viewMode: "list",
       showHidden: false,
       foldersFirst: true,
+      keymap: DEFAULT_KEYMAP,
     });
     expect(loadSettings(storage, "ru-RU")).toEqual({
       locale: "ru",
@@ -88,6 +93,7 @@ describe("loadSettings", () => {
       viewMode: "list",
       showHidden: false,
       foldersFirst: true,
+      keymap: DEFAULT_KEYMAP,
     });
   });
 
@@ -103,6 +109,7 @@ describe("loadSettings", () => {
       viewMode: "tree",
       showHidden: true,
       foldersFirst: false,
+      keymap: DEFAULT_KEYMAP,
     });
   });
 
@@ -118,6 +125,7 @@ describe("loadSettings", () => {
       viewMode: "list",
       showHidden: false,
       foldersFirst: true,
+      keymap: DEFAULT_KEYMAP,
     });
   });
 
@@ -128,6 +136,7 @@ describe("loadSettings", () => {
       viewMode: "list",
       showHidden: false,
       foldersFirst: true,
+      keymap: DEFAULT_KEYMAP,
     });
   });
 
@@ -139,7 +148,79 @@ describe("loadSettings", () => {
       viewMode: "list",
       showHidden: false,
       foldersFirst: true,
+      keymap: DEFAULT_KEYMAP,
     });
+  });
+
+  it("читает сохранённую кастомную раскладку через loadSettings", () => {
+    const custom: Keymap = {
+      ...DEFAULT_KEYMAP,
+      view: [{ key: "e", alt: false, shift: false, ctrl: true }],
+    };
+    saveKeymap(storage, custom);
+    expect(loadSettings(storage, "ru").keymap).toEqual(custom);
+  });
+});
+
+describe("loadKeymap / saveKeymap", () => {
+  it("пустое хранилище → дефолтная раскладка", () => {
+    expect(loadKeymap(storage)).toEqual(DEFAULT_KEYMAP);
+  });
+
+  it("undefined-хранилище → дефолт", () => {
+    expect(loadKeymap(undefined)).toEqual(DEFAULT_KEYMAP);
+  });
+
+  it("round-trip: saveKeymap → loadKeymap возвращает то же", () => {
+    const custom: Keymap = {
+      ...DEFAULT_KEYMAP,
+      copy: [{ key: "c", alt: true, shift: false, ctrl: false }],
+      // Действие можно намеренно отвязать (пустой массив).
+      trash: [],
+    };
+    saveKeymap(storage, custom);
+    expect(loadKeymap(storage)).toEqual(custom);
+  });
+
+  it("битый JSON в хранилище → дефолт (не бросает)", () => {
+    storage.setItem("duoleaf.keymap", "{ not valid json");
+    expect(() => loadKeymap(storage)).not.toThrow();
+    expect(loadKeymap(storage)).toEqual(DEFAULT_KEYMAP);
+  });
+
+  it("частичный JSON доливает недостающие действия из дефолта", () => {
+    // Только view переопределён; остальные действия должны прийти из дефолта.
+    storage.setItem(
+      "duoleaf.keymap",
+      JSON.stringify({ view: [{ key: "e", alt: false, shift: false, ctrl: true }] }),
+    );
+    const loaded = loadKeymap(storage);
+    expect(loaded.view).toEqual([{ key: "e", alt: false, shift: false, ctrl: true }]);
+    expect(loaded.copy).toEqual(DEFAULT_KEYMAP.copy);
+    expect(loaded.clipPaste).toEqual(DEFAULT_KEYMAP.clipPaste);
+  });
+
+  it("отбрасывает невалидные combo внутри массива действия", () => {
+    storage.setItem(
+      "duoleaf.keymap",
+      JSON.stringify({
+        view: [
+          { key: "F3", alt: false, shift: false, ctrl: false },
+          { key: 123, alt: false, shift: false, ctrl: false },
+          { alt: false, shift: false, ctrl: false },
+          "garbage",
+        ],
+      }),
+    );
+    expect(loadKeymap(storage).view).toEqual([
+      { key: "F3", alt: false, shift: false, ctrl: false },
+    ]);
+  });
+
+  it("не бросает при записи в недоступное хранилище", () => {
+    const throwing = new ThrowingStorage();
+    expect(() => saveKeymap(throwing, DEFAULT_KEYMAP)).not.toThrow();
+    expect(() => saveKeymap(undefined, DEFAULT_KEYMAP)).not.toThrow();
   });
 });
 

@@ -9,6 +9,8 @@ import type { Locale } from "@/i18n";
 import { LOCALES } from "@/i18n";
 import type { ViewMode } from "@/lib/viewMode";
 import { DEFAULT_VIEW_MODE, isViewMode } from "@/lib/viewMode";
+import type { Keymap } from "@/lib/keymap";
+import { DEFAULT_KEYMAP, parseKeymap } from "@/lib/keymap";
 
 /** Предпочтение темы. `system` следует настройке ОС. */
 export type ThemePreference = "light" | "dark" | "system";
@@ -26,6 +28,8 @@ export interface Settings {
   readonly showHidden: boolean;
   /** Группировать ли папки выше файлов при сортировке. */
   readonly foldersFirst: boolean;
+  /** Настраиваемая раскладка горячих клавиш панели. */
+  readonly keymap: Keymap;
 }
 
 const LOCALE_KEY = "duoleaf.locale";
@@ -33,6 +37,7 @@ const THEME_KEY = "duoleaf.theme";
 const VIEW_MODE_KEY = "duoleaf.viewMode";
 const SHOW_HIDDEN_KEY = "duoleaf.showHidden";
 const FOLDERS_FIRST_KEY = "duoleaf.foldersFirst";
+const KEYMAP_KEY = "duoleaf.keymap";
 
 const THEME_VALUES: readonly ThemePreference[] = ["light", "dark", "system"];
 
@@ -75,6 +80,7 @@ export function loadSettings(
   let viewMode: ViewMode = DEFAULT_VIEW_MODE;
   let showHidden = false;
   let foldersFirst = true;
+  let keymap: Keymap = DEFAULT_KEYMAP;
   if (storage !== undefined) {
     const storedLocale = safeGet(storage, LOCALE_KEY);
     if (isLocale(storedLocale)) {
@@ -96,8 +102,33 @@ export function loadSettings(
     if (storedFoldersFirst !== null) {
       foldersFirst = storedFoldersFirst;
     }
+    keymap = loadKeymap(storage);
   }
-  return { locale, theme, viewMode, showHidden, foldersFirst };
+  return { locale, theme, viewMode, showHidden, foldersFirst, keymap };
+}
+
+/**
+ * Читает раскладку горячих клавиш из хранилища. Битый JSON, отсутствие ключа и
+ * некорректная форма деградируют к дефолту через {@link parseKeymap} (валидация
+ * на границе + доливка недостающих действий из `DEFAULT_KEYMAP`). Никогда не
+ * бросает.
+ */
+export function loadKeymap(storage: Storage | undefined): Keymap {
+  const raw = storage === undefined ? null : safeGet(storage, KEYMAP_KEY);
+  if (raw === null) {
+    return DEFAULT_KEYMAP;
+  }
+  try {
+    return parseKeymap(JSON.parse(raw));
+  } catch {
+    // Битый JSON в хранилище — деградируем к дефолту, а не роняем приложение.
+    return DEFAULT_KEYMAP;
+  }
+}
+
+/** Сохраняет раскладку горячих клавиш в хранилище (тихо игнорирует сбой записи). */
+export function saveKeymap(storage: Storage | undefined, keymap: Keymap): void {
+  safeSet(storage, KEYMAP_KEY, JSON.stringify(keymap));
 }
 
 /** Сохраняет локаль в хранилище (тихо игнорирует сбой записи). */

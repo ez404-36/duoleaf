@@ -7,6 +7,8 @@
 import { createContext } from "react";
 import type { Locale, MessageKey, TranslateParams } from "@/i18n";
 import type { ViewMode } from "@/lib/viewMode";
+import type { KeyCombo, Keymap } from "@/lib/keymap";
+import type { PanelAction } from "@/lib/panelShortcuts";
 import type { ResolvedTheme, ThemePreference } from "./settingsStore";
 
 /** Значение контекста настроек. */
@@ -35,6 +37,14 @@ export interface SettingsContextValue {
   readonly setShowHidden: (showHidden: boolean) => void;
   /** Меняет и сохраняет настройку группировки папок выше файлов. */
   readonly setFoldersFirst: (foldersFirst: boolean) => void;
+  /** Настраиваемая раскладка горячих клавиш панели. */
+  readonly keymap: Keymap;
+  /** Заменяет и сохраняет список комбинаций конкретного действия. */
+  readonly setActionCombos: (action: PanelAction, combos: readonly KeyCombo[]) => void;
+  /** Сбрасывает комбинации одного действия к дефолту (построчный сброс). */
+  readonly resetActionKeymap: (action: PanelAction) => void;
+  /** Сбрасывает всю раскладку горячих клавиш к дефолту (глобальный сброс). */
+  readonly resetKeymap: () => void;
 }
 
 export const SettingsContext = createContext<SettingsContextValue | null>(null);

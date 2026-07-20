@@ -3,13 +3,18 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Locale, MessageKey, TranslateParams } from "@/i18n";
 import { translate } from "@/i18n";
 import type { ViewMode } from "@/lib/viewMode";
+import type { KeyCombo, Keymap } from "@/lib/keymap";
+import { DEFAULT_KEYMAP } from "@/lib/keymap";
+import type { PanelAction } from "@/lib/panelShortcuts";
 import { SettingsContext } from "./SettingsContext";
 import type { SettingsContextValue } from "./SettingsContext";
 import type { ThemePreference } from "./settingsStore";
 import {
+  loadKeymap,
   loadSettings,
   resolveTheme,
   saveFoldersFirst,
+  saveKeymap,
   saveLocale,
   saveShowHidden,
   saveTheme,
@@ -28,6 +33,8 @@ export interface SettingsProviderProps {
   readonly initialShowHidden?: boolean;
   /** Переопределение начальной группировки папок выше файлов (тесты). */
   readonly initialFoldersFirst?: boolean;
+  /** Переопределение начальной раскладки горячих клавиш (тесты). */
+  readonly initialKeymap?: Keymap;
 }
 
 /** Безопасно возвращает `localStorage` (или `undefined` вне браузера). */
@@ -59,6 +66,7 @@ export function SettingsProvider({
   initialViewMode,
   initialShowHidden,
   initialFoldersFirst,
+  initialKeymap,
 }: SettingsProviderProps): JSX.Element {
   const storage = getStorage();
 
@@ -95,6 +103,13 @@ export function SettingsProvider({
       return initialFoldersFirst;
     }
     return loadSettings(storage, globalThis.navigator?.language).foldersFirst;
+  });
+
+  const [keymap, setKeymapState] = useState<Keymap>(() => {
+    if (initialKeymap !== undefined) {
+      return initialKeymap;
+    }
+    return loadKeymap(storage);
   });
 
   const [prefersDark, setPrefersDark] = useState<boolean>(
@@ -167,6 +182,36 @@ export function SettingsProvider({
     [storage],
   );
 
+  // Все мутаторы раскладки строят следующее состояние из предыдущего и тут же
+  // персистят его целиком (saveKeymap хранит полный map — проще валидация и
+  // сброс). Функциональная форма setState исключает гонки при частых заменах.
+  const setActionCombos = useCallback(
+    (action: PanelAction, combos: readonly KeyCombo[]) => {
+      setKeymapState((prev) => {
+        const next: Keymap = { ...prev, [action]: combos };
+        saveKeymap(storage, next);
+        return next;
+      });
+    },
+    [storage],
+  );
+
+  const resetActionKeymap = useCallback(
+    (action: PanelAction) => {
+      setKeymapState((prev) => {
+        const next: Keymap = { ...prev, [action]: DEFAULT_KEYMAP[action] };
+        saveKeymap(storage, next);
+        return next;
+      });
+    },
+    [storage],
+  );
+
+  const resetKeymap = useCallback(() => {
+    setKeymapState(DEFAULT_KEYMAP);
+    saveKeymap(storage, DEFAULT_KEYMAP);
+  }, [storage]);
+
   const t = useCallback(
     (key: MessageKey, params?: TranslateParams) => translate(locale, key, params),
     [locale],
@@ -186,6 +231,10 @@ export function SettingsProvider({
       setViewMode,
       setShowHidden,
       setFoldersFirst,
+      keymap,
+      setActionCombos,
+      resetActionKeymap,
+      resetKeymap,
     }),
     [
       locale,
@@ -200,6 +249,10 @@ export function SettingsProvider({
       setViewMode,
       setShowHidden,
       setFoldersFirst,
+      keymap,
+      setActionCombos,
+      resetActionKeymap,
+      resetKeymap,
     ],
   );
 

@@ -18,6 +18,115 @@
   color: var(--color-text);
 }
 
+/*
+ * Таб «Горячие клавиши» — таблица «действие → комбинации» шире и выше прочих
+ * секций, поэтому диалог расширяется и ограничивается по высоте со скроллом
+ * тела таба.
+ */
+.dialogWide {
+  width: min(620px, 94vw);
+}
+
+.shortcutList {
+  max-height: min(60vh, 460px);
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.shortcutRow {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.shortcutRow:last-child {
+  border-bottom: none;
+}
+
+.shortcutLabel {
+  font-size: var(--font-size-sm);
+}
+
+.shortcutCombos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.comboChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-panel);
+  font-family: var(--font-mono, monospace);
+  font-size: var(--font-size-sm);
+}
+
+.comboRemove {
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.comboRemove:hover {
+  color: var(--color-danger, var(--color-text));
+}
+
+.comboNone {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.iconButton {
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-panel);
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+  padding: var(--space-1) var(--space-2);
+  line-height: 1;
+}
+
+.iconButton:hover {
+  background: var(--color-bg-hover);
+}
+
+.iconButton:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.capturing {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.shortcutFooter {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: var(--space-4);
+}
+
+.conflict {
+  margin: var(--space-3) 0 0;
+  color: var(--color-danger, var(--color-text));
+  font-size: var(--font-size-sm);
+}
+
 .title {
   margin: 0 0 var(--space-5);
   font-size: var(--font-size-lg);

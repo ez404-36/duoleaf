@@ -1,10 +1,15 @@
 import type { JSX } from "react";
-import { useEffect, useState } from "react";
-import type { Locale } from "@/i18n";
+import { useCallback, useEffect, useState } from "react";
+import type { Locale, MessageKey } from "@/i18n";
 import { LOCALES } from "@/i18n";
 import { useSettings } from "@/settings/useSettings";
 import type { ThemePreference } from "@/settings/settingsStore";
+import type { KeyCombo } from "@/lib/keymap";
+import { comboEquals, findComboConflict, formatCombo } from "@/lib/keymap";
+import type { PanelAction } from "@/lib/panelShortcuts";
+import { PANEL_ACTIONS } from "@/lib/panelShortcuts";
 import { ToggleSwitch } from "./ToggleSwitch";
+import { ShortcutCapture } from "./ShortcutCapture";
 import styles from "./SettingsDialog.module.css";
 
 export interface SettingsDialogProps {
@@ -30,14 +35,45 @@ const THEME_LABEL_KEY = {
   system: "settings.theme.system",
 } as const;
 
-type SettingsTab = "general" | "appearance";
+type SettingsTab = "general" | "appearance" | "shortcuts";
 
-const TABS: readonly SettingsTab[] = ["general", "appearance"];
+const TABS: readonly SettingsTab[] = ["general", "appearance", "shortcuts"];
 
 const TAB_LABEL_KEY = {
   general: "settings.tab.general",
   appearance: "settings.tab.appearance",
+  shortcuts: "settings.tab.shortcuts",
 } as const;
+
+/**
+ * Ключ локализованной подписи действия панели. Собран из `PANEL_ACTIONS` —
+ * типобезопасно (`Record<PanelAction, MessageKey>`), поэтому добавление нового
+ * действия без соответствующего ключа перевода поймает typecheck.
+ */
+const ACTION_LABEL_KEY: Record<PanelAction, MessageKey> = {
+  view: "settings.shortcuts.action.view",
+  copy: "settings.shortcuts.action.copy",
+  move: "settings.shortcuts.action.move",
+  mkdir: "settings.shortcuts.action.mkdir",
+  delete: "settings.shortcuts.action.delete",
+  trash: "settings.shortcuts.action.trash",
+  rename: "settings.shortcuts.action.rename",
+  up: "settings.shortcuts.action.up",
+  refresh: "settings.shortcuts.action.refresh",
+  properties: "settings.shortcuts.action.properties",
+  search: "settings.shortcuts.action.search",
+  archive: "settings.shortcuts.action.archive",
+  extract: "settings.shortcuts.action.extract",
+  selectAll: "settings.shortcuts.action.selectAll",
+  filter: "settings.shortcuts.action.filter",
+  newTab: "settings.shortcuts.action.newTab",
+  closeTab: "settings.shortcuts.action.closeTab",
+  nextTab: "settings.shortcuts.action.nextTab",
+  multiRename: "settings.shortcuts.action.multiRename",
+  clipCopy: "settings.shortcuts.action.clipCopy",
+  clipCut: "settings.shortcuts.action.clipCut",
+  clipPaste: "settings.shortcuts.action.clipPaste",
+};
 
 /**
  * Диалог настроек: вкладки General (язык) и Appearance (тема). Кастомный
@@ -50,13 +86,58 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
     theme,
     showHidden,
     foldersFirst,
+    keymap,
     t,
     setLocale,
     setTheme,
     setShowHidden,
     setFoldersFirst,
+    setActionCombos,
+    resetActionKeymap,
+    resetKeymap,
   } = useSettings();
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
+  // Сообщение о конфликте назначения (одна комбинация — два действия). Живёт до
+  // следующего действия пользователя; успешное назначение его очищает.
+  const [conflict, setConflict] = useState<string | null>(null);
+
+  // Назначение захваченной комбинации действию. Дубликат в том же действии —
+  // no-op (не плодим одинаковые чипы). Конфликт с другим действием —
+  // показываем предупреждение и НЕ применяем (одна комбинация не должна вести к
+  // двум действиям).
+  const assignCombo = useCallback(
+    (action: PanelAction, combo: KeyCombo) => {
+      const current = keymap[action];
+      if (current.some((c) => comboEquals(c, combo))) {
+        setConflict(null);
+        return;
+      }
+      const conflictAction = findComboConflict(keymap, combo, action);
+      if (conflictAction !== null) {
+        setConflict(
+          t("settings.shortcuts.conflict", {
+            combo: formatCombo(combo),
+            action: t(ACTION_LABEL_KEY[conflictAction]),
+          }),
+        );
+        return;
+      }
+      setConflict(null);
+      setActionCombos(action, [...current, combo]);
+    },
+    [keymap, setActionCombos, t],
+  );
+
+  const removeCombo = useCallback(
+    (action: PanelAction, combo: KeyCombo) => {
+      setConflict(null);
+      setActionCombos(
+        action,
+        keymap[action].filter((c) => !comboEquals(c, combo)),
+      );
+    },
+    [keymap, setActionCombos],
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -71,7 +152,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
   return (
     <div className={styles.overlay} role="presentation" onClick={onClose}>
       <div
-        className={styles.dialog}
+        className={cx(styles.dialog, activeTab === "shortcuts" && styles.dialogWide)}
         role="dialog"
         aria-modal="true"
         aria-label={t("settings.title")}
@@ -151,6 +232,85 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
                     {t(THEME_LABEL_KEY[option])}
                   </button>
                 ))}
+              </div>
+            </section>
+          )}
+
+          {activeTab === "shortcuts" && (
+            <section className={styles.section}>
+              <div className={styles.shortcutList} data-testid="settings-shortcut-list">
+                {PANEL_ACTIONS.map((action) => (
+                  <div
+                    key={action}
+                    className={styles.shortcutRow}
+                    data-testid={`settings-shortcut-row-${action}`}
+                  >
+                    <span className={styles.shortcutLabel}>{t(ACTION_LABEL_KEY[action])}</span>
+                    <div className={styles.shortcutCombos}>
+                      {keymap[action].length === 0 ? (
+                        <span className={styles.comboNone}>{t("settings.shortcuts.none")}</span>
+                      ) : (
+                        keymap[action].map((combo) => {
+                          const label = formatCombo(combo);
+                          return (
+                            <span key={label} className={styles.comboChip}>
+                              <span>{label}</span>
+                              <button
+                                type="button"
+                                className={styles.comboRemove}
+                                aria-label={t("settings.shortcuts.remove", { combo: label })}
+                                data-testid={`settings-shortcut-remove-${action}-${label}`}
+                                onClick={() => removeCombo(action, combo)}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          );
+                        })
+                      )}
+                      <ShortcutCapture
+                        label="+"
+                        capturingLabel={t("settings.shortcuts.capture")}
+                        onCapture={(combo) => assignCombo(action, combo)}
+                        className={styles.iconButton}
+                        capturingClassName={cx(styles.iconButton, styles.capturing)}
+                        testId={`settings-shortcut-add-${action}`}
+                      />
+                      <button
+                        type="button"
+                        className={styles.iconButton}
+                        aria-label={t("settings.shortcuts.resetRow")}
+                        data-testid={`settings-shortcut-reset-${action}`}
+                        onClick={() => {
+                          setConflict(null);
+                          resetActionKeymap(action);
+                        }}
+                      >
+                        ↺
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {conflict !== null && (
+                <p className={styles.conflict} role="alert" data-testid="settings-shortcut-conflict">
+                  {conflict}
+                </p>
+              )}
+
+              <div className={styles.shortcutFooter}>
+                <button
+                  type="button"
+                  className={styles.button}
+                  data-testid="settings-shortcut-reset-all"
+                  onClick={() => {
+                    setConflict(null);
+                    resetKeymap();
+                  }}
+                >
+                  {t("settings.shortcuts.resetAll")}
+                </button>
               </div>
             </section>
           )}

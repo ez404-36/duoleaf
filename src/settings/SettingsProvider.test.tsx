@@ -1,8 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SettingsProvider } from "./SettingsProvider";
 import { useSettings } from "./useSettings";
+import { DEFAULT_KEYMAP, formatCombo } from "@/lib/keymap";
+
+// Мутаторы провайдера персистят в реальный jsdom-localStorage — чистим после
+// каждого теста, чтобы записи не протекали в другие файлы (порядок-зависимая
+// флакость: тест, читающий дефолты, видел бы чужую сохранённую раскладку).
+afterEach(() => {
+  localStorage.clear();
+});
 
 /** Пробник, отображающий значения контекста и управляющий ими. */
 function Probe(): React.JSX.Element {
@@ -162,5 +170,93 @@ describe("SettingsProvider", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(() => render(<Probe />)).toThrow("SettingsProvider");
     spy.mockRestore();
+  });
+});
+
+/** Пробник раскладки: отображает комбинации copy и управляет ими. */
+function KeymapProbe(): React.JSX.Element {
+  const { keymap, setActionCombos, resetActionKeymap, resetKeymap } = useSettings();
+  return (
+    <div>
+      <span data-testid="copy-combos">{keymap.copy.map(formatCombo).join(",")}</span>
+      <span data-testid="view-combos">{keymap.view.map(formatCombo).join(",")}</span>
+      <button
+        type="button"
+        data-testid="set-copy"
+        onClick={() => setActionCombos("copy", [{ key: "c", alt: true, shift: false, ctrl: false }])}
+      >
+        set
+      </button>
+      <button type="button" data-testid="reset-copy" onClick={() => resetActionKeymap("copy")}>
+        reset-copy
+      </button>
+      <button type="button" data-testid="reset-all" onClick={() => resetKeymap()}>
+        reset-all
+      </button>
+    </div>
+  );
+}
+
+describe("SettingsProvider — раскладка горячих клавиш", () => {
+  it("дефолтная раскладка доступна в контексте", () => {
+    render(
+      <SettingsProvider initialLocale="ru" initialTheme="light">
+        <KeymapProbe />
+      </SettingsProvider>,
+    );
+    expect(screen.getByTestId("copy-combos")).toHaveTextContent("F5");
+  });
+
+  it("уважает initialKeymap", () => {
+    const custom = {
+      ...DEFAULT_KEYMAP,
+      view: [{ key: "e", alt: false, shift: false, ctrl: true }],
+    };
+    render(
+      <SettingsProvider initialLocale="ru" initialTheme="light" initialKeymap={custom}>
+        <KeymapProbe />
+      </SettingsProvider>,
+    );
+    expect(screen.getByTestId("view-combos")).toHaveTextContent("Ctrl+E");
+  });
+
+  it("setActionCombos заменяет комбинации действия", async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsProvider initialLocale="ru" initialTheme="light">
+        <KeymapProbe />
+      </SettingsProvider>,
+    );
+    await user.click(screen.getByTestId("set-copy"));
+    expect(screen.getByTestId("copy-combos")).toHaveTextContent("Alt+C");
+    expect(screen.getByTestId("copy-combos")).not.toHaveTextContent("F5");
+  });
+
+  it("resetActionKeymap возвращает дефолт одной строки", async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsProvider initialLocale="ru" initialTheme="light">
+        <KeymapProbe />
+      </SettingsProvider>,
+    );
+    await user.click(screen.getByTestId("set-copy"));
+    await user.click(screen.getByTestId("reset-copy"));
+    expect(screen.getByTestId("copy-combos")).toHaveTextContent("F5");
+  });
+
+  it("resetKeymap возвращает всю раскладку к дефолту", async () => {
+    const user = userEvent.setup();
+    const custom = {
+      ...DEFAULT_KEYMAP,
+      copy: [{ key: "c", alt: true, shift: false, ctrl: false }],
+    };
+    render(
+      <SettingsProvider initialLocale="ru" initialTheme="light" initialKeymap={custom}>
+        <KeymapProbe />
+      </SettingsProvider>,
+    );
+    expect(screen.getByTestId("copy-combos")).toHaveTextContent("Alt+C");
+    await user.click(screen.getByTestId("reset-all"));
+    expect(screen.getByTestId("copy-combos")).toHaveTextContent("F5");
   });
 });

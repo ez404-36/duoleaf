@@ -233,7 +233,7 @@ export function DualPanelManager({
   );
   const resolveLeftPath = useMemo(() => resolveInitialPathFor("left"), [resolveInitialPathFor]);
   const resolveRightPath = useMemo(() => resolveInitialPathFor("right"), [resolveInitialPathFor]);
-  const { t, showHidden, foldersFirst, viewMode } = useSettings();
+  const { t, showHidden, foldersFirst, viewMode, keymap } = useSettings();
   const panelDisplayOptions = useMemo(
     () => ({ showHidden, foldersFirst }),
     [showHidden, foldersFirst],
@@ -947,7 +947,7 @@ export function DualPanelManager({
         activePanel.moveCursor(direction, e.shiftKey, columns);
         return;
       }
-      const action = actionForEvent(e.key, e.altKey, e.shiftKey, e.ctrlKey || e.metaKey);
+      const action = actionForEvent(keymap, e.key, e.altKey, e.shiftKey, e.ctrlKey || e.metaKey);
       if (action === null) {
         return;
       }
@@ -1064,6 +1064,7 @@ export function DualPanelManager({
     tabsOf,
     activeId,
     viewMode,
+    keymap,
   ]);
 
   // Действия тулбара для панели `side`. Клик по кнопке делает панель активной
