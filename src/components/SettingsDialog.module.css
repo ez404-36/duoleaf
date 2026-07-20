@@ -8,27 +8,133 @@
   background: rgba(0, 0, 0, 0.45);
 }
 
+/*
+ * Размер диалога фиксирован (ширина и высота) и не зависит от активного
+ * раздела настроек — иначе переключение секций «дёргает» модалку. Раздел
+ * «Горячие клавиши» самый крупный, остальные короче — контент каждого
+ * раздела скроллится в своей области (`.tabPanel`), а не растягивает диалог.
+ */
 .dialog {
-  width: min(440px, 94vw);
+  display: flex;
+  flex-direction: column;
+  width: min(640px, 94vw);
+  height: min(560px, 88vh);
   background: var(--color-bg-elevated);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-elevated);
-  padding: var(--space-6);
   color: var(--color-text);
+  /*
+   * `.header`/`.body` full-bleed без padding на `.dialog` — фон и границы
+   * (правая у `.nav`, нижняя у `.header`) доходят до самых краёв диалога.
+   */
+  overflow: hidden;
 }
 
 /*
- * Таб «Горячие клавиши» — таблица «действие → комбинации» шире и выше прочих
- * секций, поэтому диалог расширяется и ограничивается по высоте со скроллом
- * тела таба.
+ * Компактная шапка (padding вместо более крупного margin у `.title`) —
+ * заголовок не должен занимать много вертикального места. `border-bottom`
+ * full-bleed (не margin) чётко отделяет шапку от панелей `.nav`/`.tabPanel`
+ * под ней — та же логика явного разделения, что у `.nav` (border-right).
  */
-.dialogWide {
-  width: min(620px, 94vw);
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--color-border-strong);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+}
+
+/*
+ * Кнопка закрытия диалога — вынесена в правую часть шапки вместо отдельного
+ * футера (диалог настроек не требует подтверждения — «Закрыть» не действие, а
+ * просто выход). Danger-акцент (красная рамка) — визуальный маркер «выход»,
+ * тот же принцип, что у danger-кнопок ConfirmDialog/PropertiesDialog, но без
+ * заливки (это не разрушительное действие, а нейтральное закрытие).
+ */
+.closeButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-danger);
+  cursor: pointer;
+}
+
+.closeButton:hover {
+  background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+}
+
+.closeButton:focus-visible {
+  outline: 2px solid var(--color-danger);
+  outline-offset: 1px;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 168px;
+  gap: var(--space-1);
+  /* Левая панель меню визуально обособлена от контента: собственный фон
+     (темнее/светлее `.dialog` в зависимости от темы) + чёткая граница
+     справа, а не просто узкая линия-разделитель. */
+  background: var(--color-bg);
+  border-right: 1px solid var(--color-border-strong);
+  /* `.dialog` скруглён и обрезает переполнение (`overflow: hidden`) — левый
+     нижний угол `.nav` (full-bleed фон) должен повторять радиус диалога,
+     иначе прямой угол торчал бы поверх скруглённой рамки. */
+  border-bottom-left-radius: var(--radius-lg);
+  padding: var(--space-5) var(--space-3);
+  overflow-y: auto;
+}
+
+.tabPanel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-5) var(--space-6) var(--space-6);
+  overflow-y: auto;
+}
+
+/*
+ * Раздел «Горячие клавиши» растягивается на всю доступную высоту панели
+ * (обычные `.section` General/Appearance короче контента и не нуждаются в
+ * этом — сохраняют естественную высоту как блочные элементы во flex-колонке
+ * `.tabPanel`). `.shortcutList` занимает оставшееся место (`flex: 1`) вместо
+ * фиксированного `max-height` — иначе под коротким списком (мало действий с
+ * назначенными комбинациями умещается на экране) оставалась пустота, и
+ * кнопка «Сбросить все» повисала посередине панели вместо низа.
+ */
+.shortcutsSection {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .shortcutList {
-  max-height: min(60vh, 460px);
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -127,41 +233,35 @@
   font-size: var(--font-size-sm);
 }
 
-.title {
-  margin: 0 0 var(--space-5);
-  font-size: var(--font-size-lg);
-  font-weight: 600;
-}
-
-.tabs {
-  display: flex;
-  gap: var(--space-1);
-  margin-bottom: var(--space-5);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.tab {
-  padding: var(--space-2) var(--space-4);
+.navItem {
+  padding: var(--space-2) var(--space-3);
   border: none;
-  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-md);
   background: none;
   color: var(--color-text-muted);
   font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
-.tab:hover {
+.navItem:hover {
+  background: var(--color-bg-hover);
   color: var(--color-text);
 }
 
-.tab:focus-visible {
+.navItem:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: -2px;
 }
 
-.tabActive {
-  color: var(--color-text);
-  border-bottom-color: var(--color-accent);
+.navItemActive {
+  background: var(--color-accent);
+  color: var(--color-text-inverse);
+}
+
+.navItemActive:hover {
+  background: var(--color-accent-hover);
+  color: var(--color-text-inverse);
 }
 
 .section {
@@ -180,26 +280,6 @@
   display: flex;
   gap: var(--space-2);
   flex-wrap: wrap;
-}
-
-.select {
-  width: 100%;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-panel);
-  color: var(--color-text);
-  font: inherit;
-  cursor: pointer;
-}
-
-.select:hover {
-  background: var(--color-bg-hover);
-}
-
-.select:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
 }
 
 .toggles {
@@ -243,12 +323,6 @@
   background: var(--color-accent-hover);
   border-color: var(--color-accent-hover);
   color: var(--color-text-inverse);
-}
-
-.actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: var(--space-5);
 }
 
 .button {

@@ -18,14 +18,16 @@ afterEach(() => {
 });
 
 describe("SettingsDialog", () => {
-  it("рендерит заголовок, вкладки и селектор языка (RU) на вкладке General", () => {
+  it("рендерит заголовок, вкладки и селектор языка (RU) на вкладке General", async () => {
+    const user = userEvent.setup();
     renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
     expect(screen.getByTestId("settings-dialog")).toHaveTextContent("Настройки");
     expect(screen.getByTestId("settings-tab-general")).toHaveTextContent("Общие");
     expect(screen.getByTestId("settings-tab-appearance")).toHaveTextContent("Оформление");
-    expect(screen.getByTestId("settings-locale-select")).toHaveValue("ru");
-    expect(screen.getByTestId("settings-locale-select")).toHaveTextContent("Русский");
-    expect(screen.getByTestId("settings-locale-select")).toHaveTextContent("English");
+    expect(screen.getByTestId("settings-locale-select-trigger")).toHaveTextContent("Русский");
+    await user.click(screen.getByTestId("settings-locale-select-trigger"));
+    expect(screen.getByTestId("settings-locale-select-option-ru")).toHaveTextContent("Русский");
+    expect(screen.getByTestId("settings-locale-select-option-en")).toHaveTextContent("English");
   });
 
   it("вкладка Appearance показывает опции темы", async () => {
@@ -67,16 +69,17 @@ describe("SettingsDialog", () => {
 
   it("селектор языка отражает текущую локаль", () => {
     renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
-    expect(screen.getByTestId("settings-locale-select")).toHaveValue("ru");
+    expect(screen.getByTestId("settings-locale-select-trigger")).toHaveTextContent("Русский");
   });
 
-  it("переключение языка через select перерисовывает интерфейс на EN", async () => {
+  it("переключение языка через кастомный select перерисовывает интерфейс на EN", async () => {
     const user = userEvent.setup();
     renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
-    await user.selectOptions(screen.getByTestId("settings-locale-select"), "en");
+    await user.click(screen.getByTestId("settings-locale-select-trigger"));
+    await user.click(screen.getByTestId("settings-locale-select-option-en"));
     expect(screen.getByTestId("settings-dialog")).toHaveTextContent("Settings");
     expect(screen.getByTestId("settings-tab-appearance")).toHaveTextContent("Appearance");
-    expect(screen.getByTestId("settings-locale-select")).toHaveValue("en");
+    expect(screen.getByTestId("settings-locale-select-trigger")).toHaveTextContent("English");
   });
 
   it("переключение темы обновляет data-theme и активную кнопку", async () => {

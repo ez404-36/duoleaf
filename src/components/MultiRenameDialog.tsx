@@ -4,6 +4,7 @@ import type { FileEntry } from "@/types/sftp";
 import type { MultiRenameCaseMode, MultiRenameRule, RenamePair } from "@/lib/multiRename";
 import { DEFAULT_MULTI_RENAME_RULE, buildRenamePlan, planSafeExecutionOrder } from "@/lib/multiRename";
 import { useSettings } from "@/settings/useSettings";
+import { Select } from "./Select";
 import styles from "./MultiRenameDialog.module.css";
 
 export type { RenamePair };
@@ -191,18 +192,16 @@ export function MultiRenameDialog({
 
           <label className={styles.field}>
             <span className={styles.label}>{t("multiRename.caseModeLabel")}</span>
-            <select
-              className={styles.select}
+            <Select
               value={rule.caseMode}
-              data-testid="mrt-case-mode"
-              onChange={(e) => patchRule({ caseMode: e.target.value as MultiRenameCaseMode })}
-            >
-              {CASE_MODES.map((mode) => (
-                <option key={mode} value={mode}>
-                  {t(`multiRename.caseMode.${mode}`)}
-                </option>
-              ))}
-            </select>
+              options={CASE_MODES.map((mode) => ({
+                value: mode,
+                label: t(`multiRename.caseMode.${mode}`),
+              }))}
+              onChange={(next) => patchRule({ caseMode: next })}
+              ariaLabel={t("multiRename.caseModeLabel")}
+              testId="mrt-case-mode"
+            />
           </label>
           <div className={styles.checkboxRow}>
             <input
