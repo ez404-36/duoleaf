@@ -4,6 +4,7 @@ import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import { LOCAL_SOURCE, sameSource } from "@/types/panel";
 import type { ViewContent } from "@/types/fsView";
+import type { ToastVariant } from "@/toast/ToastContext";
 import type { AttrChange } from "@/types/attrs";
 import type { PanelId } from "@/types/panel";
 import type { LoadDir, PanelController } from "@/hooks/usePanel";
@@ -22,6 +23,7 @@ import type { ConnectResult } from "@/services/sshInventory";
 import type { HostKeyDecision } from "@/types/hostKey";
 import { FilePanel } from "./FilePanel";
 import { FileViewer } from "./FileViewer";
+import { FileEditor } from "./FileEditor";
 import { PropertiesDialog } from "./PropertiesDialog";
 import { SearchDialog } from "./SearchDialog";
 import { ArchiveDialog } from "./ArchiveDialog";
@@ -57,6 +59,14 @@ interface PendingConfirm {
   readonly resolve: (ok: boolean) => void;
 }
 
+/** Решение по вопросу «Сохранить перед закрытием?» в редакторе F4. */
+type EditorCloseDecision = "save" | "discard" | "cancel";
+
+/** Ожидающий ответа запрос закрытия редактора (трёхисходный Promise-мост). */
+interface PendingEditorClose {
+  readonly resolve: (decision: EditorCloseDecision) => void;
+}
+
 /**
  * Внутренний файловый буфер обмена (Ctrl+C/X/V). Хранит источник, директорию и
  * записи на момент копирования/вырезания, а также режим. `cut` помечает записи
@@ -77,6 +87,12 @@ const EMPTY_CUT_NAMES: ReadonlySet<string> = new Set();
 export interface DualPanelDeps {
   readonly loadDir: LoadDir;
   readonly viewFile: (source: PanelSource, path: string) => Promise<ViewContent>;
+  /**
+   * Записывает текстовое содержимое в файл (сохранение из редактора F4). Только
+   * local — для remote-источника реализация должна отклонять промис с понятным
+   * сообщением (см. `defaultPanelDeps.ts`), как `trashPath`.
+   */
+  readonly writeFile: (source: PanelSource, path: string, contents: string) => Promise<void>;
   readonly makeDir: (source: PanelSource, path: string) => Promise<void>;
   readonly deletePath: (source: PanelSource, path: string, isDir: boolean) => Promise<void>;
   /**
@@ -171,14 +187,30 @@ export interface DualPanelManagerProps {
   readonly leftSource?: PanelSource;
   readonly rightSource?: PanelSource;
   readonly initialPath: string;
-  /** Репортер ошибок операций (обычно toast). Ошибки не роняют UI. */
+  /** Репортер ошибок операций (обычно toast, `error`-вариант). Ошибки не роняют UI. */
   readonly onError?: (message: string) => void;
+  /**
+   * Уведомление не-ошибочного характера (успех/предупреждение/инфо) — обычно
+   * toast с соответствующим вариантом. Необязателен: если не задан, сообщение
+   * уходит в {@link onError} как фолбэк (обратная совместимость).
+   */
+  readonly notify?: (message: string, variant: ToastVariant) => void;
 }
 
 interface ViewerState {
   readonly name: string;
+  readonly path: string;
+  readonly source: PanelSource;
   readonly content: ViewContent | null;
   readonly error: string | null;
+}
+
+/** Состояние открытого редактора F4 (только local text-файл). */
+interface EditorState {
+  readonly name: string;
+  readonly path: string;
+  readonly source: PanelSource;
+  readonly initialText: string;
 }
 
 interface PropsState {
@@ -194,6 +226,7 @@ export function DualPanelManager({
   rightSource: initialRightSource = LOCAL_SOURCE,
   initialPath,
   onError,
+  notify: notifyProp,
 }: DualPanelManagerProps): JSX.Element {
   // Источник панели — изменяемое состояние (не фиксированный проп), чтобы
   // HostSelector мог переключать панель между local и SSH-хостами в рантайме.
@@ -248,6 +281,7 @@ export function DualPanelManager({
   );
   const [activeId, setActiveId] = useState<PanelId>("left");
   const [viewer, setViewer] = useState<ViewerState | null>(null);
+  const [editor, setEditor] = useState<EditorState | null>(null);
   const [propsState, setPropsState] = useState<PropsState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [archiveMode, setArchiveMode] = useState<ArchiveMode | null>(null);
@@ -262,6 +296,7 @@ export function DualPanelManager({
   } | null>(null);
   const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const [pendingEditorClose, setPendingEditorClose] = useState<PendingEditorClose | null>(null);
   // Ожидающий подтверждения TOFU-запрос (host-key unknown/changed) для смены
   // источника панели `pendingSide` на `alias`.
   const [pendingHostKey, setPendingHostKey] = useState<{
@@ -330,6 +365,15 @@ export function DualPanelManager({
     });
   }, []);
 
+  // Трёхисходный вопрос «Сохранить перед закрытием?» для редактора F4 (save/
+  // discard/cancel) через отдельный Promise-мост к ConfirmDialog с вторичной
+  // кнопкой. Escape/оверлей на диалоге = cancel (остаться в редакторе).
+  const confirmEditorClose = useCallback((): Promise<EditorCloseDecision> => {
+    return new Promise((resolve) => {
+      setPendingEditorClose({ resolve });
+    });
+  }, []);
+
   const promptName = deps.promptName ?? uiPrompt;
   const confirm = deps.confirm ?? uiConfirm;
 
@@ -338,16 +382,17 @@ export function DualPanelManager({
       if (entry.kind === "directory") {
         return;
       }
-      setViewer({ name: entry.name, content: null, error: null });
+      const path = joinPath(activePanel.path, entry.name);
+      const source = activePanel.source;
+      setViewer({ name: entry.name, path, source, content: null, error: null });
       try {
-        const content = await deps.viewFile(
-          activePanel.source,
-          joinPath(activePanel.path, entry.name),
-        );
-        setViewer({ name: entry.name, content, error: null });
+        const content = await deps.viewFile(source, path);
+        setViewer({ name: entry.name, path, source, content, error: null });
       } catch (e) {
         setViewer({
           name: entry.name,
+          path,
+          source,
           content: null,
           error: e instanceof Error ? e.message : String(e),
         });
@@ -390,6 +435,95 @@ export function DualPanelManager({
     },
     [onError],
   );
+
+  // Не-ошибочное уведомление (успех/предупреждение/инфо). Использует `notify`,
+  // если задан; иначе — фолбэк на `onError` (обратная совместимость), где вариант
+  // теряется. Отделено от `reportError`, чтобы успех сохранения не красился как
+  // ошибка (см. toast-варианты).
+  const notify = useCallback(
+    (message: string, variant: ToastVariant) => {
+      if (notifyProp !== undefined) {
+        notifyProp(message, variant);
+      } else {
+        onError?.(message);
+      }
+    },
+    [notifyProp, onError],
+  );
+
+  // Открывает файл в редакторе F4. Только текстовые файлы: содержимое читается
+  // через тот же `viewFile` (детект text/binary/image/toolarge на backend). Если
+  // это не простой текст — открываем read-only во `FileViewer` + предупреждение
+  // (правка бинарных/больших/картинок не поддерживается). Remote-источник тоже
+  // деградирует в просмотр: запись доступна только для local (см. deps.writeFile).
+  const openEditor = useCallback(
+    async (entry: FileEntry) => {
+      if (entry.kind === "directory") {
+        return;
+      }
+      const path = joinPath(activePanel.path, entry.name);
+      const source = activePanel.source;
+      let content: ViewContent;
+      try {
+        content = await deps.viewFile(source, path);
+      } catch (e) {
+        reportError(e);
+        return;
+      }
+      if (content.kind !== "text" || source.kind !== "local") {
+        // Не редактируемый (бинарный/большой/изображение) или не-local: показываем
+        // предупреждение и открываем read-only просмотр вместо редактора.
+        notify(t("editor.notEditable", { name: entry.name }), "warning");
+        setViewer({ name: entry.name, path, source, content, error: null });
+        return;
+      }
+      setEditor({ name: entry.name, path, source, initialText: content.text });
+    },
+    [deps, activePanel, reportError, notify, t],
+  );
+
+  // Сохранение из редактора: пишет содержимое через deps.writeFile, показывает
+  // success-toast и перезагружает панели того же источника (обновить размер/mtime
+  // в листинге). При ошибке промис отклоняется — FileEditor покажет её inline и
+  // не закроется.
+  const saveEditor = useCallback(
+    async (text: string) => {
+      if (editor === null) {
+        return;
+      }
+      await deps.writeFile(editor.source, editor.path, text);
+      notify(t("editor.saved", { name: editor.name }), "success");
+      if (left.source.kind === editor.source.kind) {
+        void left.reload();
+      }
+      if (right.source.kind === editor.source.kind) {
+        void right.reload();
+      }
+      // Обновляем базовую линию, чтобы после сохранения флаг «изменено» сбросился.
+      setEditor((prev) => (prev === null ? null : { ...prev, initialText: text }));
+    },
+    [editor, deps, notify, t, left, right],
+  );
+
+  // Переключение «Просмотр → Редактирование» по кнопке в FileViewer. Содержимое
+  // уже загружено в состоянии просмотрщика (text), повторное чтение не нужно.
+  // Кнопка показывается только для редактируемого файла (text + local), поэтому
+  // здесь лишь defensive-проверка; при несоответствии — no-op.
+  const editFromViewer = useCallback(() => {
+    if (viewer === null || viewer.content === null || viewer.content.kind !== "text") {
+      return;
+    }
+    if (viewer.source.kind !== "local") {
+      return;
+    }
+    setEditor({
+      name: viewer.name,
+      path: viewer.path,
+      source: viewer.source,
+      initialText: viewer.content.text,
+    });
+    setViewer(null);
+  }, [viewer]);
 
   const setSourceOf = useCallback((id: PanelId, source: PanelSource): void => {
     if (id === "left") {
@@ -812,6 +946,15 @@ export function DualPanelManager({
     }
   }, [targetsOf, openViewer]);
 
+  // F4: редактирование первого не-директория цели активной панели.
+  const runEdit = useCallback(async () => {
+    const entries = targetsOf();
+    const file = entries.find((e) => e.kind !== "directory");
+    if (file) {
+      await openEditor(file);
+    }
+  }, [targetsOf, openEditor]);
+
   const openSearchHit = useCallback(
     (hit: SearchHit): void => {
       // Переходим в директорию найденной записи (родитель для файла, сам путь
@@ -901,12 +1044,14 @@ export function DualPanelManager({
     const onKey = (e: KeyboardEvent): void => {
       if (
         viewer !== null ||
+        editor !== null ||
         propsState !== null ||
         searchOpen ||
         archiveMode !== null ||
         multiRenameState !== null ||
         pendingPrompt !== null ||
-        pendingConfirm !== null
+        pendingConfirm !== null ||
+        pendingEditorClose !== null
       ) {
         return; // модалы перехватывают свои клавиши
       }
@@ -958,6 +1103,9 @@ export function DualPanelManager({
       switch (action) {
         case "view":
           void runView();
+          break;
+        case "edit":
+          void runEdit();
           break;
         case "copy":
           void runCopyOrMove(false);
@@ -1039,14 +1187,17 @@ export function DualPanelManager({
     return () => window.removeEventListener("keydown", onKey);
   }, [
     viewer,
+    editor,
     propsState,
     searchOpen,
     archiveMode,
     multiRenameState,
     pendingPrompt,
     pendingConfirm,
+    pendingEditorClose,
     targetsOf,
     runView,
+    runEdit,
     runCopyOrMove,
     runMkdir,
     runDelete,
@@ -1125,6 +1276,7 @@ export function DualPanelManager({
   // логики). hasTarget завязан на targetsOf() (активная панель).
   const functionKeyActions: FunctionKeyActions = {
     onView: () => void runView(),
+    onEdit: () => void runEdit(),
     onCopy: () => void runCopyOrMove(false),
     onMove: () => void runCopyOrMove(true),
     onMkdir: () => void runMkdir(),
@@ -1435,6 +1587,37 @@ export function DualPanelManager({
           content={viewer.content}
           error={viewer.error}
           onClose={() => setViewer(null)}
+          {...(viewer.content?.kind === "text" && viewer.source.kind === "local"
+            ? { onEdit: editFromViewer }
+            : {})}
+        />
+      )}
+      {editor !== null && (
+        <FileEditor
+          name={editor.name}
+          initialText={editor.initialText}
+          onSave={saveEditor}
+          onClose={() => setEditor(null)}
+          confirmClose={confirmEditorClose}
+        />
+      )}
+      {pendingEditorClose !== null && (
+        <ConfirmDialog
+          message={t("editor.unsavedConfirm")}
+          confirmLabel={t("editor.unsavedYes")}
+          secondaryLabel={t("editor.unsavedNo")}
+          onConfirm={() => {
+            pendingEditorClose.resolve("save");
+            setPendingEditorClose(null);
+          }}
+          onSecondary={() => {
+            pendingEditorClose.resolve("discard");
+            setPendingEditorClose(null);
+          }}
+          onCancel={() => {
+            pendingEditorClose.resolve("cancel");
+            setPendingEditorClose(null);
+          }}
         />
       )}
       {propsState !== null && (

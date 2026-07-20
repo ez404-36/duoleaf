@@ -56,6 +56,12 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
       }
       return Promise.reject(new Error("Просмотр remote-файлов подключается позже"));
     },
+    writeFile: (source, path, contents) => {
+      if (source.kind === "local") {
+        return fs.writeTextFile(path, contents);
+      }
+      return Promise.reject(new Error("Редактирование remote-файлов подключается позже"));
+    },
     makeDir: (source, path) => fs.makeDir(source, path),
     deletePath: (source, path, isDir) => fs.deletePath(source, path, isDir),
     trashPath: (source, path) => {

@@ -22,6 +22,7 @@ function makeDeps(): DualPanelDeps {
   return {
     loadDir: vi.fn(() => Promise.resolve(empty)),
     viewFile: vi.fn(() => Promise.reject(new Error("no"))),
+    writeFile: vi.fn(() => Promise.resolve()),
     makeDir: vi.fn(() => Promise.resolve()),
     deletePath: vi.fn(() => Promise.resolve()),
     trashPath: vi.fn(() => Promise.resolve()),

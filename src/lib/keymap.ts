@@ -53,6 +53,7 @@ export function normalizeComboKey(key: string): string {
  */
 export const DEFAULT_KEYMAP: Keymap = {
   view: [combo("F3")],
+  edit: [combo("F4")],
   copy: [combo("F5")],
   move: [combo("F6")],
   mkdir: [combo("F7")],

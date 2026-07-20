@@ -31,6 +31,7 @@ function makeDeps(overrides?: Partial<DualPanelDeps>): DualPanelDeps {
     viewFile: vi.fn(
       (): Promise<ViewContent> => Promise.resolve({ kind: "text", text: "содержимое" }),
     ),
+    writeFile: vi.fn(() => Promise.resolve()),
     makeDir: vi.fn(() => Promise.resolve()),
     deletePath: vi.fn(() => Promise.resolve()),
     trashPath: vi.fn(() => Promise.resolve()),
@@ -104,6 +105,196 @@ describe("DualPanelManager", () => {
     await user.click(rows[0]!); // выделяем
     await user.keyboard("{F3}");
     expect(await screen.findByTestId("file-viewer")).toBeInTheDocument();
+  });
+
+  it("F3 для local текстового файла показывает кнопку «Редактировать»", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      viewFile: vi.fn(
+        (): Promise<ViewContent> => Promise.resolve({ kind: "text", text: "содержимое" }),
+      ),
+    });
+    await renderReady(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{F3}");
+    await screen.findByTestId("file-viewer");
+    expect(screen.getByTestId("viewer-edit")).toBeInTheDocument();
+  });
+
+  it("F3 для бинарного файла НЕ показывает кнопку «Редактировать»", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      viewFile: vi.fn(
+        (): Promise<ViewContent> =>
+          Promise.resolve({ kind: "binary", hexPreview: "00 ff", size: 2 }),
+      ),
+    });
+    await renderReady(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{F3}");
+    await screen.findByTestId("file-viewer");
+    expect(screen.queryByTestId("viewer-edit")).not.toBeInTheDocument();
+  });
+
+  it("кнопка «Редактировать» в просмотрщике переключает F3 → F4 без повторного чтения", async () => {
+    const user = userEvent.setup();
+    const viewFile = vi.fn(
+      (): Promise<ViewContent> => Promise.resolve({ kind: "text", text: "исходное" }),
+    );
+    const deps = makeDeps({ viewFile });
+    await renderReady(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{F3}");
+    await screen.findByTestId("file-viewer");
+    expect(viewFile).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByTestId("viewer-edit"));
+    // Просмотрщик закрылся, открылся редактор с тем же содержимым.
+    expect(await screen.findByTestId("file-editor")).toBeInTheDocument();
+    expect(screen.queryByTestId("file-viewer")).not.toBeInTheDocument();
+    expect(screen.getByTestId("editor-textarea")).toHaveValue("исходное");
+    // Повторного чтения файла не было (содержимое взято из состояния просмотрщика).
+    expect(viewFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("F4 открывает редактор для текстового файла с его содержимым", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      viewFile: vi.fn(
+        (): Promise<ViewContent> => Promise.resolve({ kind: "text", text: "текст файла" }),
+      ),
+    });
+    await renderReady(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{F4}");
+    expect(await screen.findByTestId("file-editor")).toBeInTheDocument();
+    expect(screen.getByTestId("editor-textarea")).toHaveValue("текст файла");
+  });
+
+  it("F4 на не-текстовом файле открывает просмотрщик и репортит предупреждение", async () => {
+    const user = userEvent.setup();
+    const onError = vi.fn();
+    const notify = vi.fn();
+    const deps = makeDeps({
+      viewFile: vi.fn(
+        (): Promise<ViewContent> =>
+          Promise.resolve({ kind: "binary", hexPreview: "00 ff", size: 2 }),
+      ),
+    });
+    render(
+      <DualPanelManager deps={deps} initialPath="/home" onError={onError} notify={notify} />,
+    );
+    const rows = await screen.findAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{F4}");
+    // Открылся read-only просмотрщик, а не редактор.
+    expect(await screen.findByTestId("file-viewer")).toBeInTheDocument();
+    expect(screen.queryByTestId("file-editor")).not.toBeInTheDocument();
+    // Предупреждение — warning-вариант, не ошибка.
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith(
+        expect.stringContaining("нельзя редактировать"),
+        "warning",
+      ),
+    );
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("сохранение из редактора (F4) вызывает writeFile и success-toast (не ошибка)", async () => {
+    const user = userEvent.setup();
+    const onError = vi.fn();
+    const notify = vi.fn();
+    const writeFile = vi.fn(() => Promise.resolve());
+    const deps = makeDeps({
+      viewFile: vi.fn(
+        (): Promise<ViewContent> => Promise.resolve({ kind: "text", text: "old" }),
+      ),
+      writeFile,
+    });
+    render(
+      <DualPanelManager deps={deps} initialPath="/home" onError={onError} notify={notify} />,
+    );
+    const rows = await screen.findAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{F4}");
+    await screen.findByTestId("file-editor");
+    await user.type(screen.getByTestId("editor-textarea"), "!");
+    await user.click(screen.getByTestId("editor-save"));
+    await waitFor(() =>
+      expect(writeFile).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt", "old!"),
+    );
+    // Успех — success-вариант (зелёный toast), а НЕ onError (красный).
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith(expect.stringContaining("сохранён"), "success"),
+    );
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("закрытие редактора с изменениями показывает вопрос «Сохранить перед закрытием?»", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      viewFile: vi.fn(
+        (): Promise<ViewContent> => Promise.resolve({ kind: "text", text: "old" }),
+      ),
+    });
+    await renderReady(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{F4}");
+    await screen.findByTestId("file-editor");
+    await user.type(screen.getByTestId("editor-textarea"), "!");
+    await user.click(screen.getByTestId("editor-close"));
+    // Появился трёхкнопочный вопрос (Да/Нет/Отмена).
+    expect(await screen.findByTestId("confirm-dialog")).toHaveTextContent("Сохранить перед закрытием?");
+    expect(screen.getByTestId("confirm-ok")).toHaveTextContent("Да");
+    expect(screen.getByTestId("confirm-secondary")).toHaveTextContent("Нет");
+  });
+
+  it("вопрос закрытия: «Нет» закрывает редактор без сохранения", async () => {
+    const user = userEvent.setup();
+    const writeFile = vi.fn(() => Promise.resolve());
+    const deps = makeDeps({
+      viewFile: vi.fn(
+        (): Promise<ViewContent> => Promise.resolve({ kind: "text", text: "old" }),
+      ),
+      writeFile,
+    });
+    await renderReady(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{F4}");
+    await screen.findByTestId("file-editor");
+    await user.type(screen.getByTestId("editor-textarea"), "!");
+    await user.click(screen.getByTestId("editor-close"));
+    await user.click(await screen.findByTestId("confirm-secondary")); // «Нет»
+    await waitFor(() => expect(screen.queryByTestId("file-editor")).not.toBeInTheDocument());
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("вопрос закрытия: «Да» сохраняет и закрывает редактор", async () => {
+    const user = userEvent.setup();
+    const writeFile = vi.fn(() => Promise.resolve());
+    const deps = makeDeps({
+      viewFile: vi.fn(
+        (): Promise<ViewContent> => Promise.resolve({ kind: "text", text: "old" }),
+      ),
+      writeFile,
+    });
+    await renderReady(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{F4}");
+    await screen.findByTestId("file-editor");
+    await user.type(screen.getByTestId("editor-textarea"), "!");
+    await user.click(screen.getByTestId("editor-close"));
+    await user.click(await screen.findByTestId("confirm-ok")); // «Да»
+    await waitFor(() =>
+      expect(writeFile).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt", "old!"),
+    );
+    await waitFor(() => expect(screen.queryByTestId("file-editor")).not.toBeInTheDocument());
   });
 
   it("F7 создаёт директорию через prompt", async () => {

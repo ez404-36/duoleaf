@@ -46,6 +46,23 @@ describe("makeDefaultPanelDeps", () => {
     );
   });
 
+  it("writeFile для local вызывает fs_local_write_text", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    const deps = makeDefaultPanelDeps();
+    await deps.writeFile(local, "/f.txt", "текст");
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_write_text", {
+      path: "/f.txt",
+      contents: "текст",
+    });
+  });
+
+  it("writeFile для remote отклоняется", async () => {
+    const deps = makeDefaultPanelDeps();
+    await expect(
+      deps.writeFile({ kind: "remote", alias: "web" }, "/f.txt", "x"),
+    ).rejects.toThrow("подключается позже");
+  });
+
   it("makeDir делегирует", async () => {
     invokeMock.mockResolvedValueOnce(undefined);
     const deps = makeDefaultPanelDeps();

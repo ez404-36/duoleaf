@@ -258,6 +258,58 @@ pub fn create_file(path: &Path) -> Result<(), LocalFsError> {
     Ok(())
 }
 
+/// Атомарно записывает текстовое содержимое в файл (перезаписывая существующий).
+///
+/// Пишет во временный файл в той же директории, затем `rename` поверх целевого —
+/// так частичная запись при сбое/отключении питания не обрежет исходный файл
+/// (rename на одной ФС атомарен). При перезаписи существующего файла сохраняет
+/// его права (Unix: mode копируется на временный файл до rename).
+///
+/// # Errors
+/// [`LocalFsError::Io`] при сбое записи/переименования или если у пути нет
+/// родительской директории.
+pub fn write_text(path: &Path, contents: &str) -> Result<(), LocalFsError> {
+    let parent = path.parent().ok_or_else(|| {
+        LocalFsError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "у пути нет родительской директории",
+        ))
+    })?;
+
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(LocalFsError::NonUtf8Name)?;
+
+    // Уникальное имя временного файла в той же директории (одна ФС → атомарный
+    // rename). pid+имя достаточно для не-конкурентной правки из одного окна.
+    let tmp = parent.join(format!(".{file_name}.duoleaf-tmp-{}", std::process::id()));
+
+    // Пишем во временный файл, чистим его при любой ошибке ниже.
+    let write_result = fs::write(&tmp, contents.as_bytes());
+    if let Err(e) = write_result {
+        fs::remove_file(&tmp).ok();
+        return Err(LocalFsError::Io(e));
+    }
+
+    // Сохраняем права исходного файла (если он существовал) на временном файле,
+    // чтобы перезапись не сбросила mode на дефолтный.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(path) {
+            let perms = fs::Permissions::from_mode(meta.permissions().mode());
+            fs::set_permissions(&tmp, perms).ok();
+        }
+    }
+
+    if let Err(e) = fs::rename(&tmp, path) {
+        fs::remove_file(&tmp).ok();
+        return Err(LocalFsError::Io(e));
+    }
+    Ok(())
+}
+
 /// Переименовывает/перемещает запись.
 ///
 /// # Errors
@@ -704,5 +756,79 @@ mod tests {
             ..crate::core::attrs::AttrChange::default()
         };
         assert!(set_attributes(&td.path.join("nope"), &change).is_err());
+    }
+
+    #[test]
+    fn write_text_creates_new_file() {
+        let td = TempDir::new("write-new");
+        let f = td.path.join("note.txt");
+        write_text(&f, "hello world").unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "hello world");
+    }
+
+    #[test]
+    fn write_text_overwrites_existing() {
+        let td = TempDir::new("write-over");
+        let f = td.path.join("note.txt");
+        write_file(&f, b"old content longer");
+        write_text(&f, "new").unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "new");
+    }
+
+    #[test]
+    fn write_text_empty_content() {
+        let td = TempDir::new("write-empty");
+        let f = td.path.join("empty.txt");
+        write_file(&f, b"was not empty");
+        write_text(&f, "").unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "");
+    }
+
+    #[test]
+    fn write_text_utf8_cyrillic() {
+        let td = TempDir::new("write-utf8");
+        let f = td.path.join("рус.txt");
+        write_text(&f, "Привет, мир! 🚀").unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "Привет, мир! 🚀");
+    }
+
+    #[test]
+    fn write_text_missing_parent_dir_errors() {
+        let td = TempDir::new("write-missing-parent");
+        let f = td.path.join("no-such-dir").join("f.txt");
+        assert!(write_text(&f, "x").is_err());
+        // Атомарность: временный файл не должен остаться в существующей части пути.
+        let leftovers: Vec<_> = fs::read_dir(&td.path)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains("duoleaf-tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "временный файл не должен оставаться");
+    }
+
+    #[test]
+    fn write_text_does_not_leave_tmp_file() {
+        let td = TempDir::new("write-no-tmp");
+        let f = td.path.join("f.txt");
+        write_text(&f, "content").unwrap();
+        let tmp_leftovers: Vec<_> = fs::read_dir(&td.path)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains("duoleaf-tmp"))
+            .collect();
+        assert!(tmp_leftovers.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_text_preserves_mode_on_overwrite() {
+        use std::os::unix::fs::PermissionsExt;
+        let td = TempDir::new("write-mode");
+        let f = td.path.join("script.sh");
+        write_file(&f, b"#!/bin/sh\n");
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+        write_text(&f, "#!/bin/sh\necho hi\n").unwrap();
+        let mode = fs::metadata(&f).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o755, "права исполняемого файла должны сохраниться");
     }
 }

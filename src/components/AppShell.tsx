@@ -61,6 +61,7 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
             deps={panelDeps}
             initialPath={initialPath}
             onError={(message) => show(message, { variant: "error" })}
+            notify={(message, variant) => show(message, { variant })}
           />
         ) : (
           <div className={styles.panelBody}>{t("app.status.initializing")}</div>

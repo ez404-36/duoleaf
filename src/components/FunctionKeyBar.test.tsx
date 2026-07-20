@@ -9,6 +9,7 @@ import type { FunctionKeyActions } from "./FunctionKeyBar";
 function makeActions(over?: Partial<FunctionKeyActions>): FunctionKeyActions {
   return {
     onView: vi.fn(),
+    onEdit: vi.fn(),
     onCopy: vi.fn(),
     onMove: vi.fn(),
     onMkdir: vi.fn(),
@@ -19,16 +20,16 @@ function makeActions(over?: Partial<FunctionKeyActions>): FunctionKeyActions {
 }
 
 describe("FunctionKeyBar", () => {
-  it("рендерит ровно 5 кнопок F3/F5/F6/F7/F8 (без F4)", () => {
+  it("рендерит ровно 6 кнопок F3/F4/F5/F6/F7/F8 (F4 — редактор)", () => {
     renderWithProviders(<FunctionKeyBar actions={makeActions()} />);
     expect(screen.getByTestId("fkey-view")).toBeInTheDocument();
+    // F4 (редактор) добавлен — см. фичу «встроенный текстовый редактор F4».
+    expect(screen.getByTestId("fkey-edit")).toBeInTheDocument();
     expect(screen.getByTestId("fkey-copy")).toBeInTheDocument();
     expect(screen.getByTestId("fkey-move")).toBeInTheDocument();
     expect(screen.getByTestId("fkey-mkdir")).toBeInTheDocument();
     expect(screen.getByTestId("fkey-delete")).toBeInTheDocument();
-    // F4 (редактор) отсутствует.
-    expect(screen.queryByTestId("fkey-edit")).not.toBeInTheDocument();
-    expect(screen.getByTestId("function-key-bar").querySelectorAll("button")).toHaveLength(5);
+    expect(screen.getByTestId("function-key-bar").querySelectorAll("button")).toHaveLength(6);
   });
 
   it("клик по каждой кнопке зовёт соответствующее действие", async () => {
@@ -36,11 +37,13 @@ describe("FunctionKeyBar", () => {
     const actions = makeActions();
     renderWithProviders(<FunctionKeyBar actions={actions} />);
     await user.click(screen.getByTestId("fkey-view"));
+    await user.click(screen.getByTestId("fkey-edit"));
     await user.click(screen.getByTestId("fkey-copy"));
     await user.click(screen.getByTestId("fkey-move"));
     await user.click(screen.getByTestId("fkey-mkdir"));
     await user.click(screen.getByTestId("fkey-delete"));
     expect(actions.onView).toHaveBeenCalledTimes(1);
+    expect(actions.onEdit).toHaveBeenCalledTimes(1);
     expect(actions.onCopy).toHaveBeenCalledTimes(1);
     expect(actions.onMove).toHaveBeenCalledTimes(1);
     expect(actions.onMkdir).toHaveBeenCalledTimes(1);

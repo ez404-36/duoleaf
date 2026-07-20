@@ -53,6 +53,7 @@ pub fn run() {
             commands::fs::fs_local_disks,
             commands::fs::fs_local_mkdir,
             commands::fs::fs_local_create_file,
+            commands::fs::fs_local_write_text,
             commands::fs::fs_local_rename,
             commands::fs::fs_local_delete,
             commands::fs::fs_local_trash,

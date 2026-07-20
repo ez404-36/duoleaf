@@ -6,6 +6,7 @@ import {
   copyEntry,
   countEntries,
   createFile,
+  writeTextFile,
   deletePath,
   diskUsage,
   endpointOf,
@@ -179,6 +180,15 @@ describe("mutating commands", () => {
     invokeMock.mockResolvedValueOnce(undefined);
     await createFile("/f");
     expect(invokeMock).toHaveBeenCalledWith("fs_local_create_file", { path: "/f" });
+  });
+
+  it("writeTextFile вызывает fs_local_write_text с путём и содержимым", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await writeTextFile("/f.txt", "новое содержимое");
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_write_text", {
+      path: "/f.txt",
+      contents: "новое содержимое",
+    });
   });
 
   it("renamePath local/remote", async () => {

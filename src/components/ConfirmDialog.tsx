@@ -19,12 +19,24 @@ export interface ConfirmDialogProps {
   readonly danger?: boolean;
   /** Метка кнопки подтверждения (по умолчанию — `dialog.ok`). */
   readonly confirmLabel?: string;
+  /** Метка кнопки отмены (по умолчанию — `dialog.cancel`). */
+  readonly cancelLabel?: string;
+  /**
+   * Опциональная третья («вторичная») кнопка между «Отмена» и подтверждением.
+   * Нужна для трёхисходных вопросов, напр. «Сохранить перед закрытием?»
+   * (Да = confirm, Нет = secondary, Escape/оверлей = cancel). Если не задана —
+   * диалог остаётся двухкнопочным.
+   */
+  readonly secondaryLabel?: string;
+  /** Обработчик вторичной кнопки (обязателен вместе с {@link secondaryLabel}). */
+  readonly onSecondary?: () => void;
 }
 
 /**
  * Кастомный confirm-диалог (замена нативного `window.confirm`). Escape / клик по
  * оверлею = cancel; клик по диалогу не закрывает. Фокус — на кнопке
  * подтверждения при монтировании. Для опасных действий — `danger`-вариант.
+ * Опционально показывает третью «вторичную» кнопку (трёхисходный вопрос).
  */
 export function ConfirmDialog({
   message,
@@ -32,6 +44,9 @@ export function ConfirmDialog({
   onCancel,
   danger = false,
   confirmLabel,
+  cancelLabel,
+  secondaryLabel,
+  onSecondary,
 }: ConfirmDialogProps): JSX.Element {
   const { t } = useSettings();
   const confirmRef = useRef<HTMLButtonElement>(null);
@@ -68,8 +83,18 @@ export function ConfirmDialog({
             data-testid="confirm-cancel"
             onClick={onCancel}
           >
-            {t("dialog.cancel")}
+            {cancelLabel ?? t("dialog.cancel")}
           </button>
+          {secondaryLabel !== undefined && onSecondary !== undefined && (
+            <button
+              type="button"
+              className={styles.button}
+              data-testid="confirm-secondary"
+              onClick={onSecondary}
+            >
+              {secondaryLabel}
+            </button>
+          )}
           <button
             ref={confirmRef}
             type="button"

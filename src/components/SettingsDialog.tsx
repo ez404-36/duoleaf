@@ -55,6 +55,7 @@ const TAB_LABEL_KEY = {
  */
 const ACTION_LABEL_KEY: Record<PanelAction, MessageKey> = {
   view: "settings.shortcuts.action.view",
+  edit: "settings.shortcuts.action.edit",
   copy: "settings.shortcuts.action.copy",
   move: "settings.shortcuts.action.move",
   mkdir: "settings.shortcuts.action.mkdir",

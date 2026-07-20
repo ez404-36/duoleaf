@@ -96,6 +96,14 @@ pub fn fs_local_create_file(path: String) -> Result<(), String> {
     local_fs::create_file(&PathBuf::from(path)).map_err(|e| e.to_string())
 }
 
+/// Атомарно записывает текстовое содержимое в локальный файл (сохранение из
+/// редактора F4). Перезаписывает существующий файл через temp + rename, сохраняя
+/// его права (см. `local_fs::write_text`).
+#[tauri::command]
+pub fn fs_local_write_text(path: String, contents: String) -> Result<(), String> {
+    local_fs::write_text(&PathBuf::from(path), &contents).map_err(|e| e.to_string())
+}
+
 /// Переименовывает локальную запись.
 #[tauri::command]
 pub fn fs_local_rename(from: String, to: String) -> Result<(), String> {
@@ -555,6 +563,23 @@ mod tests {
         .unwrap();
         assert!(g.exists());
         assert!(!f.exists());
+    }
+
+    #[test]
+    fn local_write_text_creates_and_overwrites() {
+        let td = TempDir::new("write-cmd");
+        let f = td.path.join("note.txt");
+        fs_local_write_text(f.to_string_lossy().into_owned(), "первая версия".into()).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "первая версия");
+        fs_local_write_text(f.to_string_lossy().into_owned(), "вторая".into()).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "вторая");
+    }
+
+    #[test]
+    fn local_write_text_error_maps_to_string() {
+        let err =
+            fs_local_write_text("/nonexistent/duoleaf/xyz/f.txt".into(), "x".into()).unwrap_err();
+        assert!(!err.is_empty());
     }
 
     #[test]

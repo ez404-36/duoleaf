@@ -50,6 +50,13 @@
   --z-tooltip: 1200;
   --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.2);
   --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.16);
+  /*
+   * Затемнение фона под модальными оверлеями (scrim). Плотность подобрана так,
+   * чтобы контрастные элементы фона (скроллбары/иконки панелей) не «просвечивали»
+   * артефактами сквозь оверлей. Пара с `--overlay-blur` для мягкого размытия.
+   */
+  --color-scrim: rgba(0, 0, 0, 0.72);
+  --overlay-blur: 2px;
 }
 
 :root[data-theme="dark"] {
@@ -70,10 +77,55 @@
   --color-success: #4bb37a;
   --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.45);
   --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.5);
+  /* Тёмная тема: фон и так тёмный — чуть меньше плотность, blur тот же. */
+  --color-scrim: rgba(0, 0, 0, 0.66);
 }
 
 * {
   box-sizing: border-box;
+}
+
+/*
+ * Кастомный скроллбар для всех прокручиваемых областей.
+ *
+ * Нативный overlay-скроллбар WebKitGTK (WebView Tauri) рисуется ПОВЕРХ всего
+ * контента, игнорируя z-index и `backdrop-filter`, и автоскрывается через ~2 сек.
+ * Из-за этого при открытии модала (просмотрщик/редактор) скроллбар панели/списка
+ * «просвечивает» сквозь оверлей мелькающей полосой. Явная стилизация
+ * `::-webkit-scrollbar` заставляет WebKit рисовать НЕ-оверлейный скроллбар,
+ * встроенный в поток элемента, — он корректно скрывается под модальным оверлеем.
+ * Применяется глобально, чтобы накрыть все скроллируемые контейнеры (список
+ * файлов, плитки, дерево, диалоги, селекторы), а не точечно.
+ */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-border-strong);
+  border-radius: var(--radius-md);
+  /* Прозрачная рамка + background-clip — визуально тонкий бегунок с отступом. */
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-muted);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 html,

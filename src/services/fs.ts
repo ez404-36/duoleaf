@@ -58,6 +58,14 @@ export async function createFile(path: string): Promise<void> {
   await invoke("fs_local_create_file", { path });
 }
 
+/**
+ * Атомарно записывает текстовое содержимое в локальный файл (сохранение из
+ * редактора F4). Только local: remote-запись подключается позже (см. план F4).
+ */
+export async function writeTextFile(path: string, contents: string): Promise<void> {
+  await invoke("fs_local_write_text", { path, contents });
+}
+
 /** Переименовывает запись. */
 export async function renamePath(source: PanelSource, from: string, to: string): Promise<void> {
   if (source.kind === "local") {

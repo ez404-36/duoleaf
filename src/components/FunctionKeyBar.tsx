@@ -14,6 +14,8 @@ import styles from "./FunctionKeyBar.module.css";
 export interface FunctionKeyActions {
   /** Просмотр (F3) выделенного файла активной панели. */
   readonly onView: () => void;
+  /** Редактировать (F4) выделенный файл активной панели. */
+  readonly onEdit: () => void;
   /** Копировать (F5) цель активной панели в соседнюю. */
   readonly onCopy: () => void;
   /** Переместить (F6) цель активной панели в соседнюю. */
@@ -35,7 +37,7 @@ export interface FunctionKeyBarProps {
  * mkdir/delete). Совпадение имён позволяет вывести badge клавиши из текущей
  * раскладки `keymap[action]` без отдельного маппинга.
  */
-type FKeyAction = Extract<PanelAction, "view" | "copy" | "move" | "mkdir" | "delete">;
+type FKeyAction = Extract<PanelAction, "view" | "edit" | "copy" | "move" | "mkdir" | "delete">;
 
 /**
  * Дескриптор кнопки: `action` — действие панели (и ключ раскладки для badge),
@@ -48,9 +50,9 @@ interface FKeyButton {
   readonly needsTarget: boolean;
 }
 
-/** Слот F4 (редактор) намеренно отсутствует — вне объёма. */
 const BUTTONS: readonly FKeyButton[] = [
   { action: "view", label: "fkeys.view", needsTarget: true },
+  { action: "edit", label: "fkeys.edit", needsTarget: true },
   { action: "copy", label: "fkeys.copy", needsTarget: true },
   { action: "move", label: "fkeys.move", needsTarget: true },
   { action: "mkdir", label: "fkeys.mkdir", needsTarget: false },
@@ -75,10 +77,11 @@ const NO_KEY_BADGE = "—";
  */
 export function FunctionKeyBar({ actions }: FunctionKeyBarProps): JSX.Element {
   const { t, keymap } = useSettings();
-  const { onView, onCopy, onMove, onMkdir, onDelete, hasTarget } = actions;
+  const { onView, onEdit, onCopy, onMove, onMkdir, onDelete, hasTarget } = actions;
 
   const handlerFor: Record<FKeyAction, () => void> = {
     view: onView,
+    edit: onEdit,
     copy: onCopy,
     move: onMove,
     mkdir: onMkdir,

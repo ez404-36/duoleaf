@@ -16,6 +16,7 @@ import { comboMatches } from "./keymap";
  */
 export const PANEL_ACTIONS = [
   "view",
+  "edit",
   "copy",
   "move",
   "mkdir",
@@ -92,6 +93,7 @@ export function isEditableTarget(target: EventTarget | null): boolean {
 export function requiresTarget(action: PanelAction): boolean {
   return (
     action === "view" ||
+    action === "edit" ||
     action === "copy" ||
     action === "move" ||
     action === "delete" ||

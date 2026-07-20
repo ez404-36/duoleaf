@@ -59,4 +59,36 @@ describe("ConfirmDialog", () => {
     );
     expect(screen.getByTestId("confirm-ok")).toHaveTextContent("Удалить");
   });
+
+  it("без secondaryLabel третья кнопка не рендерится (двухкнопочный режим)", () => {
+    renderWithProviders(
+      <ConfirmDialog message="Удалить?" onConfirm={vi.fn()} onCancel={vi.fn()} />,
+    );
+    expect(screen.queryByTestId("confirm-secondary")).not.toBeInTheDocument();
+  });
+
+  it("трёхкнопочный режим: secondary-кнопка зовёт onSecondary; метки кастомные", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const onSecondary = vi.fn();
+    const onCancel = vi.fn();
+    renderWithProviders(
+      <ConfirmDialog
+        message="Сохранить перед закрытием?"
+        confirmLabel="Да"
+        secondaryLabel="Нет"
+        cancelLabel="Отмена"
+        onConfirm={onConfirm}
+        onSecondary={onSecondary}
+        onCancel={onCancel}
+      />,
+    );
+    expect(screen.getByTestId("confirm-ok")).toHaveTextContent("Да");
+    expect(screen.getByTestId("confirm-secondary")).toHaveTextContent("Нет");
+    expect(screen.getByTestId("confirm-cancel")).toHaveTextContent("Отмена");
+    await user.click(screen.getByTestId("confirm-secondary"));
+    expect(onSecondary).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
 });

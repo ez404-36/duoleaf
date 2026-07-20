@@ -54,6 +54,7 @@ export const ru = {
   "settings.shortcuts.none": "Не назначено",
   "settings.shortcuts.conflict": "Комбинация «{combo}» уже назначена действию «{action}»",
   "settings.shortcuts.action.view": "Просмотр",
+  "settings.shortcuts.action.edit": "Редактировать",
   "settings.shortcuts.action.copy": "Копировать",
   "settings.shortcuts.action.move": "Переместить",
   "settings.shortcuts.action.mkdir": "Создать папку",
@@ -119,6 +120,7 @@ export const ru = {
   // Строка функциональных клавиш (F-bar внизу менеджера).
   // Клавиша (F3/F5/…) рендерится отдельным badge — переводится только слово действия.
   "fkeys.view": "Просмотр",
+  "fkeys.edit": "Редактировать",
   "fkeys.copy": "Копировать",
   "fkeys.move": "Переместить",
   "fkeys.mkdir": "Новая папка",
@@ -192,10 +194,24 @@ export const ru = {
   "path.suggest.label": "Директории",
 
   // Просмотрщик
+  "viewer.title": "Просмотр {name}",
   "viewer.loading": "Загрузка…",
   "viewer.close": "Закрыть",
+  "viewer.edit": "Редактировать",
+  "viewer.imageAlt": "Просмотр изображения",
   "viewer.binary": "Бинарный файл ({size} байт). Hex-превью:",
   "viewer.tooLarge": "Файл слишком большой для просмотра ({size} байт, лимит {limit}).",
+
+  // Редактор F4
+  "editor.title": "Редактирование {name}",
+  "editor.save": "Сохранить",
+  "editor.close": "Закрыть",
+  "editor.saveError": "Не удалось сохранить: {message}",
+  "editor.unsavedConfirm": "Сохранить перед закрытием?",
+  "editor.unsavedYes": "Да",
+  "editor.unsavedNo": "Нет",
+  "editor.notEditable": "Файл «{name}» нельзя редактировать — открыт для просмотра.",
+  "editor.saved": "Файл «{name}» сохранён",
 
   // Закладки
   "bookmarks.add": "Добавить текущий путь в закладки",
@@ -311,6 +327,7 @@ export const en: Record<MessageKey, string> = {
   "settings.shortcuts.none": "Unassigned",
   "settings.shortcuts.conflict": "Shortcut “{combo}” is already assigned to “{action}”",
   "settings.shortcuts.action.view": "View",
+  "settings.shortcuts.action.edit": "Edit",
   "settings.shortcuts.action.copy": "Copy",
   "settings.shortcuts.action.move": "Move",
   "settings.shortcuts.action.mkdir": "Create folder",
@@ -367,6 +384,7 @@ export const en: Record<MessageKey, string> = {
   "actions.rename": "Rename",
 
   "fkeys.view": "View",
+  "fkeys.edit": "Edit",
   "fkeys.copy": "Copy",
   "fkeys.move": "Move",
   "fkeys.mkdir": "New folder",
@@ -432,10 +450,24 @@ export const en: Record<MessageKey, string> = {
   "path.label": "Current path (Enter to go)",
   "path.suggest.label": "Folders",
 
+  "viewer.title": "Viewing {name}",
   "viewer.loading": "Loading…",
   "viewer.close": "Close",
+  "viewer.edit": "Edit",
+  "viewer.imageAlt": "Image preview",
   "viewer.binary": "Binary file ({size} bytes). Hex preview:",
   "viewer.tooLarge": "File too large to view ({size} bytes, limit {limit}).",
+
+  // Editor (F4)
+  "editor.title": "Editing {name}",
+  "editor.save": "Save",
+  "editor.close": "Close",
+  "editor.saveError": "Failed to save: {message}",
+  "editor.unsavedConfirm": "Save before closing?",
+  "editor.unsavedYes": "Yes",
+  "editor.unsavedNo": "No",
+  "editor.notEditable": "File “{name}” is not editable — opened for viewing.",
+  "editor.saved": "File “{name}” saved",
 
   "bookmarks.add": "Add current path to bookmarks",
   "bookmarks.addDuplicate": "Path is already bookmarked: “{name}”",
