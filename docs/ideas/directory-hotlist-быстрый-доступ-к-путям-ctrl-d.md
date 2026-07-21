@@ -11,7 +11,7 @@ priority: high
 linkedDialogIds: []
 createdBy: dev-user
 createdAt: "2026-07-20T09:13:59.987Z"
-updatedAt: "2026-07-20T09:13:59.987Z"
+updatedAt: "2026-07-20T12:15:50.788Z"
 ---
 
 ## Проблема
@@ -26,15 +26,15 @@ Total Commander решает это через `Ctrl+D` — dropdown-списо�
 ## Предложение
 
 - **История посещённых путей** — храним последние N (например, 20) уникальных директорий на
-  панель (или глобально), в порядке посещения. Источник данных — уже существующий
-  `PanelController.navigateTo`/back-forward стек в `usePanel.ts`, не нужен новый механизм
-  слежения, только персистентность (аналогично тому, как уже хранятся bookmarks — небольшой
-  JSON под user config dir, см. README: "bookmarks и host metadata... JSON-файлы").
-- **`Ctrl+D`** — открывает компактный dropdown/popover у активной панели: сверху — закладки
-  (из существующего `BookmarksBar`-хранилища), снизу — история посещений. Fuzzy-фильтр по
-  вводу текста (аналогично уже существующему `pathSuggest.ts`/`usePathSuggestions.ts`).
+панель (или глобально), в порядке посещения. Источник данных — уже существующий
+`PanelController.navigateTo`/back-forward стек в `usePanel.ts`, не нужен новый механизм
+слежения, только персистентность (аналогично тому, как уже хранятся bookmarks — небольшой
+JSON под user config dir, см. README: "bookmarks и host metadata... JSON-файлы").
+- `**Ctrl+D**` — открывает компактный dropdown/popover у активной панели: сверху — закладки
+(из существующего `BookmarksBar`-хранилища), снизу — история посещений. Fuzzy-фильтр по
+вводу текста (аналогично уже существующему `pathSuggest.ts`/`usePathSuggestions.ts`).
 - Опционально: `Ctrl+1`..`Ctrl+9` — мгновенный переход на N-ю закладку без открытия dropdown
-  (TC-подобное поведение).
+(TC-подобное поведение).
 
 ## Оценка объёма
 
@@ -49,4 +49,3 @@ Total Commander решает это через `Ctrl+D` — dropdown-списо�
 
 `src/components/BookmarksBar.tsx`, `src/services/bookmarks.ts`, `src/lib/pathSuggest.ts`,
 `src/hooks/usePanel.ts`, `src/lib/panelShortcuts.ts` (новый action `openHotlist`).
-
