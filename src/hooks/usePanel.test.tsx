@@ -567,6 +567,66 @@ describe("usePanel", () => {
     });
   });
 
+  describe("navigateFresh (новый контекст навигации — открытие в новой вкладке)", () => {
+    it("грузит листинг целевого пути и обновляет path", async () => {
+      const load = makeLoader({ "/home": [file("a")], "/srv": [file("s")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+
+      await act(async () => {
+        await result.current.navigateFresh("/srv");
+      });
+      expect(result.current.path).toBe("/srv");
+      expect(result.current.entries).toEqual([file("s")]);
+    });
+
+    it("НЕ пушит текущий путь в backStack (в отличие от navigateTo)", async () => {
+      const load = makeLoader({ "/home": [file("a")], "/srv": [file("s")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+
+      await act(async () => {
+        await result.current.navigateFresh("/srv");
+      });
+      expect(result.current.canGoBack).toBe(false);
+    });
+
+    it("сбрасывает существующую историю back/forward", async () => {
+      const load = makeLoader({
+        "/home": [file("sub", "directory")],
+        "/home/sub": [file("inner")],
+        "/srv": [file("s")],
+      });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+      await act(async () => {
+        await result.current.navigateInto(file("sub", "directory"));
+      });
+      expect(result.current.canGoBack).toBe(true);
+
+      await act(async () => {
+        await result.current.navigateFresh("/srv");
+      });
+      expect(result.current.canGoBack).toBe(false);
+      expect(result.current.canGoForward).toBe(false);
+    });
+
+    it("сбрасывает inline-фильтр", async () => {
+      const load = makeLoader({ "/home": [file("a")], "/srv": [file("s")] });
+      const { result } = renderHook(() => usePanel(local, "/home", load));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+      act(() => {
+        result.current.setFilter("a");
+      });
+      expect(result.current.filter).toBe("a");
+
+      await act(async () => {
+        await result.current.navigateFresh("/srv");
+      });
+      expect(result.current.filter).toBe("");
+    });
+  });
+
   describe("resolveInitialPath (remote home directory при смене source)", () => {
     it("без resolveInitialPath использует фиксированный initialPath (прежнее поведение)", async () => {
       const load = makeLoader({ "/home/egor": [file("a")] });

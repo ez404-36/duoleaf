@@ -58,6 +58,7 @@ function makeController(over?: Partial<PanelController>): PanelController {
     navigateInto: vi.fn(() => Promise.resolve()),
     navigateUp: vi.fn(() => Promise.resolve()),
     navigateTo: vi.fn(() => Promise.resolve()),
+    navigateFresh: vi.fn(() => Promise.resolve()),
     navigateBack: vi.fn(() => Promise.resolve()),
     navigateForward: vi.fn(() => Promise.resolve()),
     setSort: vi.fn(),

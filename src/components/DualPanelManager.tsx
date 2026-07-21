@@ -565,6 +565,20 @@ export function DualPanelManager({
     [leftTabs, rightTabs],
   );
 
+  // Открывает директорию `entry` панели `side` в новой вкладке этой же
+  // панели (средний клик по строке — см. FilePanel.onOpenInNewTab). Не меняет
+  // выделение/текущую вкладку до открытия — просто добавляет новую и
+  // активирует её (как newTab, но на конкретном пути).
+  const openInNewTabFor = useCallback(
+    (side: PanelId) =>
+      (entry: FileEntry): void => {
+        const panel = panelOf(side);
+        setActiveId(side);
+        tabsOf(side).openPathInNewTab(joinPath(panel.path, entry.name));
+      },
+    [panelOf, tabsOf],
+  );
+
   // Смена источника панели `side` через HostSelector. Local — переключаем
   // немедленно (не требует подключения). Remote — двухфазный TOFU-флоу:
   // если deps.connect не предоставлен (DI-тест), переключаем сразу без
@@ -1506,6 +1520,7 @@ export function DualPanelManager({
           active={activeId === "left"}
           onActivate={() => setActiveId("left")}
           onOpenFile={(entry) => void openViewer(entry)}
+          onOpenInNewTab={openInNewTabFor("left")}
           listDir={(dir) => deps.loadDir(left.source, dir)}
           loadChildren={(dir) => deps.loadDir(left.source, dir)}
           idSuffix="left"
@@ -1545,6 +1560,7 @@ export function DualPanelManager({
           active={activeId === "right"}
           onActivate={() => setActiveId("right")}
           onOpenFile={(entry) => void openViewer(entry)}
+          onOpenInNewTab={openInNewTabFor("right")}
           listDir={(dir) => deps.loadDir(right.source, dir)}
           loadChildren={(dir) => deps.loadDir(right.source, dir)}
           idSuffix="right"

@@ -320,6 +320,93 @@ describe("usePanelTabs", () => {
     void tab1;
   });
 
+  describe("openPathInNewTab", () => {
+    it("добавляет новую вкладку на заданном пути и делает её активной", async () => {
+      const load = makeLoader({
+        "/home": [file("sub", "directory")],
+        "/home/sub": [file("inner")],
+      });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+
+      act(() => {
+        result.current.tabs.openPathInNewTab("/home/sub");
+      });
+      expect(result.current.tabs.tabs).toHaveLength(2);
+      expect(result.current.tabs.activeTabId).toBe(result.current.tabs.tabs[1]!.id);
+      await waitFor(() => expect(result.current.panel.path).toBe("/home/sub"));
+      expect(result.current.panel.entries).toEqual([file("inner")]);
+    });
+
+    it("новая вкладка — чистый вид целевого пути (без выделения/фильтра предыдущей)", async () => {
+      const load = makeLoader({
+        "/home": [file("a"), file("sub", "directory")],
+        "/home/sub": [file("inner")],
+      });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(2));
+      act(() => {
+        result.current.panel.selectOnly("a");
+      });
+      act(() => {
+        result.current.panel.setFilter("a");
+      });
+
+      act(() => {
+        result.current.tabs.openPathInNewTab("/home/sub");
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/home/sub"));
+      expect([...result.current.panel.selected]).toEqual([]);
+      expect(result.current.panel.filter).toBe("");
+      expect(result.current.panel.cursor).toBeNull();
+    });
+
+    it("сохраняет снимок уходящей вкладки перед добавлением новой", async () => {
+      const load = makeLoader({
+        "/home": [file("a"), file("sub", "directory")],
+        "/home/sub": [file("inner")],
+      });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(2));
+      act(() => {
+        result.current.panel.selectOnly("a");
+      });
+
+      act(() => {
+        result.current.tabs.openPathInNewTab("/home/sub");
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/home/sub"));
+
+      // Возврат на вкладку 0 — выделение "a" восстановлено (F2, снимок уходящей
+      // вкладки был зафиксирован перед добавлением новой).
+      act(() => {
+        result.current.tabs.selectTab("0");
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/home"));
+      expect([...result.current.panel.selected]).toEqual(["a"]);
+    });
+
+    it("возврат на исходную вкладку восстанавливает исходный путь без повторного navigateFresh", async () => {
+      const load = makeLoader({
+        "/home": [file("sub", "directory")],
+        "/home/sub": [file("inner")],
+      });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+
+      act(() => {
+        result.current.tabs.openPathInNewTab("/home/sub");
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/home/sub"));
+
+      act(() => {
+        result.current.tabs.selectTab("0");
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/home"));
+      expect(result.current.panel.canGoBack).toBe(false);
+    });
+  });
+
   describe("F2 — полное сохранение состояния при переключении", () => {
     it("переключение сохраняет и восстанавливает выделение/курсор/фильтр", async () => {
       const load = makeLoader({

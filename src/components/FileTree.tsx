@@ -95,6 +95,7 @@ export function FileTree({
   const {
     onClick,
     onDouble,
+    onAuxClick,
     onContextMenu,
     onDragStart,
     dndEnabled,
@@ -151,6 +152,7 @@ export function FileTree({
                 onDouble(entry);
               }
             }}
+            onAuxClick={(e) => onAuxClick(entry, e)}
             onContextMenu={(e) => onContextMenu(entry, e)}
           >
             {isDir ? (

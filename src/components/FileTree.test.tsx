@@ -28,6 +28,7 @@ function makeHandlers(over?: Partial<RowHandlers>): RowHandlers {
   return {
     onClick: vi.fn(),
     onDouble: vi.fn(),
+    onAuxClick: vi.fn(),
     onContextMenu: vi.fn(),
     onDragStart: vi.fn(),
     dndEnabled: false,

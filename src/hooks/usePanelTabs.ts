@@ -37,6 +37,14 @@ export interface PanelTabsController {
   readonly activeTabId: string;
   /** Новая вкладка — чистый вид текущего пути/источника активной вкладки, делает её активной. */
   newTab: () => void;
+  /**
+   * Новая вкладка на заданном пути (текущий источник активной вкладки), делает
+   * её активной — чистый вид (без выделения/фильтра/истории), листинг грузится
+   * заново (в отличие от `newTab`, `path` обычно ещё не загружен активной
+   * панелью). Используется для «открыть директорию в новой вкладке» (напр.
+   * средний клик по строке).
+   */
+  openPathInNewTab: (path: string) => void;
   /** Закрывает вкладку `id`; последнюю вкладку закрыть нельзя (панель всегда ≥1 вкладки). */
   closeTab: (id: string) => void;
   /** Переключает активную вкладку на `id` (сохраняя снимок уходящей, восстанавливая входящую). */
@@ -173,6 +181,41 @@ export function usePanelTabs(
     panel.setCursor(null);
   }, [makeId, activeTabId, liveSnapshot, panel]);
 
+  // Открывает `path` (директорию текущего источника активной вкладки) в
+  // НОВОЙ вкладке — чистый вид (без выделения/фильтра/истории), как newTab,
+  // но на другом пути, ещё не загруженном живой панелью: снимок новой вкладки
+  // не может взять entries активной (они относятся к другой директории),
+  // поэтому листинг грузится через panel.navigateFresh. Снимок кладётся в
+  // state сразу с пустыми entries — актуализируется после загрузки эффектом
+  // displayTabs (метка активной вкладки следует за живым path/source панели).
+  const openPathInNewTab = useCallback(
+    (path: string): void => {
+      const id = makeId();
+      const current = liveSnapshot();
+      const fresh: PanelSnapshot = {
+        source: current.source,
+        path,
+        entries: [],
+        sort: current.sort,
+        selected: new Set(),
+        cursor: null,
+        filter: "",
+        backStack: [],
+        forwardStack: [],
+        anchor: null,
+      };
+      setTabs((cur) => {
+        const snapped = cur.map((tt) =>
+          tt.id === activeTabId ? { ...tt, snapshot: current } : tt,
+        );
+        return [...snapped, { id, snapshot: fresh }];
+      });
+      setActiveTabId(id);
+      void panel.navigateFresh(path);
+    },
+    [makeId, activeTabId, liveSnapshot, panel],
+  );
+
   const closeTab = useCallback(
     (id: string): void => {
       setTabs((cur) => {
@@ -227,5 +270,13 @@ export function usePanelTabs(
     [tabs, activeTabId, panel.path, source],
   );
 
-  return { tabs: displayTabs, activeTabId, newTab, closeTab, selectTab, nextTab };
+  return {
+    tabs: displayTabs,
+    activeTabId,
+    newTab,
+    openPathInNewTab,
+    closeTab,
+    selectTab,
+    nextTab,
+  };
 }

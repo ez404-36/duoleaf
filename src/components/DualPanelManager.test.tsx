@@ -1833,6 +1833,61 @@ describe("DualPanelManager — вкладки директорий (folder tabs)
       ),
     );
   });
+
+  it("средний клик по директории открывает её в новой вкладке той же панели", async () => {
+    const deps = makeDeps({
+      loadDir: vi.fn((_src: PanelSource, path: string) => {
+        if (path === "/home/dir") {
+          return Promise.resolve([file("inner")]);
+        }
+        return Promise.resolve([file("a.txt"), file("dir", "directory")]);
+      }),
+    });
+    await renderReady(deps);
+    // Левая панель активна по умолчанию, стартует с одной вкладкой.
+    expect(screen.queryByTestId("panel-tab-left-1")).not.toBeInTheDocument();
+
+    fireEvent(
+      screen.getAllByTestId("panel-row-dir")[0]!,
+      new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }),
+    );
+    // Новая вкладка появилась и стала активной, панель перешла в /home/dir.
+    await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/dir"));
+
+    // Исходная вкладка (0) осталась на /home — переключение возвращает путь.
+    await userEvent.setup().click(screen.getByTestId("panel-tab-left-0"));
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home"));
+  });
+
+  it("средний клик по директории правой панели открывает вкладку именно у неё, не трогая левую", async () => {
+    const deps = makeDeps({
+      loadDir: vi.fn((_src: PanelSource, path: string) => {
+        if (path === "/home/dir") {
+          return Promise.resolve([file("inner")]);
+        }
+        return Promise.resolve([file("a.txt"), file("dir", "directory")]);
+      }),
+    });
+    await renderReady(deps);
+
+    fireEvent(
+      screen.getAllByTestId("panel-row-dir")[1]!,
+      new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }),
+    );
+    await waitFor(() => expect(screen.getByTestId("panel-tab-right-1")).toBeInTheDocument());
+    expect(screen.queryByTestId("panel-tab-left-1")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("path-input-right")).toHaveValue("/home/dir"));
+  });
+
+  it("средний клик по файлу не открывает новую вкладку", async () => {
+    await renderReady(makeDeps());
+    fireEvent(
+      screen.getAllByTestId("panel-row-a.txt")[0]!,
+      new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }),
+    );
+    expect(screen.queryByTestId("panel-tab-left-1")).not.toBeInTheDocument();
+  });
 });
 
 describe("DualPanelManager — файловый буфер обмена (Ctrl+C/X/V)", () => {

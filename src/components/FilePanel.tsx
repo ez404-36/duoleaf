@@ -66,6 +66,12 @@ export interface FilePanelProps {
   /** Двойной клик/Enter по файлу (не директории) — напр. открыть F3. */
   readonly onOpenFile?: (entry: FileEntry) => void;
   /**
+   * Клик колесом/средней кнопкой мыши по директории — открывает её в новой
+   * вкладке панели (см. `usePanelTabs.openPathInNewTab`). Если не задан —
+   * средний клик по директории не открывает вкладку (одиночный рендер/тесты).
+   */
+  readonly onOpenInNewTab?: (entry: FileEntry) => void;
+  /**
    * Листер директории для автодополнения строки пути (привязан к источнику
    * панели). Если не задан — строка пути работает без подсказок.
    */
@@ -177,6 +183,7 @@ export function FilePanel({
   active,
   onActivate,
   onOpenFile,
+  onOpenInNewTab,
   listDir,
   idSuffix,
   actions,
@@ -367,6 +374,20 @@ export function FilePanel({
     }
   };
 
+  // Клик колесом/средней кнопкой (aux-клик): для директории — открывает её в
+  // новой вкладке (аналог "открыть в новой вкладке" браузера), не трогая
+  // выделение/текущую вкладку. Для файла — no-op (нет отдельной вкладки для
+  // файла). Браузер по умолчанию открывает auxclick средней кнопкой окно
+  // автоскролла — preventDefault подавляет его для наших строк.
+  const onRowAuxClick = (entry: FileEntry, e: ReactMouseEvent): void => {
+    if (e.button !== 1 || entry.kind !== "directory") {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    onOpenInNewTab?.(entry);
+  };
+
   // ПКМ по записи: если запись не входит в текущее выделение — заменяет
   // выделение ею (как в проводниках ОС, где ПКМ по невыделенному элементу
   // выделяет только его перед открытием меню); выделение, включающее эту
@@ -467,6 +488,7 @@ export function FilePanel({
   const rowHandlers: RowHandlers = {
     onClick: onRowClick,
     onDouble: onRowDouble,
+    onAuxClick: onRowAuxClick,
     onContextMenu: onRowContextMenu,
     onDragStart: onRowDragStart,
     dndEnabled,
@@ -697,6 +719,7 @@ export function FilePanel({
                   onRowClick(entry, e);
                 }}
                 onDoubleClick={() => onRowDouble(entry)}
+                onAuxClick={(e) => onRowAuxClick(entry, e)}
                 onContextMenu={(e) => onRowContextMenu(entry, e)}
               >
                 {cols.map((col) => {

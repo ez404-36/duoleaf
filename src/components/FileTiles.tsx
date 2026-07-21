@@ -43,6 +43,7 @@ export function FileTiles({
   const {
     onClick,
     onDouble,
+    onAuxClick,
     onContextMenu,
     onDragStart,
     dndEnabled,
@@ -89,6 +90,7 @@ export function FileTiles({
               onClick(entry, e);
             }}
             onDoubleClick={() => onDouble(entry)}
+            onAuxClick={(e) => onAuxClick(entry, e)}
             onContextMenu={(e) => onContextMenu(entry, e)}
           >
             <span className={styles.icon}>

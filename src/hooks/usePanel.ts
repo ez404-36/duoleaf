@@ -71,6 +71,14 @@ export interface PanelController {
   navigateInto: (entry: FileEntry) => Promise<void>;
   navigateUp: () => Promise<void>;
   navigateTo: (path: string) => Promise<void>;
+  /**
+   * Переходит на `path`, загружая листинг, но в отличие от {@link navigateTo}
+   * СБРАСЫВАЕТ историю back/forward (новый контекст навигации, а не шаг внутри
+   * текущего). Используется при открытии директории в НОВОЙ вкладке
+   * (`usePanelTabs.openPathInNewTab`) — та же логика, что и при смене источника
+   * панели (новый контекст → чистая история).
+   */
+  navigateFresh: (path: string) => Promise<void>;
   /** Возврат в предыдущую директорию из истории навигации панели. */
   navigateBack: () => Promise<void>;
   /** Переход вперёд в директорию, из которой был выполнен `navigateBack`. */
@@ -309,6 +317,20 @@ export function usePanel(
 
   const navigateTo = useCallback((target: string) => navigateExplicit(target), [navigateExplicit]);
 
+  // Переход с чистой историей (новый контекст навигации, а не шаг вперёд) —
+  // для открытия директории в новой вкладке. В отличие от navigateExplicit,
+  // НЕ пушит текущий путь в backStack (иначе «назад» вела бы в директорию
+  // другой вкладки, у которой не было общей истории).
+  const navigateFresh = useCallback(
+    async (target: string) => {
+      setBackStack([]);
+      setForwardStack([]);
+      setFilterState("");
+      await loadPath(target);
+    },
+    [loadPath],
+  );
+
   const navigateBack = useCallback(async () => {
     const prev = backStack.at(-1);
     if (prev === undefined) {
@@ -523,6 +545,7 @@ export function usePanel(
     navigateInto,
     navigateUp,
     navigateTo,
+    navigateFresh,
     navigateBack,
     navigateForward,
     setSort,

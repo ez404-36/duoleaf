@@ -214,6 +214,9 @@
   входящая восстанавливается `panel.restore()` без повторной загрузки листинга. Новая вкладка —
   чистый вид текущего пути. Кросс-source переключение деградирует до перезагрузки (выделение/
   история сбрасываются). UI — `PanelTabsBar` (чипы над шапкой панели); клавиши Ctrl+T/Ctrl+W/Ctrl+Tab.
+  Клик колесом/средней кнопкой (aux-клик) по строке-директории — `usePanelTabs.openPathInNewTab(path)`:
+  открывает **другую** директорию в новой вкладке (в отличие от `newTab`, грузит листинг через
+  `panel.navigateFresh` — новый контекст навигации, чистая история back/forward).
 - **Снимок панели (`PanelSnapshot`)** — полное сериализуемое состояние `usePanel` (path, entries,
   sort, selected, cursor, filter, back/forward-история, anchor) для сохранения per-tab. Читается
   `panel.snapshot()`, восстанавливается `panel.restore(snap)` **без вызова `loadDir`**. `selected`
@@ -231,7 +234,9 @@
   `en` — `Record<MessageKey, string>`, пропущенный перевод ловит typecheck.
 - **Тема (theme)** — предпочтение light/dark, выбирается селектором в
   «Настройки → Оформление». `SettingsProvider` выставляет `data-theme` на `<html>`; токены — в
-  `theme.css`.
+  `theme.css`. Стандартная айдентика Duoleaf — **зелёный + белый**: акцентный цвет взят из
+  палитры логотипа, белые/светлые поверхности — вторая опорная часть; подробности и hex — в
+  `docs/ui-conventions.md`, раздел «Стандартная палитра».
 - **Настройки (settings)** — язык + тема, персистятся в `localStorage`
   (`duoleaf.locale`/`duoleaf.theme`); логика хранилища — `src/settings/settingsStore`.
 - **toast-слой** — единый механизм отображения ошибок/уведомлений (`src/toast`): виды

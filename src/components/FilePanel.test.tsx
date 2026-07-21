@@ -7,6 +7,19 @@ import { renderWithProviders } from "@/test/renderWithProviders";
 import { loadColumnConfig } from "@/settings/panelColumns";
 import { FilePanel } from "./FilePanel";
 
+/**
+ * Клик неосновной кнопкой мыши (`button`, MouseEvent.button — 1 = средняя/
+ * колесо). `fireEvent` из `@testing-library/dom` не имеет встроенного
+ * `auxClick` (в отличие от `click`/`dblClick`), поэтому событие собирается
+ * напрямую через нативный конструктор `MouseEvent`.
+ */
+function fireAuxClick(element: Element, button = 1): void {
+  fireEvent(
+    element,
+    new MouseEvent("auxclick", { bubbles: true, cancelable: true, button }),
+  );
+}
+
 function file(name: string, kind: FileEntry["kind"] = "file"): FileEntry {
   return {
     name,
@@ -41,6 +54,7 @@ function makeController(overrides?: Partial<PanelController>): PanelController {
     navigateInto: vi.fn(() => Promise.resolve()),
     navigateUp: vi.fn(() => Promise.resolve()),
     navigateTo: vi.fn(() => Promise.resolve()),
+    navigateFresh: vi.fn(() => Promise.resolve()),
     navigateBack: vi.fn(() => Promise.resolve()),
     navigateForward: vi.fn(() => Promise.resolve()),
     setSort: vi.fn(),
@@ -256,6 +270,56 @@ describe("FilePanel", () => {
     );
     await user.dblClick(screen.getByTestId("panel-row-a.txt"));
     expect(onOpenFile).toHaveBeenCalledWith(expect.objectContaining({ name: "a.txt" }));
+  });
+
+  describe("клик колесом/средней кнопкой (открытие директории в новой вкладке)", () => {
+    it("средний клик по директории вызывает onOpenInNewTab", () => {
+      const onOpenInNewTab = vi.fn();
+      renderWithProviders(
+        <FilePanel
+          panel={makeController()}
+          active
+          onActivate={vi.fn()}
+          onOpenInNewTab={onOpenInNewTab}
+        />,
+      );
+      fireAuxClick(screen.getByTestId("panel-row-dir"));
+      expect(onOpenInNewTab).toHaveBeenCalledWith(expect.objectContaining({ name: "dir" }));
+    });
+
+    it("средний клик по файлу не вызывает onOpenInNewTab (нет цели для вкладки)", () => {
+      const onOpenInNewTab = vi.fn();
+      renderWithProviders(
+        <FilePanel
+          panel={makeController()}
+          active
+          onActivate={vi.fn()}
+          onOpenInNewTab={onOpenInNewTab}
+        />,
+      );
+      fireAuxClick(screen.getByTestId("panel-row-a.txt"));
+      expect(onOpenInNewTab).not.toHaveBeenCalled();
+    });
+
+    it("средний клик по директории без onOpenInNewTab — no-op (не падает)", () => {
+      renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />);
+      expect(() => fireAuxClick(screen.getByTestId("panel-row-dir"))).not.toThrow();
+    });
+
+    it("клик другой неосновной кнопкой (не средней) не вызывает onOpenInNewTab", () => {
+      const onOpenInNewTab = vi.fn();
+      renderWithProviders(
+        <FilePanel
+          panel={makeController()}
+          active
+          onActivate={vi.fn()}
+          onOpenInNewTab={onOpenInNewTab}
+        />,
+      );
+      // button=3 (back-кнопка мыши) — не средняя, не должна открывать вкладку.
+      fireAuxClick(screen.getByTestId("panel-row-dir"), 3);
+      expect(onOpenInNewTab).not.toHaveBeenCalled();
+    });
   });
 
   it("клик по заголовку колонки меняет сортировку", async () => {

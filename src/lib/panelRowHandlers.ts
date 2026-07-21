@@ -17,6 +17,13 @@ export interface RowHandlers {
   readonly onClick: (entry: FileEntry, e: ReactMouseEvent) => void;
   /** Двойной клик: навигация в директорию либо открытие файла. */
   readonly onDouble: (entry: FileEntry) => void;
+  /**
+   * Клик неосновной кнопкой мыши (обычно колесо/средняя кнопка) по записи:
+   * для директории — открывает её в новой вкладке панели (аналог "открыть
+   * ссылку в новой вкладке" браузера). Для файла — no-op (нет цели открытия
+   * в отдельной вкладке).
+   */
+  readonly onAuxClick: (entry: FileEntry, e: ReactMouseEvent) => void;
   /** ПКМ: контекстное меню записи (если задано). */
   readonly onContextMenu: (entry: FileEntry, e: ReactMouseEvent) => void;
   /** Старт перетаскивания записи (copy-only DnD). */
