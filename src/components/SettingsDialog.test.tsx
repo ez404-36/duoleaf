@@ -30,13 +30,14 @@ describe("SettingsDialog", () => {
     expect(screen.getByTestId("settings-locale-select-option-en")).toHaveTextContent("English");
   });
 
-  it("вкладка Appearance показывает опции темы", async () => {
+  it("вкладка Appearance показывает селектор темы", async () => {
     const user = userEvent.setup();
-    renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
+    renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru", theme: "light" });
     await user.click(screen.getByTestId("settings-tab-appearance"));
-    expect(screen.getByTestId("settings-theme-light")).toHaveTextContent("Светлая");
-    expect(screen.getByTestId("settings-theme-dark")).toHaveTextContent("Тёмная");
-    expect(screen.getByTestId("settings-theme-system")).toHaveTextContent("Как в системе");
+    expect(screen.getByTestId("settings-theme-select-trigger")).toHaveTextContent("Светлая");
+    await user.click(screen.getByTestId("settings-theme-select-trigger"));
+    expect(screen.getByTestId("settings-theme-select-option-light")).toHaveTextContent("Светлая");
+    expect(screen.getByTestId("settings-theme-select-option-dark")).toHaveTextContent("Тёмная");
     expect(screen.getByTestId("settings-tab-appearance")).toHaveAttribute("aria-selected", "true");
   });
 
@@ -82,12 +83,13 @@ describe("SettingsDialog", () => {
     expect(screen.getByTestId("settings-locale-select-trigger")).toHaveTextContent("English");
   });
 
-  it("переключение темы обновляет data-theme и активную кнопку", async () => {
+  it("переключение темы через селектор обновляет data-theme и текущее значение", async () => {
     const user = userEvent.setup();
     renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { theme: "light" });
     await user.click(screen.getByTestId("settings-tab-appearance"));
-    await user.click(screen.getByTestId("settings-theme-dark"));
-    expect(screen.getByTestId("settings-theme-dark")).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByTestId("settings-theme-select-trigger"));
+    await user.click(screen.getByTestId("settings-theme-select-option-dark"));
+    expect(screen.getByTestId("settings-theme-select-trigger")).toHaveTextContent("Тёмная");
     await waitFor(() =>
       expect(document.documentElement.getAttribute("data-theme")).toBe("dark"),
     );

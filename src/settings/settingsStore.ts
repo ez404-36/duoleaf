@@ -12,11 +12,8 @@ import { DEFAULT_VIEW_MODE, isViewMode } from "@/lib/viewMode";
 import type { Keymap } from "@/lib/keymap";
 import { DEFAULT_KEYMAP, parseKeymap } from "@/lib/keymap";
 
-/** Предпочтение темы. `system` следует настройке ОС. */
-export type ThemePreference = "light" | "dark" | "system";
-
-/** Разрешённая тема, применяемая к `data-theme`. */
-export type ResolvedTheme = "light" | "dark";
+/** Предпочтение темы. */
+export type ThemePreference = "light" | "dark";
 
 /** Пользовательские настройки. */
 export interface Settings {
@@ -39,7 +36,7 @@ const SHOW_HIDDEN_KEY = "duoleaf.showHidden";
 const FOLDERS_FIRST_KEY = "duoleaf.foldersFirst";
 const KEYMAP_KEY = "duoleaf.keymap";
 
-const THEME_VALUES: readonly ThemePreference[] = ["light", "dark", "system"];
+const THEME_VALUES: readonly ThemePreference[] = ["light", "dark"];
 
 /** Валидна ли строка как локаль. */
 function isLocale(value: string | null): value is Locale {
@@ -69,14 +66,14 @@ export function defaultLocale(navigatorLanguage: string | undefined): Locale {
 
 /**
  * Читает настройки из хранилища. Некорректные/отсутствующие значения
- * заменяются дефолтами (локаль — по языку браузера, тема — `system`).
+ * заменяются дефолтами (локаль — по языку браузера, тема — `light`).
  */
 export function loadSettings(
   storage: Storage | undefined,
   navigatorLanguage: string | undefined,
 ): Settings {
   let locale = defaultLocale(navigatorLanguage);
-  let theme: ThemePreference = "system";
+  let theme: ThemePreference = "light";
   let viewMode: ViewMode = DEFAULT_VIEW_MODE;
   let showHidden = false;
   let foldersFirst = true;
@@ -154,17 +151,6 @@ export function saveShowHidden(storage: Storage | undefined, showHidden: boolean
 /** Сохраняет настройку группировки папок выше файлов (тихо игнорирует сбой записи). */
 export function saveFoldersFirst(storage: Storage | undefined, foldersFirst: boolean): void {
   safeSet(storage, FOLDERS_FIRST_KEY, String(foldersFirst));
-}
-
-/**
- * Разрешает предпочтение темы в конкретную тему. Для `system` использует
- * `prefersDark` (обычно из `matchMedia("(prefers-color-scheme: dark)")`).
- */
-export function resolveTheme(theme: ThemePreference, prefersDark: boolean): ResolvedTheme {
-  if (theme === "system") {
-    return prefersDark ? "dark" : "light";
-  }
-  return theme;
 }
 
 function safeGet(storage: Storage, key: string): string | null {

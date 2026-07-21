@@ -25,7 +25,7 @@ function cx(...classes: Array<string | undefined | false>): string {
   return classes.filter((c): c is string => Boolean(c)).join(" ");
 }
 
-const THEMES: readonly ThemePreference[] = ["light", "dark", "system"];
+const THEMES: readonly ThemePreference[] = ["light", "dark"];
 
 const LOCALE_LABEL_KEY = {
   ru: "settings.language.ru",
@@ -35,7 +35,6 @@ const LOCALE_LABEL_KEY = {
 const THEME_LABEL_KEY = {
   light: "settings.theme.light",
   dark: "settings.theme.dark",
-  system: "settings.theme.system",
 } as const;
 
 type SettingsTab = "general" | "appearance" | "shortcuts";
@@ -241,20 +240,16 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
             {activeTab === "appearance" && (
               <section className={styles.section}>
                 <h3 className={styles.sectionTitle}>{t("settings.theme")}</h3>
-                <div className={styles.options} role="group" aria-label={t("settings.theme")}>
-                  {THEMES.map((option) => (
-                    <button
-                      key={option}
-                      type="button"
-                      className={cx(styles.option, option === theme && styles.optionActive)}
-                      aria-pressed={option === theme}
-                      data-testid={`settings-theme-${option}`}
-                      onClick={() => setTheme(option)}
-                    >
-                      {t(THEME_LABEL_KEY[option])}
-                    </button>
-                  ))}
-                </div>
+                <Select
+                  value={theme}
+                  options={THEMES.map((option) => ({
+                    value: option,
+                    label: t(THEME_LABEL_KEY[option]),
+                  }))}
+                  onChange={(next) => setTheme(next)}
+                  ariaLabel={t("settings.theme")}
+                  testId="settings-theme-select"
+                />
               </section>
             )}
 

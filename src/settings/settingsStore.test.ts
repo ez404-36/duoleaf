@@ -3,7 +3,6 @@ import {
   defaultLocale,
   loadKeymap,
   loadSettings,
-  resolveTheme,
   saveFoldersFirst,
   saveKeymap,
   saveLocale,
@@ -81,7 +80,7 @@ describe("loadSettings", () => {
   it("возвращает дефолты при пустом хранилище", () => {
     expect(loadSettings(storage, "en-US")).toEqual({
       locale: "en",
-      theme: "system",
+      theme: "light",
       viewMode: "list",
       showHidden: false,
       foldersFirst: true,
@@ -89,7 +88,7 @@ describe("loadSettings", () => {
     });
     expect(loadSettings(storage, "ru-RU")).toEqual({
       locale: "ru",
-      theme: "system",
+      theme: "light",
       viewMode: "list",
       showHidden: false,
       foldersFirst: true,
@@ -121,7 +120,7 @@ describe("loadSettings", () => {
     storage.setItem("duoleaf.foldersFirst", "nope");
     expect(loadSettings(storage, "ru-RU")).toEqual({
       locale: "ru",
-      theme: "system",
+      theme: "light",
       viewMode: "list",
       showHidden: false,
       foldersFirst: true,
@@ -132,7 +131,7 @@ describe("loadSettings", () => {
   it("работает без хранилища (undefined)", () => {
     expect(loadSettings(undefined, "ru")).toEqual({
       locale: "ru",
-      theme: "system",
+      theme: "light",
       viewMode: "list",
       showHidden: false,
       foldersFirst: true,
@@ -144,7 +143,7 @@ describe("loadSettings", () => {
     const throwing = new ThrowingStorage();
     expect(loadSettings(throwing, "en")).toEqual({
       locale: "en",
-      theme: "system",
+      theme: "light",
       viewMode: "list",
       showHidden: false,
       foldersFirst: true,
@@ -253,17 +252,5 @@ describe("saveLocale / saveTheme / saveViewMode / saveShowHidden / saveFoldersFi
     expect(() => saveViewMode(throwing, "tree")).not.toThrow();
     expect(() => saveShowHidden(throwing, true)).not.toThrow();
     expect(() => saveFoldersFirst(throwing, false)).not.toThrow();
-  });
-});
-
-describe("resolveTheme", () => {
-  it("light/dark возвращаются как есть", () => {
-    expect(resolveTheme("light", true)).toBe("light");
-    expect(resolveTheme("dark", false)).toBe("dark");
-  });
-
-  it("system следует системному предпочтению", () => {
-    expect(resolveTheme("system", true)).toBe("dark");
-    expect(resolveTheme("system", false)).toBe("light");
   });
 });

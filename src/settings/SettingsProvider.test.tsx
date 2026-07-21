@@ -17,7 +17,6 @@ function Probe(): React.JSX.Element {
   const {
     locale,
     theme,
-    resolvedTheme,
     viewMode,
     showHidden,
     foldersFirst,
@@ -32,7 +31,6 @@ function Probe(): React.JSX.Element {
     <div>
       <span data-testid="locale">{locale}</span>
       <span data-testid="theme">{theme}</span>
-      <span data-testid="resolved">{resolvedTheme}</span>
       <span data-testid="view-mode">{viewMode}</span>
       <span data-testid="show-hidden">{String(showHidden)}</span>
       <span data-testid="folders-first">{String(foldersFirst)}</span>
@@ -73,7 +71,6 @@ describe("SettingsProvider", () => {
     );
     expect(screen.getByTestId("locale")).toHaveTextContent("ru");
     expect(screen.getByTestId("theme")).toHaveTextContent("light");
-    expect(screen.getByTestId("resolved")).toHaveTextContent("light");
     expect(screen.getByTestId("translated")).toHaveTextContent("Готово");
   });
 

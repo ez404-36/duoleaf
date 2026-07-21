@@ -12,7 +12,6 @@ import type { ThemePreference } from "./settingsStore";
 import {
   loadKeymap,
   loadSettings,
-  resolveTheme,
   saveFoldersFirst,
   saveKeymap,
   saveLocale,
@@ -46,18 +45,10 @@ function getStorage(): Storage | undefined {
   }
 }
 
-/** Медиа-запрос тёмной системной темы (или `null`, если недоступен). */
-function darkMediaQuery(): MediaQueryList | null {
-  if (typeof globalThis.matchMedia !== "function") {
-    return null;
-  }
-  return globalThis.matchMedia("(prefers-color-scheme: dark)");
-}
-
 /**
  * Провайдер настроек: держит язык/тему, применяет `data-theme` к `<html>`,
- * подписывается на системную тему при `system`, персистит изменения в
- * localStorage. Даёт `t()` для локализации через контекст.
+ * персистит изменения в localStorage. Даёт `t()` для локализации через
+ * контекст.
  */
 export function SettingsProvider({
   children,
@@ -112,30 +103,10 @@ export function SettingsProvider({
     return loadKeymap(storage);
   });
 
-  const [prefersDark, setPrefersDark] = useState<boolean>(
-    () => darkMediaQuery()?.matches ?? false,
-  );
-
-  // Подписка на системную тему — актуально при theme === "system".
+  // Применяем тему к корню документа.
   useEffect(() => {
-    const mq = darkMediaQuery();
-    if (mq === null) {
-      return;
-    }
-    const onChange = (e: MediaQueryListEvent): void => setPrefersDark(e.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
-
-  const resolvedTheme = useMemo(
-    () => resolveTheme(theme, prefersDark),
-    [theme, prefersDark],
-  );
-
-  // Применяем разрешённую тему к корню документа.
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", resolvedTheme);
-  }, [resolvedTheme]);
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
 
   // Отражаем язык в атрибуте <html lang> для доступности.
   useEffect(() => {
@@ -221,7 +192,6 @@ export function SettingsProvider({
     () => ({
       locale,
       theme,
-      resolvedTheme,
       viewMode,
       showHidden,
       foldersFirst,
@@ -239,7 +209,6 @@ export function SettingsProvider({
     [
       locale,
       theme,
-      resolvedTheme,
       viewMode,
       showHidden,
       foldersFirst,

@@ -229,9 +229,9 @@
 - **i18n / локализация** — RU/EN. Словари в `src/i18n` (`ru`/`en`), перевод — `translate()`,
   в компонентах — `useSettings().t(key, params)`. Плейсхолдеры `{name}`. Ключи типобезопасны:
   `en` — `Record<MessageKey, string>`, пропущенный перевод ловит typecheck.
-- **Тема (theme)** — предпочтение light/dark/**system**; `system` следует настройке ОС
-  (`prefers-color-scheme`). `SettingsProvider` разрешает предпочтение в конкретную тему и
-  выставляет `data-theme` на `<html>`; токены — в `theme.css`.
+- **Тема (theme)** — предпочтение light/dark, выбирается селектором в
+  «Настройки → Оформление». `SettingsProvider` выставляет `data-theme` на `<html>`; токены — в
+  `theme.css`.
 - **Настройки (settings)** — язык + тема, персистятся в `localStorage`
   (`duoleaf.locale`/`duoleaf.theme`); логика хранилища — `src/settings/settingsStore`.
 - **toast-слой** — единый механизм отображения ошибок/уведомлений (`src/toast`): виды

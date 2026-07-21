@@ -276,53 +276,10 @@
   letter-spacing: 0.04em;
 }
 
-.options {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
 .toggles {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-}
-
-.option {
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-panel);
-  color: var(--color-text);
-  font: inherit;
-  cursor: pointer;
-}
-
-.option:hover {
-  background: var(--color-bg-hover);
-}
-
-.option:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
-}
-
-.optionActive {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  color: var(--color-text-inverse);
-}
-
-/*
- * Явный override поверх `.option:hover` (та же специфичность 0,2,0, но идёт
- * позже в исходнике — побеждает по каскаду). Без этого правила hover на
- * выбранной опции затирал акцентный фон бледным `--color-bg-hover`, оставляя
- * белый (`--color-text-inverse`) текст почти нечитаемым на светлом фоне.
- */
-.optionActive:hover {
-  background: var(--color-accent-hover);
-  border-color: var(--color-accent-hover);
-  color: var(--color-text-inverse);
 }
 
 .button {

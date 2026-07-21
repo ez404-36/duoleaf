@@ -49,8 +49,8 @@ remote server over SSH — side by side.
   executed in a data-safe order — the tool never lets a rename silently overwrite a file that
   hasn't been renamed away yet; if any step fails, execution stops instead of risking an
   overwrite from a broken dependency chain.
-- 🌗 **Themes & i18n** — light / dark / system theme, RU / EN localization, unified toast layer
-  for errors.
+- 🌗 **Themes & i18n** — light / dark theme, RU / EN localization, unified toast layer for
+  errors.
 - 🪟 **Graceful Windows degradation** — POSIX-only fields (uid/gid/chmod) are hidden, not
   broken, on Windows local filesystems.
 
@@ -185,8 +185,7 @@ Duoleaf — кроссплатформенное standalone-приложение
   выполняются в безопасном для данных порядке — инструмент не допускает, чтобы переименование
   тихо перезаписало файл, который сам ещё не был переименован; при сбое любого шага выполнение
   останавливается, а не продолжает рискованную цепочку.
-- 🌗 **Темы и локализация** — светлая / тёмная / системная тема, RU / EN, единый toast-слой
-  для ошибок.
+- 🌗 **Темы и локализация** — светлая / тёмная тема, RU / EN, единый toast-слой для ошибок.
 - 🪟 **Корректная деградация на Windows** — POSIX-поля (uid/gid/chmod) скрываются, а не ломают
   работу, на локальной Windows-ФС.
 

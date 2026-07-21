@@ -9,16 +9,14 @@ import type { Locale, MessageKey, TranslateParams } from "@/i18n";
 import type { ViewMode } from "@/lib/viewMode";
 import type { KeyCombo, Keymap } from "@/lib/keymap";
 import type { PanelAction } from "@/lib/panelShortcuts";
-import type { ResolvedTheme, ThemePreference } from "./settingsStore";
+import type { ThemePreference } from "./settingsStore";
 
 /** Значение контекста настроек. */
 export interface SettingsContextValue {
   /** Текущая локаль интерфейса. */
   readonly locale: Locale;
-  /** Предпочтение темы (light/dark/system). */
+  /** Текущая тема (light/dark). */
   readonly theme: ThemePreference;
-  /** Разрешённая (применённая) тема. */
-  readonly resolvedTheme: ResolvedTheme;
   /** Режим отображения записей ФС — общий для обеих панелей. */
   readonly viewMode: ViewMode;
   /** Показывать ли скрытые файлы/папки (имя начинается с `.`). */
