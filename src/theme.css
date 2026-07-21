@@ -2,25 +2,34 @@
  * Токены темы Duoleaf.
  * Все компоненты используют эти переменные (см. docs/ui-conventions.md).
  * Не хардкодить цвета/отступы/радиусы в компонентах.
+ *
+ * Стандартная айдентика — зелёный + белый (см. docs/ui-conventions.md,
+ * раздел «Стандартная палитра»). `--color-accent` взят из палитры логотипа
+ * (`src/assets/logo.svg`/`src-tauri/app-icon.svg`), `--color-success`
+ * намеренно другого (жёлто-зелёного) тона, чтобы не сливаться с accent.
+ * `--color-bg`/`--color-bg-hover`/`--color-border(-strong)` тоже зеленоватые
+ * (каркас интерфейса — фон окна, hover, разделители), но `--color-bg-panel`/
+ * `--color-bg-elevated` (файловая панель, диалоги — плотный текст) остаются
+ * нейтральными белыми/тёмно-серыми для читаемости.
  */
 
 :root {
   /* Цвета — light (по умолчанию) */
-  --color-bg: #f5f6f8;
+  --color-bg: #f0f6f1;
   --color-bg-panel: #ffffff;
   --color-bg-elevated: #ffffff;
-  --color-bg-hover: #eef1f5;
-  --color-bg-selected: #d8e6ff;
-  --color-border: #d5d9e0;
-  --color-border-strong: #b6bcc7;
+  --color-bg-hover: #e2f0e6;
+  --color-bg-selected: #dcefe0;
+  --color-border: #cddccf;
+  --color-border-strong: #a7c2ab;
   --color-text: #1b1f27;
   --color-text-muted: #5b626f;
   --color-text-inverse: #ffffff;
-  --color-accent: #2f6feb;
-  --color-accent-hover: #245bd0;
+  --color-accent: #1f6a39;
+  --color-accent-hover: #17512c;
   --color-danger: #d33a3a;
   --color-warning: #c77b12;
-  --color-success: #2e9457;
+  --color-success: #5c7d0f;
 
   /* Отступы */
   --space-1: 2px;
@@ -51,6 +60,13 @@
   --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.2);
   --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.16);
   /*
+   * Ширина кастомного скроллбара (см. `::-webkit-scrollbar` ниже) — общая
+   * для обеих тем. Переиспользуется там, где элемент над/под прокручиваемой
+   * областью должен визуально совпадать по правому краю со скроллбаром
+   * (напр. кнопка меню колонок `FilePanel.columnsBar` — над `.list`).
+   */
+  --scrollbar-width: 10px;
+  /*
    * Затемнение фона под модальными оверлеями (scrim). Плотность подобрана так,
    * чтобы контрастные элементы фона (скроллбары/иконки панелей) не «просвечивали»
    * артефактами сквозь оверлей. Пара с `--overlay-blur` для мягкого размытия.
@@ -60,21 +76,21 @@
 }
 
 :root[data-theme="dark"] {
-  --color-bg: #16191f;
+  --color-bg: #141c17;
   --color-bg-panel: #1c2029;
   --color-bg-elevated: #232833;
-  --color-bg-hover: #262c38;
-  --color-bg-selected: #2b3d63;
-  --color-border: #2c313c;
-  --color-border-strong: #3a4150;
+  --color-bg-hover: #22362b;
+  --color-bg-selected: #1f3a2c;
+  --color-border: #24362b;
+  --color-border-strong: #35513f;
   --color-text: #e6e9ef;
   --color-text-muted: #949bab;
   --color-text-inverse: #16191f;
-  --color-accent: #4a86ff;
-  --color-accent-hover: #6197ff;
+  --color-accent: #4cae5c;
+  --color-accent-hover: #6cc47a;
   --color-danger: #e5605f;
   --color-warning: #e0a53c;
-  --color-success: #4bb37a;
+  --color-success: #9ccc3f;
   --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.45);
   --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.5);
   /* Тёмная тема: фон и так тёмный — чуть меньше плотность, blur тот же. */
@@ -103,8 +119,8 @@
 }
 
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: var(--scrollbar-width);
+  height: var(--scrollbar-width);
 }
 
 ::-webkit-scrollbar-track {

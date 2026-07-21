@@ -38,13 +38,24 @@
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--color-border);
+  /*
+   * Зеленоватый фон окна (`--color-bg`) под тулбаром действий панели —
+   * контраст с белым полем ввода фильтра (`.filterInput`). Без границы
+   * снизу — `.filterBar` идёт следом на том же зелёном фоне.
+   */
+  background: var(--color-bg);
   font-size: var(--font-size-sm);
 }
 
 .filterBar {
   display: flex;
   padding: var(--space-1) var(--space-4);
+  /*
+   * Зеленоватый фон окна (`--color-bg`) вокруг инпута пути — контраст с
+   * белым полем `PathInput.input`. Граница снизу отделяет от списка/шапки
+   * колонок файлов (последний бар перед `.columns`/`.list`).
+   */
+  background: var(--color-bg);
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -54,7 +65,9 @@
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
-  background: var(--color-bg);
+  /* Белое поле (`--color-bg-panel`), а не зеленоватый фон бара вокруг —
+     плотный текст ввода остаётся на нейтральной поверхности. */
+  background: var(--color-bg-panel);
   color: var(--color-text);
   font: inherit;
   font-size: var(--font-size-sm);
@@ -69,10 +82,27 @@
   outline-offset: -1px;
 }
 
-.columns {
-  display: grid;
-  padding: var(--space-2) var(--space-4);
+/*
+ * Обёртка строки заголовков колонок: сама сетка (`.columns`, растягивается)
+ * + кнопка меню видимости колонок (`ColumnMenu`), зафиксированная в самом
+ * правом углу независимо от количества/ширины видимых колонок.
+ *
+ * Без правого padding (в отличие от левого) — `.list` (скролл-контейнер
+ * ниже) тоже без padding, поэтому её скроллбар рисуется вплотную к правому
+ * краю `.panel`. Flush-выравнивание держит кнопку меню точно над этой же
+ * колонкой скролла, а не отступя от неё на `--space-4`.
+ */
+.columnsBar {
+  display: flex;
+  align-items: center;
+  padding: var(--space-2) 0 var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--color-border);
+}
+
+.columns {
+  flex: 1;
+  min-width: 0;
+  display: grid;
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   user-select: none;

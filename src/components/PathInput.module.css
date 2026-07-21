@@ -1,4 +1,19 @@
 .wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1;
+  min-width: 0;
+}
+
+.fieldLabel {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+.field {
   position: relative;
   flex: 1;
   min-width: 0;
@@ -7,16 +22,18 @@
 .input {
   width: 100%;
   padding: var(--space-1) var(--space-2);
-  border: 1px solid transparent;
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
-  background: var(--color-bg);
+  /* Белое поле (`--color-bg-panel`), а не зеленоватый фон тулбара
+     (`FilePanel.header`) вокруг него. */
+  background: var(--color-bg-panel);
   color: var(--color-text);
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);
 }
 
 .input:hover {
-  border-color: var(--color-border);
+  border-color: var(--color-border-strong);
 }
 
 .input:focus {

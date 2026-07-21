@@ -189,6 +189,7 @@ export const ru = {
   "tree.collapse": "Свернуть {name}",
 
   // Строка пути (инпут + автодополнение)
+  "path.fieldLabel": "Путь",
   "path.label": "Текущий путь (Enter — перейти)",
   "path.suggest.label": "Директории",
 
@@ -445,6 +446,7 @@ export const en: Record<MessageKey, string> = {
   "tree.expand": "Expand {name}",
   "tree.collapse": "Collapse {name}",
 
+  "path.fieldLabel": "Path",
   "path.label": "Current path (Enter to go)",
   "path.suggest.label": "Folders",
 

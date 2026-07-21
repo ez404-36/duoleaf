@@ -98,60 +98,67 @@ export function PathInput({ path, listDir, onNavigate, idSuffix }: PathInputProp
   );
 
   const listboxId = `path-suggest-${idSuffix}`;
+  const inputId = `path-input-field-${idSuffix}`;
 
   return (
     <div className={styles.wrap}>
-      <input
-        type="text"
-        className={styles.input}
-        value={draft}
-        spellCheck={false}
-        autoComplete="off"
-        data-testid={`path-input-${idSuffix}`}
-        role="combobox"
-        aria-expanded={showSuggestions}
-        aria-controls={listboxId}
-        aria-label={t("path.label")}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          setDismissed(false);
-        }}
-        onKeyDown={handleKeyDown}
-        onFocus={() => {
-          setFocused(true);
-          setDismissed(false);
-        }}
-        onMouseDown={() => setDismissed(false)}
-        // Задержка, чтобы onMouseDown по подсказке успел сработать до скрытия.
-        onBlur={() => setTimeout(() => setFocused(false), 120)}
-      />
-      {showSuggestions && (
-        <ul
-          id={listboxId}
-          className={styles.suggest}
-          role="listbox"
-          aria-label={t("path.suggest.label")}
-          data-testid={`path-suggest-${idSuffix}`}
-        >
-          {suggestions.map((name, idx) => (
-            <li
-              key={name}
-              className={styles.option}
-              role="option"
-              aria-selected={idx === active}
-              data-active={idx === active}
-              data-testid={`path-option-${name}`}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                completeWith(name);
-              }}
-              onMouseEnter={() => setActive(idx)}
-            >
-              {name}
-            </li>
-          ))}
-        </ul>
-      )}
+      <label className={styles.fieldLabel} htmlFor={inputId}>
+        {t("path.fieldLabel")}
+      </label>
+      <div className={styles.field}>
+        <input
+          id={inputId}
+          type="text"
+          className={styles.input}
+          value={draft}
+          spellCheck={false}
+          autoComplete="off"
+          data-testid={`path-input-${idSuffix}`}
+          role="combobox"
+          aria-expanded={showSuggestions}
+          aria-controls={listboxId}
+          title={t("path.label")}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setDismissed(false);
+          }}
+          onKeyDown={handleKeyDown}
+          onFocus={() => {
+            setFocused(true);
+            setDismissed(false);
+          }}
+          onMouseDown={() => setDismissed(false)}
+          // Задержка, чтобы onMouseDown по подсказке успел сработать до скрытия.
+          onBlur={() => setTimeout(() => setFocused(false), 120)}
+        />
+        {showSuggestions && (
+          <ul
+            id={listboxId}
+            className={styles.suggest}
+            role="listbox"
+            aria-label={t("path.suggest.label")}
+            data-testid={`path-suggest-${idSuffix}`}
+          >
+            {suggestions.map((name, idx) => (
+              <li
+                key={name}
+                className={styles.option}
+                role="option"
+                aria-selected={idx === active}
+                data-active={idx === active}
+                data-testid={`path-option-${name}`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  completeWith(name);
+                }}
+                onMouseEnter={() => setActive(idx)}
+              >
+                {name}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }

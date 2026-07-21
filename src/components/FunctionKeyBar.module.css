@@ -3,7 +3,9 @@
   align-items: stretch;
   gap: var(--space-1);
   padding: var(--space-1) var(--space-2);
-  background: var(--color-bg-panel);
+  /* Зеленоватый фон окна (`--color-bg`) на всю строку — не только badge
+     клавиш (`.badge`), как было раньше с белым `--color-bg-panel`. */
+  background: var(--color-bg);
 }
 
 .button {
@@ -40,7 +42,8 @@
   flex: none;
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
-  background: var(--color-bg-hover);
+  /* Без собственного фона — на общем зелёном фоне `.bar` отдельная плашка
+     под badge выглядела лишним дополнительным выделением. */
   color: var(--color-text-muted);
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);

@@ -1,6 +1,8 @@
 .bar {
   padding: var(--space-2) var(--space-5);
-  background: var(--color-bg-panel);
+  /* Зеленоватый фон окна (`--color-bg`), а не белый `--color-bg-panel` —
+     согласовано с FunctionKeyBar над ней (обе полосы каркаса окна). */
+  background: var(--color-bg);
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
   white-space: nowrap;

@@ -525,15 +525,6 @@ export function FilePanel({
       )}
       <div className={styles.header}>
         {actions !== undefined && <PanelActionsBar actions={actions} />}
-        <PathInput
-          path={panel.path}
-          listDir={listDir ?? emptyListDir}
-          onNavigate={(target) => void panel.navigateTo(target)}
-          idSuffix={idSuffix ?? panel.source.kind}
-        />
-        {viewMode === "list" && <ColumnMenu config={columns.config} onToggle={columns.toggle} />}
-      </div>
-      <div className={styles.filterBar}>
         <input
           ref={filterInputRef}
           type="text"
@@ -547,51 +538,67 @@ export function FilePanel({
           onClick={(e) => e.stopPropagation()}
         />
       </div>
+      <div className={styles.filterBar}>
+        <PathInput
+          path={panel.path}
+          listDir={listDir ?? emptyListDir}
+          onNavigate={(target) => void panel.navigateTo(target)}
+          idSuffix={idSuffix ?? panel.source.kind}
+        />
+      </div>
       {viewMode === "list" && (
-        <div ref={columnsRef} className={styles.columns} style={gridStyle}>
-          {cols.map((col, index) => {
-            const sortKey = sortKeyForColumn(col);
-            // Разделитель после `col` всегда ресайзит СЛЕДУЮЩУЮ колонку (не
-            // саму `col`) со знаком -1: т.к. `name` — единственная гибкая
-            // (`1fr`) колонка, позиция любого разделителя зависит только от
-            // ширины колонок ПРАВЕЕ него, а не левее (см. `resizeHandleTarget`).
-            // Поэтому «свой» ресайз колонки не двигал бы разделитель под
-            // курсором — только разделитель СЛЕВА от нее. `undefined`, если
-            // ресайзить нечего (последняя видимая колонка).
-            const target = resizeHandleTarget(cols, index);
-            return (
-              <div key={col} className={styles.colCell}>
-                <button
-                  type="button"
-                  className={styles.colButton}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    panel.setSort(sortKey);
-                  }}
-                >
-                  {t(COLUMN_LABEL[col])}
-                  {panel.sort.key === sortKey
-                    ? panel.sort.dir === "asc"
-                      ? " ↑"
-                      : " ↓"
-                    : ""}
-                </button>
-                {target !== undefined && (
-                  <span
-                    className={styles.resizeHandle}
-                    role="separator"
-                    aria-orientation="vertical"
-                    aria-label={t("column.resize").replace("{name}", t(COLUMN_LABEL[col]))}
-                    data-testid={`column-resize-${col}`}
-                    onClick={(e) => e.stopPropagation()}
-                    onPointerDown={(e) =>
-                      onResizeStart(target, columns.config.widths[target], e, -1)
-                    }
-                  />
-                )}
-              </div>
-            );
-          })}
+        <div className={styles.columnsBar}>
+          <div
+            ref={columnsRef}
+            className={styles.columns}
+            style={gridStyle}
+            data-testid="panel-columns"
+          >
+            {cols.map((col, index) => {
+              const sortKey = sortKeyForColumn(col);
+              // Разделитель после `col` всегда ресайзит СЛЕДУЮЩУЮ колонку (не
+              // саму `col`) со знаком -1: т.к. `name` — единственная гибкая
+              // (`1fr`) колонка, позиция любого разделителя зависит только от
+              // ширины колонок ПРАВЕЕ него, а не левее (см. `resizeHandleTarget`).
+              // Поэтому «свой» ресайз колонки не двигал бы разделитель под
+              // курсором — только разделитель СЛЕВА от нее. `undefined`, если
+              // ресайзить нечего (последняя видимая колонка).
+              const target = resizeHandleTarget(cols, index);
+              return (
+                <div key={col} className={styles.colCell}>
+                  <button
+                    type="button"
+                    className={styles.colButton}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      panel.setSort(sortKey);
+                    }}
+                  >
+                    {t(COLUMN_LABEL[col])}
+                    {panel.sort.key === sortKey
+                      ? panel.sort.dir === "asc"
+                        ? " ↑"
+                        : " ↓"
+                      : ""}
+                  </button>
+                  {target !== undefined && (
+                    <span
+                      className={styles.resizeHandle}
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={t("column.resize").replace("{name}", t(COLUMN_LABEL[col]))}
+                      data-testid={`column-resize-${col}`}
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) =>
+                        onResizeStart(target, columns.config.widths[target], e, -1)
+                      }
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <ColumnMenu config={columns.config} onToggle={columns.toggle} />
         </div>
       )}
 
