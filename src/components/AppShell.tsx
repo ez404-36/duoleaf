@@ -7,6 +7,7 @@ import { SettingsDialog } from "./SettingsDialog";
 import { homeDir } from "@/services/fs";
 import { useSettings } from "@/settings/useSettings";
 import { useToast } from "@/toast/useToast";
+import logoUrl from "@/assets/logo.svg?url";
 import styles from "./AppShell.module.css";
 
 export interface AppShellProps {
@@ -44,6 +45,7 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
   return (
     <div className={styles.shell} data-testid="app-shell">
       <header className={styles.header}>
+        <img src={logoUrl} alt="" className={styles.logo} data-testid="app-logo" />
         <span className={styles.brand}>{t("app.name")}</span>
         <button
           type="button"

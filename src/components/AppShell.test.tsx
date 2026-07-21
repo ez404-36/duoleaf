@@ -43,6 +43,15 @@ describe("AppShell", () => {
     expect(screen.getByText("Duoleaf")).toBeInTheDocument();
   });
 
+  it("показывает логотип слева от названия в шапке", () => {
+    renderWithProviders(<AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />);
+    const logo = screen.getByTestId("app-logo");
+    expect(logo).toBeInTheDocument();
+    expect(logo.compareDocumentPosition(screen.getByText("Duoleaf"))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
   it("монтирует двухпанельный менеджер после инициализации пути", async () => {
     renderWithProviders(<AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />);
     expect(await screen.findByTestId("dual-panel")).toBeInTheDocument();

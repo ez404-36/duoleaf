@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g transform="translate(512,766) scale(1.173)">
+    <!-- spine / base -->
+    <rect x="-18" y="-36" width="36" height="86" rx="10" fill="#2a6b3c"/>
+
+    <!-- Left leaf: base at bottom center, tip leaning up-left, classic leaf silhouette -->
+    <g transform="rotate(-28)">
+      <path d="M 0,10
+               C 40,-60 120,-120 190,-260
+               C 250,-380 210,-480 0,-520
+               C -180,-480 -230,-370 -170,-250
+               C -110,-120 -30,-60 0,10 Z"
+            fill="#2e8b4f"/>
+      <path d="M 0,0 C 10,-140 10,-320 0,-500"
+            fill="none" stroke="#1f6a39" stroke-width="14" stroke-linecap="round"/>
+    </g>
+
+    <!-- Right leaf: mirrored -->
+    <g transform="rotate(28) scale(-1,1)">
+      <path d="M 0,10
+               C 40,-60 120,-120 190,-260
+               C 250,-380 210,-480 0,-520
+               C -180,-480 -230,-370 -170,-250
+               C -110,-120 -30,-60 0,10 Z"
+            fill="#4cae5c"/>
+      <path d="M 0,0 C 10,-140 10,-320 0,-500"
+            fill="none" stroke="#357f42" stroke-width="14" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>
