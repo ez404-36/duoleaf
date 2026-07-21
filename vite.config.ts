@@ -7,7 +7,7 @@ import { fileURLToPath, URL } from "node:url";
 const host = process.env.TAURI_DEV_HOST;
 
 const server: ServerOptions = {
-  port: 1420,
+  port: 1540,
   strictPort: true,
   host: host ?? false,
   watch: {
@@ -16,7 +16,7 @@ const server: ServerOptions = {
 };
 
 if (host) {
-  server.hmr = { protocol: "ws", host, port: 1421 };
+  server.hmr = { protocol: "ws", host, port: 1541 };
 }
 
 // https://vitejs.dev/config/
