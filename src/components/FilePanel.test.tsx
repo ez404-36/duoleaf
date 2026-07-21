@@ -321,21 +321,85 @@ describe("FilePanel", () => {
     expect(screen.queryByTestId("path-suggest-local")).not.toBeInTheDocument();
   });
 
-  it("resize-ручка меняет ширину колонки в шаблоне грида", async () => {
+  it("resize-ручка после Размер сужает Права при перетаскивании вправо (ручка всегда ресайзит следующую колонку)", async () => {
     const user = userEvent.setup();
     const { container } = renderWithProviders(
       <FilePanel panel={makeController()} active onActivate={vi.fn()} />,
     );
     const handle = screen.getByTestId("column-resize-size");
-    // Перетаскиваем вправо на 40px.
+    // Перетаскиваем вправо на 40px — разделитель следует за курсором, значит
+    // должна сузиться СЛЕДУЮЩАЯ колонка (Права: 110 → 70), а не Размер.
     await user.pointer([
       { keys: "[MouseLeft>]", target: handle, coords: { clientX: 100, clientY: 0 } },
       { target: document.body, coords: { clientX: 140, clientY: 0 } },
       { keys: "[/MouseLeft]", target: document.body, coords: { clientX: 140, clientY: 0 } },
     ]);
     const header = container.querySelector<HTMLElement>("[class*='columns']");
-    expect(header?.style.gridTemplateColumns).toContain("140px");
-    expect(loadColumnConfig(localStorage, { kind: "local" }).widths.size).toBe(140);
+    expect(header?.style.gridTemplateColumns).toContain("70px");
+    expect(loadColumnConfig(localStorage, { kind: "local" }).widths.perms).toBe(70);
+    expect(loadColumnConfig(localStorage, { kind: "local" }).widths.size).toBe(100);
+  });
+
+  it("resize-ручка между Права и Изменён сужает Изменён при перетаскивании вправо", async () => {
+    const user = userEvent.setup();
+    const { container } = renderWithProviders(
+      <FilePanel panel={makeController()} active onActivate={vi.fn()} />,
+    );
+    const handle = screen.getByTestId("column-resize-perms");
+    // Перетаскиваем вправо на 40px: Изменён (mtime) 170 → 130.
+    await user.pointer([
+      { keys: "[MouseLeft>]", target: handle, coords: { clientX: 100, clientY: 0 } },
+      { target: document.body, coords: { clientX: 140, clientY: 0 } },
+      { keys: "[/MouseLeft]", target: document.body, coords: { clientX: 140, clientY: 0 } },
+    ]);
+    const header = container.querySelector<HTMLElement>("[class*='columns']");
+    expect(header?.style.gridTemplateColumns).toContain("130px");
+    expect(loadColumnConfig(localStorage, { kind: "local" }).widths.mtime).toBe(130);
+  });
+
+  it("resize-ручка после name сужает size при перетаскивании вправо (визуально растягивает name)", async () => {
+    const user = userEvent.setup();
+    const { container } = renderWithProviders(
+      <FilePanel panel={makeController()} active onActivate={vi.fn()} />,
+    );
+    const handle = screen.getByTestId("column-resize-name");
+    // Перетаскиваем вправо на 30px — визуально растягиваем name, реально
+    // сужая size (инвертированный знак смещения).
+    await user.pointer([
+      { keys: "[MouseLeft>]", target: handle, coords: { clientX: 100, clientY: 0 } },
+      { target: document.body, coords: { clientX: 130, clientY: 0 } },
+      { keys: "[/MouseLeft]", target: document.body, coords: { clientX: 130, clientY: 0 } },
+    ]);
+    const header = container.querySelector<HTMLElement>("[class*='columns']");
+    expect(header?.style.gridTemplateColumns).toContain("70px");
+    expect(loadColumnConfig(localStorage, { kind: "local" }).widths.size).toBe(70);
+  });
+
+  it("resize не даёт растянуть колонку за пределы видимой ширины панели", async () => {
+    const user = userEvent.setup();
+    const { container } = renderWithProviders(
+      <FilePanel panel={makeController()} active onActivate={vi.fn()} />,
+    );
+    const header = container.querySelector<HTMLElement>("[class*='columns']");
+    if (header === null) {
+      throw new Error("header не найден");
+    }
+    // jsdom не считает layout — эмулируем контейнер шириной 400px без padding.
+    Object.defineProperty(header, "clientWidth", { value: 400, configurable: true });
+    // DEFAULT: size=100, perms=110, mtime=170. Ручка column-resize-size
+    // ресайзит СЛЕДУЮЩУЮ колонку (perms). Резерв под остальные фиксированные
+    // (size 100 + mtime 170) и минимум name (40) = 310.
+    // Максимум для perms в контейнере 400px: 400 - 310 = 90.
+    const handle = screen.getByTestId("column-resize-size");
+    // sign=-1: чтобы РАСТЯНУТЬ perms (а не сузить), нужно тащить курсор ВЛЕВО.
+    await user.pointer([
+      { keys: "[MouseLeft>]", target: handle, coords: { clientX: 100, clientY: 0 } },
+      { target: document.body, coords: { clientX: -500, clientY: 0 } },
+      { keys: "[/MouseLeft]", target: document.body, coords: { clientX: -500, clientY: 0 } },
+    ]);
+    expect(header.style.gridTemplateColumns).toContain("90px");
+    expect(header.style.gridTemplateColumns).not.toContain("710px");
+    expect(loadColumnConfig(localStorage, { kind: "local" }).widths.perms).toBe(90);
   });
 
   it("без contextMenuItems правый клик не открывает меню", () => {

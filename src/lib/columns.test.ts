@@ -3,9 +3,12 @@ import {
   DEFAULT_COLUMN_CONFIG,
   MAX_COLUMN_WIDTH,
   MIN_COLUMN_WIDTH,
+  MIN_NAME_WIDTH,
   clampWidth,
   gridTemplate,
   isToggleable,
+  maxWidthForColumn,
+  resizeHandleTarget,
   setColumnWidth,
   sortKeyForColumn,
   toggleColumn,
@@ -64,14 +67,16 @@ describe("visibleColumns", () => {
 
 describe("gridTemplate", () => {
   it("name — гибкая, фиксированные — в px", () => {
-    expect(gridTemplate(DEFAULT_COLUMN_CONFIG)).toBe("minmax(80px, 1fr) 100px 110px 150px");
+    expect(gridTemplate(DEFAULT_COLUMN_CONFIG)).toBe(
+      `minmax(${MIN_NAME_WIDTH}px, 1fr) 100px 110px 170px`,
+    );
   });
   it("отражает скрытые колонки", () => {
     const cfg = {
       widths: DEFAULT_COLUMN_CONFIG.widths,
       visibility: { size: false, perms: true, mtime: false },
     };
-    expect(gridTemplate(cfg)).toBe("minmax(80px, 1fr) 110px");
+    expect(gridTemplate(cfg)).toBe(`minmax(${MIN_NAME_WIDTH}px, 1fr) 110px`);
   });
 });
 
@@ -88,5 +93,43 @@ describe("setColumnWidth", () => {
     const next = setColumnWidth(DEFAULT_COLUMN_CONFIG, "size", 5);
     expect(next.widths.size).toBe(MIN_COLUMN_WIDTH);
     expect(DEFAULT_COLUMN_CONFIG.widths.size).toBe(100);
+  });
+});
+
+describe("maxWidthForColumn", () => {
+  // DEFAULT_COLUMN_CONFIG: size=100, perms=110, mtime=170, все видимы.
+  it("резервирует место под остальные фиксированные колонки и минимум name", () => {
+    // Резерв под size(100)+perms(110)+MIN_NAME_WIDTH(40) = 250.
+    expect(maxWidthForColumn(DEFAULT_COLUMN_CONFIG, "mtime", 600)).toBe(350);
+  });
+  it("не опускается ниже минимума колонки при недостатке места", () => {
+    expect(maxWidthForColumn(DEFAULT_COLUMN_CONFIG, "mtime", 10)).toBe(MIN_COLUMN_WIDTH);
+  });
+  it("игнорирует скрытые колонки при подсчёте резерва", () => {
+    const cfg = {
+      widths: DEFAULT_COLUMN_CONFIG.widths,
+      visibility: { size: false, perms: true, mtime: true },
+    };
+    // Резерв под perms(110)+MIN_NAME_WIDTH(40) = 150 (size скрыт — не резервируется).
+    expect(maxWidthForColumn(cfg, "mtime", 600)).toBe(450);
+  });
+});
+
+describe("resizeHandleTarget", () => {
+  const cols = visibleColumns(DEFAULT_COLUMN_CONFIG); // ["name", "size", "perms", "mtime"]
+
+  it("разделитель всегда ресайзит СЛЕДУЮЩУЮ колонку, а не текущую", () => {
+    expect(resizeHandleTarget(cols, 0)).toBe("size"); // после name → size
+    expect(resizeHandleTarget(cols, 1)).toBe("perms"); // после size → perms
+    expect(resizeHandleTarget(cols, 2)).toBe("mtime"); // после perms → mtime
+  });
+
+  it("для последней видимой колонки (нет следующей) — undefined", () => {
+    expect(resizeHandleTarget(cols, 3)).toBeUndefined(); // после mtime — конец
+    expect(resizeHandleTarget(["name"], 0)).toBeUndefined();
+  });
+
+  it("для несуществующего индекса — undefined", () => {
+    expect(resizeHandleTarget(cols, 10)).toBeUndefined();
   });
 });

@@ -14,7 +14,13 @@ import { isRoot, joinPath } from "@/lib/fsPath";
 import { usePanelColumns } from "@/hooks/usePanelColumns";
 import { useColumnResize } from "@/hooks/useColumnResize";
 import type { ColumnKey } from "@/lib/columns";
-import { gridTemplate, isToggleable, sortKeyForColumn, visibleColumns } from "@/lib/columns";
+import {
+  gridTemplate,
+  maxWidthForColumn,
+  resizeHandleTarget,
+  sortKeyForColumn,
+  visibleColumns,
+} from "@/lib/columns";
 import { formatMtime, formatPermissions, formatSize } from "@/lib/fileSort";
 import { describeSource } from "@/types/panel";
 import type { RowHandlers } from "@/lib/panelRowHandlers";
@@ -185,7 +191,32 @@ export function FilePanel({
 }: FilePanelProps): JSX.Element {
   const { t, viewMode } = useSettings();
   const columns = usePanelColumns(panel.source);
-  const { onResizeStart } = useColumnResize(columns.resize);
+  // Контейнер шапки колонок — меряем его ширину, чтобы ограничить ресайз
+  // рамками видимой области панели (нельзя растянуть колонку за край).
+  const columnsRef = useRef<HTMLDivElement>(null);
+  const resize = useCallback(
+    (col: Exclude<ColumnKey, "name">, px: number) => {
+      const el = columnsRef.current;
+      // clientWidth включает padding контейнера — грид-треки заполняют только
+      // content box, поэтому горизонтальный padding нужно вычесть (0, если
+      // стиль недоступен/не распарсился — напр. в jsdom без реального layout).
+      const style = el === null ? null : getComputedStyle(el);
+      const paddingLeft = style === null ? 0 : (parseFloat(style.paddingLeft) || 0);
+      const paddingRight = style === null ? 0 : (parseFloat(style.paddingRight) || 0);
+      const contentWidth = el === null ? 0 : el.clientWidth - paddingLeft - paddingRight;
+      // clientWidth всегда 0 в jsdom (тесты, нет реального layout) — в этом
+      // случае ограничение не применяем (деградация к прежнему поведению, как
+      // в `gridColumns.ts`).
+      if (contentWidth <= 0) {
+        columns.resize(col, px);
+        return;
+      }
+      const max = maxWidthForColumn(columns.config, col, contentWidth);
+      columns.resize(col, Math.min(px, max));
+    },
+    [columns],
+  );
+  const { onResizeStart } = useColumnResize(resize);
   // Имя директории под курсором при перетаскивании (для подсветки drop-таргета).
   // `null` = таргет — тело списка (текущая директория панели).
   const [dropTarget, setDropTarget] = useState<string | null | undefined>(undefined);
@@ -495,9 +526,17 @@ export function FilePanel({
         />
       </div>
       {viewMode === "list" && (
-        <div className={styles.columns} style={gridStyle}>
-          {cols.map((col) => {
+        <div ref={columnsRef} className={styles.columns} style={gridStyle}>
+          {cols.map((col, index) => {
             const sortKey = sortKeyForColumn(col);
+            // Разделитель после `col` всегда ресайзит СЛЕДУЮЩУЮ колонку (не
+            // саму `col`) со знаком -1: т.к. `name` — единственная гибкая
+            // (`1fr`) колонка, позиция любого разделителя зависит только от
+            // ширины колонок ПРАВЕЕ него, а не левее (см. `resizeHandleTarget`).
+            // Поэтому «свой» ресайз колонки не двигал бы разделитель под
+            // курсором — только разделитель СЛЕВА от нее. `undefined`, если
+            // ресайзить нечего (последняя видимая колонка).
+            const target = resizeHandleTarget(cols, index);
             return (
               <div key={col} className={styles.colCell}>
                 <button
@@ -515,7 +554,7 @@ export function FilePanel({
                       : " ↓"
                     : ""}
                 </button>
-                {isToggleable(col) && (
+                {target !== undefined && (
                   <span
                     className={styles.resizeHandle}
                     role="separator"
@@ -523,7 +562,9 @@ export function FilePanel({
                     aria-label={t("column.resize").replace("{name}", t(COLUMN_LABEL[col]))}
                     data-testid={`column-resize-${col}`}
                     onClick={(e) => e.stopPropagation()}
-                    onPointerDown={(e) => onResizeStart(col, columns.config.widths[col], e)}
+                    onPointerDown={(e) =>
+                      onResizeStart(target, columns.config.widths[target], e, -1)
+                    }
                   />
                 )}
               </div>

@@ -3,6 +3,14 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  /* Без этого браузер считает неявный минимум ширины грид-итема по
+     min-content содержимого (в т.ч. широкие фиксированные колонки .columns/
+     .row) и раздувает трек .manager/.panelColumn, «выталкивая» соседнюю
+     панель — именно так растянутая колонка «Изменён» скрывала часть левой
+     панели под правой. min-width:0 обрывает распространение intrinsic-
+     ширины наверх; дальше растяжение колонок ограничивается напрямую в
+     FilePanel через maxWidthForColumn (clientWidth контейнера .columns). */
+  min-width: 0;
   background: var(--color-bg-panel);
 }
 

@@ -27,6 +27,15 @@ describe("useColumnResize", () => {
     dispatch("pointerup", 240);
   });
 
+  it("sign=-1 инвертирует направление смещения (разделитель после name)", () => {
+    const onResize = vi.fn();
+    const { result } = renderHook(() => useColumnResize(onResize));
+    result.current.onResizeStart("size", 100, pointerEvent(100), -1);
+    dispatch("pointermove", 140); // смещение +40, но sign=-1 → -40
+    expect(onResize).toHaveBeenLastCalledWith("size", 60);
+    dispatch("pointerup", 140);
+  });
+
   it("после pointerup перестаёт реагировать на move", () => {
     const onResize = vi.fn();
     const { result } = renderHook(() => useColumnResize(onResize));

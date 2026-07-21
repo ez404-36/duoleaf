@@ -24,10 +24,18 @@ export function sortKeyForColumn(col: ColumnKey): SortKey {
 /** Ограничения ширины фиксированных колонок (px). */
 export const MIN_COLUMN_WIDTH = 48;
 export const MAX_COLUMN_WIDTH = 600;
-/** Минимальная ширина гибкой колонки имени (px). */
-export const MIN_NAME_WIDTH = 80;
+/**
+ * Минимальная ширина гибкой колонки имени (px) — используется только как
+ * нижняя граница `minmax(MIN_NAME_WIDTH, 1fr)`, у самой `name` нет отдельной
+ * настраиваемой ширины (см. `ColumnWidths`): будучи `1fr`-треком, она уже
+ * заполняет всё свободное место, поэтому «своя» ширина, растущая поверх уже
+ * распределённого размера, не имела бы видимого эффекта. Растягивание `name`
+ * реализовано через инвертированный ресайз соседней фиксированной колонки —
+ * см. `resizeHandleTarget`.
+ */
+export const MIN_NAME_WIDTH = 40;
 
-/** Ширины фиксированных колонок (px). `name` — гибкая, ширины не имеет. */
+/** Ширины фиксированных колонок (px). `name` — гибкая, своей ширины не имеет. */
 export type ColumnWidths = Readonly<Record<Exclude<ColumnKey, "name">, number>>;
 
 /** Видимость переключаемых колонок. */
@@ -39,7 +47,7 @@ export interface ColumnConfig {
   readonly visibility: ColumnVisibility;
 }
 
-export const DEFAULT_WIDTHS: ColumnWidths = { size: 100, perms: 110, mtime: 150 };
+export const DEFAULT_WIDTHS: ColumnWidths = { size: 100, perms: 110, mtime: 170 };
 export const DEFAULT_VISIBILITY: ColumnVisibility = { size: true, perms: true, mtime: true };
 export const DEFAULT_COLUMN_CONFIG: ColumnConfig = {
   widths: DEFAULT_WIDTHS,
@@ -94,4 +102,52 @@ export function setColumnWidth(
     ...config,
     widths: { ...config.widths, [col]: clampWidth(px) },
   };
+}
+
+/**
+ * Максимальная ширина фиксированной колонки (px) при заданной доступной
+ * ширине контейнера (content-box `.columns`/`.row`, без горизонтального
+ * padding), при которой грид не выходит за пределы видимой области панели.
+ * Резервирует место под остальные видимые фиксированные колонки и минимум
+ * `name`. Используется в `resize`, чтобы колонку нельзя было растянуть за
+ * пределы панели.
+ */
+export function maxWidthForColumn(
+  config: ColumnConfig,
+  col: Exclude<ColumnKey, "name">,
+  availableWidth: number,
+): number {
+  const otherFixedSum = visibleColumns(config)
+    .filter((c): c is Exclude<ColumnKey, "name"> => c !== "name" && c !== col)
+    .reduce((sum, c) => sum + config.widths[c], 0);
+  const reserved = otherFixedSum + MIN_NAME_WIDTH;
+  return Math.max(MIN_COLUMN_WIDTH, availableWidth - reserved);
+}
+
+/**
+ * Колонка, которую реально изменяет ручка-разделитель, стоящая после
+ * `cols[index]` (т.е. разделитель МЕЖДУ `cols[index]` и `cols[index + 1]`).
+ *
+ * Разделитель всегда ресайзит СЛЕДУЮЩУЮ (правую) колонку, а не текущую —
+ * это единственный вариант, при котором сам разделитель визуально следует за
+ * курсором. Причина: `name` — единственная гибкая (`1fr`) колонка, и она
+ * молча поглощает изменение ширины ЛЕВОГО края любой фиксированной колонки;
+ * поэтому у фиксированной колонки, если менять её собственную ширину, сдвигается
+ * только её левая граница (общая с предыдущей колонкой), а правая (где стоит
+ * её собственная ручка) остаётся на месте. Если же ресайзить СЛЕДУЮЩУЮ колонку
+ * (с инвертированным знаком смещения, см. `sign` в `useColumnResize`), то именно
+ * этот разделитель — общая граница текущей и следующей колонки — сдвигается
+ * ровно на величину смещения курсора, независимо от того, какие колонки
+ * участвуют. Знак инвертирован потому, что рост позиции разделителя вправо
+ * соответствует УМЕНЬШЕНИЮ ширины следующей колонки (она красным по формуле:
+ * position = containerWidth − Σ(фиксированные колонки правее разделителя)).
+ *
+ * У последней видимой колонки разделителя после неё нет — `undefined`.
+ */
+export function resizeHandleTarget(
+  cols: readonly ColumnKey[],
+  index: number,
+): Exclude<ColumnKey, "name"> | undefined {
+  const next = cols[index + 1];
+  return next !== undefined && isToggleable(next) ? next : undefined;
 }

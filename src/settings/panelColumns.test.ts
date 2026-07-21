@@ -63,7 +63,7 @@ describe("panelColumns", () => {
       JSON.stringify({ widths: { size: "wide", perms: 90 }, visibility: { mtime: false } }),
     );
     const cfg = loadColumnConfig(storage, LOCAL);
-    // size невалиден → дефолт; perms валиден; mtime дефолт (100/150).
+    // size невалиден → дефолт; perms валиден; mtime отсутствует → дефолт.
     expect(cfg.widths.size).toBe(DEFAULT_COLUMN_CONFIG.widths.size);
     expect(cfg.widths.perms).toBe(90);
     expect(cfg.visibility.mtime).toBe(false);
