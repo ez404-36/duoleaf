@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseName, isRoot, joinPath, parentPath } from "./fsPath";
+import { baseName, isRoot, joinPath, parentPath, stripTrailingSep, withTrailingSep } from "./fsPath";
 
 describe("joinPath", () => {
   it("соединяет обычный путь", () => {
@@ -98,6 +98,70 @@ describe("Windows drive-letter пути", () => {
     it("для корня диска — сам корень", () => {
       expect(baseName("C:\\")).toBe("C:");
     });
+  });
+});
+
+describe("withTrailingSep", () => {
+  it("добавляет / к POSIX-пути без него", () => {
+    expect(withTrailingSep("/home/user")).toBe("/home/user/");
+  });
+
+  it("не удваивает / у уже завершённого POSIX-пути", () => {
+    expect(withTrailingSep("/home/user/")).toBe("/home/user/");
+  });
+
+  it("POSIX-корень остаётся /", () => {
+    expect(withTrailingSep("/")).toBe("/");
+  });
+
+  it("пустая строка не форматируется", () => {
+    expect(withTrailingSep("")).toBe("");
+  });
+
+  it("добавляет \\ к Windows-пути без него", () => {
+    expect(withTrailingSep("C:\\Users\\docs")).toBe("C:\\Users\\docs\\");
+  });
+
+  it("не удваивает \\ у уже завершённого Windows-пути", () => {
+    expect(withTrailingSep("C:\\Users\\docs\\")).toBe("C:\\Users\\docs\\");
+  });
+
+  it("Windows-корень диска остаётся C:\\", () => {
+    expect(withTrailingSep("C:\\")).toBe("C:\\");
+    expect(withTrailingSep("C:")).toBe("C:\\");
+  });
+});
+
+describe("stripTrailingSep", () => {
+  it("убирает завершающий / у обычного POSIX-пути", () => {
+    expect(stripTrailingSep("/home/user/")).toBe("/home/user");
+  });
+
+  it("путь без завершающего / не меняется", () => {
+    expect(stripTrailingSep("/home/user")).toBe("/home/user");
+  });
+
+  it("POSIX-корень остаётся /", () => {
+    expect(stripTrailingSep("/")).toBe("/");
+    expect(stripTrailingSep("")).toBe("/");
+  });
+
+  it("убирает завершающий \\ у обычного Windows-пути", () => {
+    expect(stripTrailingSep("C:\\Users\\docs\\")).toBe("C:\\Users\\docs");
+  });
+
+  it("Windows-корень диска сохраняет свой разделитель", () => {
+    expect(stripTrailingSep("C:\\")).toBe("C:\\");
+    expect(stripTrailingSep("C:")).toBe("C:\\");
+  });
+
+  it("UNC-корень сохраняет свой вид без хвостового разделителя", () => {
+    expect(stripTrailingSep("\\\\server\\share\\")).toBe("\\\\server\\share");
+  });
+
+  it("является обратной операцией к withTrailingSep для непустых путей", () => {
+    expect(stripTrailingSep(withTrailingSep("/var/log"))).toBe("/var/log");
+    expect(stripTrailingSep(withTrailingSep("C:\\Users"))).toBe("C:\\Users");
   });
 });
 

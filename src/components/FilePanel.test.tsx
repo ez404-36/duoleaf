@@ -96,7 +96,7 @@ describe("FilePanel", () => {
 
   it("рендерит путь и записи", () => {
     renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />);
-    expect(screen.getByTestId("path-input-local")).toHaveValue("/home");
+    expect(screen.getByTestId("path-input-local")).toHaveValue("/home/");
     expect(screen.getByTestId("panel-row-a.txt")).toBeInTheDocument();
     expect(screen.getByTestId("panel-row-dir")).toBeInTheDocument();
   });

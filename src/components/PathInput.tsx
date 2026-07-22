@@ -2,6 +2,7 @@ import type { JSX, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useCallback, useEffect, useState } from "react";
 import type { ListDir } from "@/hooks/usePathSuggestions";
 import { usePathSuggestions } from "@/hooks/usePathSuggestions";
+import { stripTrailingSep, withTrailingSep } from "@/lib/fsPath";
 import { completePath } from "@/lib/pathSuggest";
 import { useSettings } from "@/settings/useSettings";
 import styles from "./PathInput.module.css";
@@ -27,7 +28,7 @@ export interface PathInputProps {
  */
 export function PathInput({ path, listDir, onNavigate, idSuffix }: PathInputProps): JSX.Element {
   const { t } = useSettings();
-  const [draft, setDraft] = useState(path);
+  const [draft, setDraft] = useState(withTrailingSep(path));
   const [focused, setFocused] = useState(false);
   /** После Enter/Escape держим список закрытым до осознанного повторного ввода. */
   const [dismissed, setDismissed] = useState(false);
@@ -36,10 +37,12 @@ export function PathInput({ path, listDir, onNavigate, idSuffix }: PathInputProp
 
   // Ре-синхронизация черновика с каноническим путём при внешней навигации —
   // но не пока поле в фокусе (иначе фоновой рефреш затрёт набор пользователя).
+  // Отображаемый черновик всегда с завершающим разделителем (это директория),
+  // канонический `path` (без него) не меняется — только визуальное форматирование.
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     if (!focused) {
-      setDraft(path);
+      setDraft(withTrailingSep(path));
     }
   }, [path, focused]);
   /* eslint-enable react-hooks/set-state-in-effect */
@@ -76,10 +79,12 @@ export function PathInput({ path, listDir, onNavigate, idSuffix }: PathInputProp
           }
           return;
         }
-        // Коммит навигации; список закрыт до повторного фокуса. Пустой путь и
-        // путь, равный текущему, игнорируются (no-op).
+        // Коммит навигации; список закрыт до повторного фокуса. Хвостовой
+        // разделитель — только отображение, для коммита и сравнения с
+        // каноническим path он убирается. Пустой путь и путь, равный
+        // текущему, игнорируются (no-op).
         setDismissed(true);
-        const target = draft.trim();
+        const target = stripTrailingSep(draft.trim());
         if (target !== "" && target !== path) {
           onNavigate(target);
         }
@@ -89,7 +94,7 @@ export function PathInput({ path, listDir, onNavigate, idSuffix }: PathInputProp
           setActive(-1);
           setDismissed(true);
         } else {
-          setDraft(path);
+          setDraft(withTrailingSep(path));
           e.currentTarget.blur();
         }
       }

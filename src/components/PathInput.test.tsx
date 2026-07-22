@@ -38,9 +38,9 @@ function setup(over?: {
 }
 
 describe("PathInput", () => {
-  it("рендерит canonical путь как значение инпута", () => {
+  it("рендерит canonical путь как значение инпута с завершающим слэшем", () => {
     setup();
-    expect(screen.getByTestId("path-input-test")).toHaveValue("/home");
+    expect(screen.getByTestId("path-input-test")).toHaveValue("/home/");
   });
 
   it("Enter коммитит навигацию на введённый путь", async () => {
@@ -57,6 +57,26 @@ describe("PathInput", () => {
     const user = userEvent.setup();
     const { onNavigate } = setup({ path: "/home" });
     const input = screen.getByTestId("path-input-test");
+    await user.click(input);
+    await user.keyboard("{Enter}");
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it("Enter коммитит навигацию без хвостового / (набранный вручную)", async () => {
+    const user = userEvent.setup();
+    const { onNavigate } = setup();
+    const input = screen.getByTestId("path-input-test");
+    await user.clear(input);
+    await user.type(input, "/etc/");
+    await user.keyboard("{Enter}");
+    expect(onNavigate).toHaveBeenCalledWith("/etc");
+  });
+
+  it("POSIX-корень отображается как / без Enter no-op ложных срабатываний", async () => {
+    const user = userEvent.setup();
+    const { onNavigate } = setup({ path: "/" });
+    const input = screen.getByTestId("path-input-test");
+    expect(input).toHaveValue("/");
     await user.click(input);
     await user.keyboard("{Enter}");
     expect(onNavigate).not.toHaveBeenCalled();
@@ -119,7 +139,7 @@ describe("PathInput", () => {
     await user.type(input, "/typed/garbage");
     // Подсказок нет (listDir пуст) → Escape ревертит и блюрит.
     await user.keyboard("{Escape}");
-    expect(input).toHaveValue("/home");
+    expect(input).toHaveValue("/home/");
     expect(input).not.toHaveFocus();
   });
 

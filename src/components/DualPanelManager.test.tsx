@@ -1306,7 +1306,7 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     );
     // Старый local-путь панели НЕ должен запрашиваться у remote-источника.
     expect(deps.loadDir).not.toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home");
-    expect(await screen.findByTestId("path-input-left")).toHaveValue("/home/e.zenkin");
+    expect(await screen.findByTestId("path-input-left")).toHaveValue("/home/e.zenkin/");
   });
 
   it("host-key unknown — показывает HostKeyPrompt вместо немедленного переключения", async () => {
@@ -1798,10 +1798,10 @@ describe("DualPanelManager — вкладки директорий (folder tabs)
     await user.click(screen.getByTestId("panel-tab-new-left"));
     await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
     await user.dblClick(screen.getAllByTestId("panel-row-dir")[0]!);
-    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/dir"));
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/dir/"));
     // Клик по первой вкладке — возврат на /home.
     await user.click(screen.getByTestId("panel-tab-left-0"));
-    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home"));
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/"));
   });
 
   it("F2: выделение сохраняется при переключении вкладок активной панели", async () => {
@@ -1853,11 +1853,11 @@ describe("DualPanelManager — вкладки директорий (folder tabs)
     );
     // Новая вкладка появилась и стала активной, панель перешла в /home/dir.
     await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
-    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/dir"));
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/dir/"));
 
     // Исходная вкладка (0) осталась на /home — переключение возвращает путь.
     await userEvent.setup().click(screen.getByTestId("panel-tab-left-0"));
-    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home"));
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/"));
   });
 
   it("средний клик по директории правой панели открывает вкладку именно у неё, не трогая левую", async () => {
@@ -1877,7 +1877,7 @@ describe("DualPanelManager — вкладки директорий (folder tabs)
     );
     await waitFor(() => expect(screen.getByTestId("panel-tab-right-1")).toBeInTheDocument());
     expect(screen.queryByTestId("panel-tab-left-1")).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId("path-input-right")).toHaveValue("/home/dir"));
+    await waitFor(() => expect(screen.getByTestId("path-input-right")).toHaveValue("/home/dir/"));
   });
 
   it("средний клик по файлу не открывает новую вкладку", async () => {
@@ -1936,7 +1936,7 @@ describe("DualPanelManager — файловый буфер обмена (Ctrl+C/
     fireEvent.keyDown(window, { key: "x", ctrlKey: true }); // вырезать (источник /home)
     // Уводим активную (левую) панель в /home/dir.
     await user.dblClick(screen.getAllByTestId("panel-row-dir")[0]!);
-    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/dir"));
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/dir/"));
     fireEvent.keyDown(window, { key: "v", ctrlKey: true }); // вставить в /home/dir
     await waitFor(() =>
       expect(deps.copyEntries).toHaveBeenCalledWith(
@@ -1993,7 +1993,7 @@ describe("DualPanelManager — файловый буфер обмена (Ctrl+C/
     await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
     fireEvent.keyDown(window, { key: "c", ctrlKey: true });
     await user.dblClick(screen.getAllByTestId("panel-row-dir")[0]!);
-    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/dir"));
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/dir/"));
     fireEvent.keyDown(window, { key: "v", ctrlKey: true });
     await waitFor(() => expect(onError).toHaveBeenCalledWith("нет доступа"));
   });

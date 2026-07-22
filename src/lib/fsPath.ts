@@ -16,7 +16,7 @@
 const DRIVE_LETTER_RE = /^[A-Za-z]:/;
 
 /** Является ли путь Windows-путём (буква диска или UNC `\\`). */
-function isWindowsPath(path: string): boolean {
+export function isWindowsPath(path: string): boolean {
   return DRIVE_LETTER_RE.test(path) || path.startsWith("\\\\");
 }
 
@@ -105,6 +105,40 @@ export function isRoot(path: string): boolean {
     return root !== null && trimTrailingSep(path) === trimTrailingSep(root);
   }
   return path.replace(/\/+$/, "") === "";
+}
+
+/**
+ * Возвращает путь с завершающим разделителем — для отображения в строке пути
+ * панели (визуальное «это директория», не влияет на канонический `panel.path`).
+ * Разделитель нативный: `\` для Windows-путей, иначе `/`. Пустая строка не
+ * трогается (нечего форматировать).
+ */
+export function withTrailingSep(path: string): string {
+  if (path === "") {
+    return path;
+  }
+  const sep = isWindowsPath(path) ? "\\" : "/";
+  return trimTrailingSep(path) === "" ? sep : `${trimTrailingSep(path)}${sep}`;
+}
+
+/**
+ * Обратная операция к {@link withTrailingSep} — приводит набранный/отображаемый
+ * путь к каноническому виду для коммита навигации и сравнения с `panel.path`.
+ * Корень (POSIX `/` или Windows-корень диска/шары) сохраняет свой разделитель
+ * — он часть канонической формы корня, а не «лишний» хвост; у прочих путей
+ * хвостовой разделитель убирается.
+ */
+export function stripTrailingSep(path: string): string {
+  if (isWindowsPath(path)) {
+    const root = windowsRoot(path);
+    const trimmed = trimTrailingSep(path);
+    if (root !== null && trimmed === trimTrailingSep(root)) {
+      return root;
+    }
+    return trimmed;
+  }
+  const trimmed = path.replace(/\/+$/, "");
+  return trimmed === "" ? "/" : trimmed;
 }
 
 /** Последний компонент пути (basename). Для Windows-корня — сам корень. */
