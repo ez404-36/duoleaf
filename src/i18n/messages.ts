@@ -7,6 +7,8 @@
  * пропущенных переводов на уровне типов.
  *
  * Плейсхолдеры — `{name}`; подстановка в [`translate`](./translate).
+ * Плюрализация количества — ICU-блок `{count, plural, one{...} few{...}
+ * many{...} other{...}}` (см. `resolvePlurals` в [`translate`](./translate)).
  */
 
 /** Поддерживаемые языки интерфейса. */
@@ -85,8 +87,10 @@ export const ru = {
   // Панель / менеджер
   "panel.local": "Локальная ФС",
   "panel.mkdir.prompt": "Имя новой директории",
-  "panel.delete.confirm": "Удалить безвозвратно {count} объект(ов)?",
-  "panel.trash.confirm": "Переместить в корзину {count} объект(ов)?",
+  "panel.delete.confirm":
+    "Удалить безвозвратно {count} {count, plural, one{объект} few{объекта} many{объектов} other{объектов}}?",
+  "panel.trash.confirm":
+    "Переместить в корзину {count} {count, plural, one{объект} few{объекта} many{объектов} other{объектов}}?",
   "panel.trash.unsupported":
     "Корзина недоступна на этой платформе/окружении: {message}. Используйте безвозвратное удаление (F8).",
   "panel.empty": "Директория пуста.",
@@ -182,7 +186,8 @@ export const ru = {
   "column.menu.open": "Настроить колонки",
   "column.menu.title": "Колонки",
   "column.resize": "Изменить ширину колонки {name}",
-  "column.itemCount": "{count} объект(ов)",
+  "column.itemCount":
+    "{count} {count, plural, one{объект} few{объекта} many{объектов} other{объектов}}",
 
   // Режим отображения записей (общий на обе панели)
   "viewMode.menu.open": "Режим отображения",
@@ -244,7 +249,8 @@ export const ru = {
   "search.cancelled": "Отменено. Частично найдено: {count}",
 
   // Архивы
-  "archive.createTitle": "Создать архив ({count} объектов)",
+  "archive.createTitle":
+    "Создать архив ({count} {count, plural, one{объект} few{объекта} many{объектов} other{объектов}})",
   "archive.extractTitle": "Распаковать архив",
   "archive.name": "Имя архива",
   "archive.formats": "Форматы: .zip, .tar, .tar.gz, .tgz",
@@ -362,8 +368,10 @@ export const en: Record<MessageKey, string> = {
 
   "panel.local": "Local FS",
   "panel.mkdir.prompt": "New directory name",
-  "panel.delete.confirm": "Permanently delete {count} item(s)?",
-  "panel.trash.confirm": "Move {count} item(s) to trash?",
+  "panel.delete.confirm":
+    "Permanently delete {count} {count, plural, one{item} other{items}}?",
+  "panel.trash.confirm":
+    "Move {count} {count, plural, one{item} other{items}} to trash?",
   "panel.trash.unsupported":
     "Trash is unavailable on this platform/environment: {message}. Use permanent delete (F8) instead.",
   "panel.empty": "Directory is empty.",
@@ -447,7 +455,7 @@ export const en: Record<MessageKey, string> = {
   "column.menu.open": "Configure columns",
   "column.menu.title": "Columns",
   "column.resize": "Resize {name} column",
-  "column.itemCount": "{count} item(s)",
+  "column.itemCount": "{count} {count, plural, one{item} other{items}}",
 
   "viewMode.menu.open": "View mode",
   "viewMode.menu.title": "View",
@@ -503,7 +511,8 @@ export const en: Record<MessageKey, string> = {
   "search.doneErrors": ", traversal errors: {count}",
   "search.cancelled": "Cancelled. Partially found: {count}",
 
-  "archive.createTitle": "Create archive ({count} items)",
+  "archive.createTitle":
+    "Create archive ({count} {count, plural, one{item} other{items}})",
   "archive.extractTitle": "Extract archive",
   "archive.name": "Archive name",
   "archive.formats": "Formats: .zip, .tar, .tar.gz, .tgz",

@@ -89,7 +89,7 @@ describe("ArchiveDialog — создание", () => {
         deps={makeDeps()}
       />,
     );
-    expect(screen.getByTestId("archive-dialog")).toHaveTextContent("2 объектов");
+    expect(screen.getByTestId("archive-dialog")).toHaveTextContent("2 объекта");
   });
 });
 

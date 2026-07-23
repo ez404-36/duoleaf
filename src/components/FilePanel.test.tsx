@@ -154,7 +154,7 @@ describe("FilePanel", () => {
     );
     // До резолва промиса — всё ещё <DIR> (не блокирует рендер).
     expect(screen.getByText("<DIR>")).toBeInTheDocument();
-    expect(await screen.findByText("3 объект(ов)")).toBeInTheDocument();
+    expect(await screen.findByText("3 объекта")).toBeInTheDocument();
     expect(countDir).toHaveBeenCalledWith("/home/dir");
   });
 
@@ -163,7 +163,7 @@ describe("FilePanel", () => {
     renderWithProviders(
       <FilePanel panel={makeController()} active onActivate={vi.fn()} countDir={countDir} />,
     );
-    await screen.findByText("0 объект(ов)");
+    await screen.findByText("0 объектов");
     expect(countDir).not.toHaveBeenCalledWith("/home/a.txt");
   });
 

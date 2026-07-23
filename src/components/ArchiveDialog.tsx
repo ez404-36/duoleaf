@@ -7,6 +7,7 @@ import {
   extractArchive as defaultExtract,
   isSupportedArchiveName,
 } from "@/services/archive";
+import { pluralRu } from "@/lib/pluralRu";
 import styles from "./ArchiveDialog.module.css";
 
 /** Режим диалога: упаковка выбранных записей или распаковка архива. */
@@ -113,7 +114,10 @@ export function ArchiveDialog({
       >
         {mode.kind === "create" ? (
           <>
-            <h2 className={styles.title}>Создать архив ({mode.sources.length} объектов)</h2>
+            <h2 className={styles.title}>
+              Создать архив ({mode.sources.length}{" "}
+              {pluralRu(mode.sources.length, { one: "объект", few: "объекта", many: "объектов" })})
+            </h2>
             <label className={styles.field}>
               <span className={styles.label}>Имя архива</span>
               <input
