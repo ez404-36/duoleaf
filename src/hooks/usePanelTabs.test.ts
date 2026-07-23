@@ -1,12 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { FileEntry } from "@/types/sftp";
+import type { MountPoint } from "@/services/fs";
 import type { PanelSource } from "@/types/panel";
 import type { LoadDir } from "./usePanel";
 import { usePanel } from "./usePanel";
 import { tabLabel, usePanelTabs } from "./usePanelTabs";
 
 const local: PanelSource = { kind: "local" };
+
+/** Два локальных диска для тестов группировки вкладок «хост + диск». */
+const twoLocalDisks: MountPoint[] = [
+  { name: "/", path: "/", mounted: true, device: "/dev/sda1" },
+  { name: "USB", path: "/media/user/USB", mounted: true, device: "/dev/sdb1" },
+];
 
 function file(name: string, kind: FileEntry["kind"] = "file"): FileEntry {
   return {
@@ -498,6 +505,224 @@ describe("usePanelTabs", () => {
       });
       await waitFor(() => expect(result.current.panel.path).toBe("/home"));
       expect((load as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore);
+    });
+  });
+
+  describe("фильтрация вкладок по группе «хост + диск»", () => {
+    it("вкладки одного local-диска видны все вместе", async () => {
+      const load = makeLoader({ "/home": [file("a")], "/home/sub": [file("b")] });
+      const { result } = renderHook(() => {
+        const panel = usePanel(local, "/home", load);
+        const tabs = usePanelTabs(panel, local, vi.fn(), twoLocalDisks);
+        return { panel, tabs };
+      });
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      expect(result.current.tabs.tabs).toHaveLength(2);
+    });
+
+    it("вкладка на другом локальном диске скрыта из видимого списка", async () => {
+      const load = makeLoader({
+        "/home": [file("a")],
+        "/media/user/USB": [file("x")],
+      });
+      const { result } = renderHook(() => {
+        const panel = usePanel(local, "/home", load);
+        const tabs = usePanelTabs(panel, local, vi.fn(), twoLocalDisks);
+        return { panel, tabs };
+      });
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+
+      // Вкладка 1 — дубль /home (диск "/"), затем уводим её на USB-диск.
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      const usbTab = result.current.tabs.activeTabId;
+      await act(async () => {
+        await result.current.panel.navigateTo("/media/user/USB");
+      });
+      // Теперь активная вкладка — на диске USB; вкладка 0 (диск "/") скрыта.
+      expect(result.current.tabs.tabs.map((t) => t.id)).toEqual([usbTab]);
+    });
+
+    it("возврат на вкладку исходного диска снова показывает только его вкладки", async () => {
+      const load = makeLoader({
+        "/home": [file("a")],
+        "/media/user/USB": [file("x")],
+      });
+      const { result } = renderHook(() => {
+        const panel = usePanel(local, "/home", load);
+        const tabs = usePanelTabs(panel, local, vi.fn(), twoLocalDisks);
+        return { panel, tabs };
+      });
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      const usbTab = result.current.tabs.activeTabId;
+      await act(async () => {
+        await result.current.panel.navigateTo("/media/user/USB");
+      });
+      expect(result.current.tabs.tabs.map((t) => t.id)).toEqual([usbTab]);
+
+      // selectTab не фильтруется — можно переключиться на скрытую вкладку 0
+      // напрямую (как из PanelTabsBar другой группы это делать не может, но
+      // сам примитив это поддерживает — см. модульную документацию).
+      act(() => {
+        result.current.tabs.selectTab("0");
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/home"));
+      // Снова на диске "/" — видна только вкладка 0.
+      expect(result.current.tabs.tabs.map((t) => t.id)).toEqual(["0"]);
+    });
+
+    it("nextTab (Ctrl+Tab) переключает только внутри группы текущего диска", async () => {
+      const load = makeLoader({
+        "/home": [file("a")],
+        "/media/user/USB": [file("x")],
+      });
+      const { result } = renderHook(() => {
+        const panel = usePanel(local, "/home", load);
+        const tabs = usePanelTabs(panel, local, vi.fn(), twoLocalDisks);
+        return { panel, tabs };
+      });
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+
+      // Вкладка 1 — на диске "/" (дубль /home).
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      // Вкладка 2 — уводим на USB.
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      const usbTab = result.current.tabs.activeTabId;
+      await act(async () => {
+        await result.current.panel.navigateTo("/media/user/USB");
+      });
+      expect(result.current.tabs.tabs).toHaveLength(1);
+
+      // nextTab на единственной вкладке группы USB — no-op (не перескакивает
+      // на вкладки диска "/").
+      act(() => {
+        result.current.tabs.nextTab();
+      });
+      expect(result.current.tabs.activeTabId).toBe(usbTab);
+      expect(result.current.panel.path).toBe("/media/user/USB");
+    });
+
+    it("closeTab не закрывает единственную видимую вкладку группы, даже если есть скрытые вкладки другого диска", async () => {
+      const load = makeLoader({
+        "/home": [file("a")],
+        "/media/user/USB": [file("x")],
+      });
+      const { result } = renderHook(() => {
+        const panel = usePanel(local, "/home", load);
+        const tabs = usePanelTabs(panel, local, vi.fn(), twoLocalDisks);
+        return { panel, tabs };
+      });
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      const usbTab = result.current.tabs.activeTabId;
+      await act(async () => {
+        await result.current.panel.navigateTo("/media/user/USB");
+      });
+      expect(result.current.tabs.tabs).toHaveLength(1);
+
+      // Попытка закрыть единственную ВИДИМУЮ вкладку (группа USB) — no-op,
+      // хотя в состоянии есть ещё вкладка 0 (диск "/").
+      act(() => {
+        result.current.tabs.closeTab(usbTab);
+      });
+      expect(result.current.tabs.tabs).toHaveLength(1);
+      expect(result.current.tabs.activeTabId).toBe(usbTab);
+    });
+
+    it("closeTab закрывает вкладку группы и активирует соседнюю той же группы", async () => {
+      const load = makeLoader({
+        "/home": [file("a"), file("sub", "directory")],
+        "/home/sub": [file("inner")],
+        "/media/user/USB": [file("x")],
+      });
+      const { result } = renderHook(() => {
+        const panel = usePanel(local, "/home", load);
+        const tabs = usePanelTabs(panel, local, vi.fn(), twoLocalDisks);
+        return { panel, tabs };
+      });
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(2));
+
+      // Вкладка 1 — второй таб диска "/" (дубль /home).
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      const tab1 = result.current.tabs.activeTabId;
+      // Вкладка 2 — уводим на USB, затем возвращаемся на диск "/" (вкладка 1).
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      await act(async () => {
+        await result.current.panel.navigateTo("/media/user/USB");
+      });
+      act(() => {
+        result.current.tabs.selectTab(tab1);
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/home"));
+      // Видимые вкладки — только группа диска "/": 0 и 1.
+      expect(result.current.tabs.tabs.map((t) => t.id).sort()).toEqual(["0", tab1].sort());
+
+      // Закрываем активную (tab1) — активируется сосед в ТОЙ ЖЕ группе (вкладка 0).
+      act(() => {
+        result.current.tabs.closeTab(tab1);
+      });
+      expect(result.current.tabs.activeTabId).toBe("0");
+      await waitFor(() => expect(result.current.panel.path).toBe("/home"));
+    });
+
+    it("вкладки local и remote никогда не смешиваются в одном видимом списке", async () => {
+      const load = makeLoader({ "/home": [file("a")], "/srv": [file("s")] });
+      const changeSourceToPath = vi.fn();
+      const remote: PanelSource = { kind: "remote", alias: "srv" };
+      const { result, rerender } = renderHook(
+        ({ src }: { src: PanelSource }) => {
+          const panel = usePanel(src, "/home", load);
+          const tabs = usePanelTabs(panel, src, changeSourceToPath, twoLocalDisks);
+          return { panel, tabs };
+        },
+        { initialProps: { src: local as PanelSource } },
+      );
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+
+      // Вкладка 1 — local:/home.
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      // Переключаем живой источник на remote (как HostSelector) — вкладка 1
+      // следует за источником.
+      rerender({ src: remote });
+      await waitFor(() => expect(result.current.panel.source).toEqual(remote));
+      await act(async () => {
+        await result.current.panel.navigateTo("/srv");
+      });
+      // Видна только сама remote-вкладка — local-вкладка 0 скрыта.
+      expect(result.current.tabs.tabs).toHaveLength(1);
+      expect(result.current.tabs.tabs[0]!.snapshot.source).toEqual(remote);
+    });
+
+    it("без списка дисков (undefined/пустой) все local-вкладки видны вместе (деградация)", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      // useTabsHarness не передаёт disks (дефолт []) — фильтрация по диску
+      // не работает, но обе вкладки local всё равно видны (общий ключ).
+      expect(result.current.tabs.tabs).toHaveLength(2);
     });
   });
 });

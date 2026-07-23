@@ -72,6 +72,19 @@
   машину без записи на диск (нет прямого SFTP relay).
 - **Windows-деградация** — чистое скрытие/отключение неприменимых полей прав (uid/gid/chmod)
   на локальной Windows-ФС.
+- **UDisks2** — системный D-Bus-сервис Linux (`org.freedesktop.UDisks2`) для перечисления
+  блочных устройств и монтирования файловых систем без root/`fstab`. Duoleaf использует его
+  (крейт `zbus`) в `core::local_fs::disks`, чтобы селектор дисков панели показывал не только уже
+  смонтированные точки (`/proc/mounts`), но и ещё не смонтированные разделы с распознанной ФС —
+  как Проводник Ubuntu (Nautilus/GVfs). Клик по такому диску (или пункт «Смонтировать»
+  контекстного меню) монтирует его через `Filesystem.Mount` (`fs_mount_disk`/`mountDisk`); пункт
+  «Размонтировать» контекстного меню — обратная операция через `Filesystem.Unmount`
+  (`fs_unmount_disk`/`unmountDisk`; корень `/` размонтировать нельзя). Только Linux; на
+  macOS/Windows не задействуется.
+- **MountPoint** — DTO записи селектора дисков: `name`/`path`/`mounted`/`device`. `mounted:
+  false` (только Linux/UDisks2) — диск обнаружен, но не смонтирован; `path` в этом случае пуст,
+  а `device` (`/dev/sdb3`) — цель для `mount_disk`/`fs_mount_disk`/`mountDisk` и
+  `unmount_disk`/`fs_unmount_disk`/`unmountDisk`.
 - **is_root_delete_target** — валидатор, защищающий от удаления корневых/критичных путей.
 - **is_safe_remote_path** — валидатор корректности удалённого пути.
 - **Корзина (trash)** — перемещение записи в системную корзину/Recycle Bin (крейт `trash`)
@@ -217,6 +230,16 @@
   Клик колесом/средней кнопкой (aux-клик) по строке-директории — `usePanelTabs.openPathInNewTab(path)`:
   открывает **другую** директорию в новой вкладке (в отличие от `newTab`, грузит листинг через
   `panel.navigateFresh` — новый контекст навигации, чистая история back/forward).
+- **Группа вкладок «хост + диск»** — фильтрация видимого списка вкладок панели: наружу
+  (`PanelTabsController.tabs`, `PanelTabsBar`) отдаются только вкладки той же группы, что и
+  активная — тот же источник (`local`/`remote(alias)`), а для `local` ещё и тот же диск-владелец
+  пути (`lib/diskRoot.tabGroupKey` + `findDiskForPath`, по списку `MountPoint` из
+  `hooks/useLocalDisks`). Remote группируется только по `alias` (диска у SFTP-источника нет).
+  Переключение диска через `DiskSelector`/хоста через `HostSelector` меняет видимую группу вкладок
+  панели немедленно. `Ctrl+Tab` (`nextTab`) и закрытие (`Ctrl+W`/«×», `closeTab`) scoped к текущей
+  группе — не переключаются/не считают «последней» вкладку другой (скрытой) группы. `selectTab` не
+  фильтруется — внутренний примитив восстановления по id, доступный только программно (не через
+  UI скрытых вкладок).
 - **Снимок панели (`PanelSnapshot`)** — полное сериализуемое состояние `usePanel` (path, entries,
   sort, selected, cursor, filter, back/forward-история, anchor) для сохранения per-tab. Читается
   `panel.snapshot()`, восстанавливается `panel.restore(snap)` **без вызова `loadDir`**. `selected`

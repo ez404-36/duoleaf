@@ -19,11 +19,26 @@
  * порождала бы гонку с эффектом смены source в `usePanel` — сознательно не
  * реализуется). Кросс-source восстанавливает лишь путь (и сортировку через
  * снимок), что для смены источника корректно.
+ *
+ * **Фильтрация вкладок по группе «хост + диск».** Все вкладки панели хранятся
+ * в одном состоянии (`tabs`), но наружу (`PanelTabsController.tabs`) отдаются
+ * только вкладки текущей группы — тот же источник (`local`/`remote(alias)`) И,
+ * для `local`, тот же диск-владелец пути (`lib/diskRoot.tabGroupKey`; для
+ * `remote` диск не учитывается — группировка только по `alias`). Так при
+ * переключении хоста/диска в селекторе вкладки других хостов/дисков не мешают
+ * списку — как в отдельных вкладках Проводника ОС на разных дисках. `nextTab`
+ * (Ctrl+Tab) и `closeTab` (Ctrl+W/«×») тоже scoped к текущей группе: не
+ * переключаются/не считают «последней» вкладку, если она скрыта фильтром.
+ * `selectTab` НЕ фильтруется — это внутренний примитив восстановления вкладки
+ * по id (включая кросс-group переключение, см. выше), а не UI-путь; сама
+ * панель вкладок (`PanelTabsBar`) рендерит клик только для видимых вкладок.
  */
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { PanelController, PanelSnapshot } from "@/hooks/usePanel";
 import type { PanelSource } from "@/types/panel";
+import type { MountPoint } from "@/services/fs";
 import { baseName } from "@/lib/fsPath";
+import { tabGroupKey } from "@/lib/diskRoot";
 
 /** Снимок одной вкладки директории: id + полное состояние панели. */
 export interface PanelTab {
@@ -80,17 +95,40 @@ function sameSource(a: PanelSource, b: PanelSource): boolean {
 }
 
 /**
+ * Группа «хост + диск» вкладки `tab` — для АКТИВНОЙ вкладки берёт живые
+ * `liveSource`/`livePath` панели (её снимок в `tabs`-state устаревает между
+ * переключениями, см. `displayTabs`), для прочих — их собственный снимок.
+ */
+function effectiveGroupKey(
+  tab: PanelTab,
+  activeTabId: string,
+  liveSource: PanelSource,
+  livePath: string,
+  disks: readonly MountPoint[],
+): string {
+  const src = tab.id === activeTabId ? liveSource : tab.snapshot.source;
+  const path = tab.id === activeTabId ? livePath : tab.snapshot.path;
+  return tabGroupKey(src, path, disks);
+}
+
+/**
  * Управляет вкладками одной панели поверх живого {@link PanelController}.
  *
  * @param panel живая панель (активная вкладка).
  * @param source текущий источник живой панели (владелец — менеджер).
  * @param changeSourceToPath смена источника панели с переходом на заданный путь
  *   (для восстановления вкладки с другим источником — F1-деградация).
+ * @param disks список локальных дисков ({@link useLocalDisks}) — нужен для
+ *   определения диска-владельца local-путей при группировке вкладок «хост +
+ *   диск» (см. модульную документацию). Пустой список (диски ещё не
+ *   загружены/недоступны) — группировка local схлопывается в один общий ключ,
+ *   т.е. фильтрация по диску деградирует в «показывать все local-вкладки».
  */
 export function usePanelTabs(
   panel: PanelController,
   source: PanelSource,
   changeSourceToPath: ChangeSourceToPath,
+  disks: readonly MountPoint[] = [],
 ): PanelTabsController {
   // Монотонный счётчик id вкладок (детерминирован для тестов, в отличие от
   // crypto.randomUUID). Стартовая вкладка — id "0".
@@ -216,22 +254,57 @@ export function usePanelTabs(
     [makeId, activeTabId, liveSnapshot, panel],
   );
 
+  // Группа «хост + диск» ЖИВОЙ (активной) вкладки — эталон для фильтрации
+  // видимого списка вкладок ({@link visibleTabs}) и scoped-версий
+  // nextTab/closeTab. Использует живые `source`/`panel.path`, а не снимок —
+  // группа должна реагировать на навигацию активной панели немедленно (напр.
+  // переход на другой локальный диск через DiskSelector внутри той же
+  // вкладки), не дожидаясь следующего selectTab/newTab.
+  const currentGroupKey = useMemo(
+    () => tabGroupKey(source, panel.path, disks),
+    [source, panel.path, disks],
+  );
+
+  // Только вкладки той же группы «хост + диск», что и активная — сырой
+  // порядок `tabs`-state сохраняется (индексы стабильны для nextTab/closeTab
+  // ниже). Активная вкладка всегда входит в свою же группу (сравнивается со
+  // своим же live-состоянием), поэтому список не может стать пустым.
+  const groupTabs = useMemo(
+    () =>
+      tabs.filter(
+        (tt) => effectiveGroupKey(tt, activeTabId, source, panel.path, disks) === currentGroupKey,
+      ),
+    [tabs, activeTabId, source, panel.path, disks, currentGroupKey],
+  );
+
   const closeTab = useCallback(
     (id: string): void => {
       setTabs((cur) => {
-        if (cur.length <= 1) {
-          return cur; // последнюю вкладку не закрываем
+        const group = cur.filter(
+          (tt) => effectiveGroupKey(tt, activeTabId, source, panel.path, disks) === currentGroupKey,
+        );
+        if (group.length <= 1 || !group.some((tt) => tt.id === id)) {
+          // Последнюю вкладку ГРУППЫ не закрываем; закрытие вкладки другой
+          // (скрытой сейчас) группы — не поддерживается через этот путь (UI
+          // не показывает кнопку «×» для скрытых вкладок).
+          return cur;
         }
         const idx = cur.findIndex((tt) => tt.id === id);
         if (idx === -1) {
           return cur;
         }
         const next = cur.filter((tt) => tt.id !== id);
-        // Если закрыли активную — активируем соседнюю (предыдущую по индексу,
-        // иначе новую первую) и восстанавливаем её состояние. `next` непуст
-        // (проверка length > 1 выше гарантирует ≥1 оставшуюся вкладку).
+        // Если закрыли активную — активируем соседнюю В ТОЙ ЖЕ ГРУППЕ
+        // (предыдущую по индексу среди группы, иначе первую группы) и
+        // восстанавливаем её состояние. Группа гарантированно содержит ≥1
+        // оставшуюся вкладку (проверка group.length > 1 выше).
         if (id === activeTabId) {
-          const neighbor = next[Math.max(0, idx - 1)] ?? next[0];
+          const remainingGroup = next.filter(
+            (tt) => effectiveGroupKey(tt, id, source, panel.path, disks) === currentGroupKey,
+          );
+          const idxInGroup = group.findIndex((tt) => tt.id === id);
+          const neighbor =
+            remainingGroup[Math.max(0, idxInGroup - 1)] ?? remainingGroup[0];
           if (neighbor !== undefined) {
             setActiveTabId(neighbor.id);
             restoreTab(neighbor);
@@ -240,34 +313,36 @@ export function usePanelTabs(
         return next;
       });
     },
-    [activeTabId, restoreTab],
+    [activeTabId, source, panel.path, disks, currentGroupKey, restoreTab],
   );
 
   const nextTab = useCallback((): void => {
-    if (tabs.length <= 1) {
+    if (groupTabs.length <= 1) {
       return;
     }
-    const idx = tabs.findIndex((tt) => tt.id === activeTabId);
-    const next = tabs[(idx + 1) % tabs.length];
+    const idx = groupTabs.findIndex((tt) => tt.id === activeTabId);
+    const next = groupTabs[(idx + 1) % groupTabs.length];
     if (next !== undefined) {
       selectTab(next.id);
     }
-  }, [tabs, activeTabId, selectTab]);
+  }, [groupTabs, activeTabId, selectTab]);
 
   // Отображаемые вкладки: снимок в `tabs`-state актуализируется лишь при
   // переключении/newTab, поэтому метка АКТИВНОЙ вкладки без этого «застывала»
   // на старом пути при навигации по папкам. Для UI подставляем в активную
   // вкладку ЖИВОЙ путь/источник панели — метка всегда отражает текущую
   // директорию. Сырой `tabs`-state (для restore) не трогаем: он актуализируется
-  // полным снимком при selectTab/newTab/closeTab.
+  // полным снимком при selectTab/newTab/closeTab. Фильтрация по группе «хост +
+  // диск» применяется здесь же — вкладки других групп не видны в UI (см.
+  // модульную документацию).
   const displayTabs = useMemo<readonly PanelTab[]>(
     () =>
-      tabs.map((tt) =>
+      groupTabs.map((tt) =>
         tt.id === activeTabId
           ? { ...tt, snapshot: { ...tt.snapshot, path: panel.path, source } }
           : tt,
       ),
-    [tabs, activeTabId, panel.path, source],
+    [groupTabs, activeTabId, panel.path, source],
   );
 
   return {

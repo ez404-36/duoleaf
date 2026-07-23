@@ -14,6 +14,8 @@ import {
   listDir,
   localDisks,
   makeDir,
+  mountDisk,
+  unmountDisk,
   readLink,
   remoteHomeDir,
   renamePath,
@@ -138,12 +140,24 @@ describe("diskUsage", () => {
 describe("localDisks", () => {
   it("вызывает fs_local_disks и возвращает список", async () => {
     const disks = [
-      { name: "/", path: "/" },
-      { name: "/mnt/data", path: "/mnt/data" },
+      { name: "/", path: "/", mounted: true, device: "/dev/sda1" },
+      { name: "/mnt/data", path: "/mnt/data", mounted: true, device: "/dev/sdb1" },
     ];
     invokeMock.mockResolvedValueOnce(disks);
     await expect(localDisks()).resolves.toEqual(disks);
     expect(invokeMock).toHaveBeenCalledWith("fs_local_disks");
+  });
+
+  it("допускает несмонтированную запись (mounted: false, path пуст)", async () => {
+    const disks = [{ name: "Games", path: "", mounted: false, device: "/dev/sda2" }];
+    invokeMock.mockResolvedValueOnce(disks);
+    await expect(localDisks()).resolves.toEqual(disks);
+  });
+
+  it("допускает device: null (Windows/macOS)", async () => {
+    const disks = [{ name: "C:", path: "C:\\", mounted: true, device: null }];
+    invokeMock.mockResolvedValueOnce(disks);
+    await expect(localDisks()).resolves.toEqual(disks);
   });
 
   it("возвращает пустой список без ошибки", async () => {
@@ -157,13 +171,54 @@ describe("localDisks", () => {
   });
 
   it("бросает при некорректной записи", async () => {
-    invokeMock.mockResolvedValueOnce([{ name: "/", path: 5 }]);
+    invokeMock.mockResolvedValueOnce([{ name: "/", path: 5, mounted: true, device: null }]);
+    await expect(localDisks()).rejects.toThrow("неожиданного формата");
+  });
+
+  it("бросает при отсутствии поля mounted", async () => {
+    invokeMock.mockResolvedValueOnce([{ name: "/", path: "/", device: null }]);
+    await expect(localDisks()).rejects.toThrow("неожиданного формата");
+  });
+
+  it("бросает при некорректном типе device", async () => {
+    invokeMock.mockResolvedValueOnce([{ name: "/", path: "/", mounted: true, device: 5 }]);
     await expect(localDisks()).rejects.toThrow("неожиданного формата");
   });
 
   it("пробрасывает ошибку backend", async () => {
     invokeMock.mockRejectedValueOnce(new Error("сбой чтения /proc/mounts"));
     await expect(localDisks()).rejects.toThrow("сбой чтения");
+  });
+});
+
+describe("mountDisk", () => {
+  it("вызывает fs_mount_disk и возвращает путь монтирования", async () => {
+    invokeMock.mockResolvedValueOnce("/media/user/Games");
+    await expect(mountDisk("/dev/sda2")).resolves.toBe("/media/user/Games");
+    expect(invokeMock).toHaveBeenCalledWith("fs_mount_disk", { device: "/dev/sda2" });
+  });
+
+  it("бросает при некорректном формате результата", async () => {
+    invokeMock.mockResolvedValueOnce(null);
+    await expect(mountDisk("/dev/sda2")).rejects.toThrow("неожиданного формата");
+  });
+
+  it("пробрасывает ошибку backend (напр. отклонённая авторизация)", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("ошибка UDisks2: авторизация отклонена"));
+    await expect(mountDisk("/dev/sda2")).rejects.toThrow("авторизация отклонена");
+  });
+});
+
+describe("unmountDisk", () => {
+  it("вызывает fs_unmount_disk с device", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await expect(unmountDisk("/dev/sda2")).resolves.toBeUndefined();
+    expect(invokeMock).toHaveBeenCalledWith("fs_unmount_disk", { device: "/dev/sda2" });
+  });
+
+  it("пробрасывает ошибку backend (напр. диск занят)", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("ошибка UDisks2: устройство занято"));
+    await expect(unmountDisk("/dev/sda2")).rejects.toThrow("устройство занято");
   });
 });
 

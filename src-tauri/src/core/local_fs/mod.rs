@@ -22,6 +22,13 @@ pub enum LocalFsError {
     Io(io::Error),
     /// Путь содержит недопустимое (не-UTF-8) имя.
     NonUtf8Name,
+    /// Ошибка обращения к UDisks2 по D-Bus (перечисление/монтирование
+    /// несмонтированных дисков, Linux). Строка — уже отформатированное
+    /// сообщение `zbus`-ошибки: типы `zbus::Error` не реализуют `Clone`/не
+    /// нужны вызывающему в структурированном виде — строка пересекает
+    /// границу к UI как есть (см. `fs_mount_disk`, ожидаемые сбои вроде
+    /// отклонённой PolicyKit-авторизации показываются как toast-предупреждение).
+    Dbus(String),
 }
 
 impl std::fmt::Display for LocalFsError {
@@ -29,6 +36,7 @@ impl std::fmt::Display for LocalFsError {
         match self {
             LocalFsError::Io(e) => write!(f, "ошибка ввода-вывода: {e}"),
             LocalFsError::NonUtf8Name => write!(f, "имя файла не в UTF-8"),
+            LocalFsError::Dbus(e) => write!(f, "ошибка UDisks2: {e}"),
         }
     }
 }

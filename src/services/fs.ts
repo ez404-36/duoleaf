@@ -186,10 +186,17 @@ export async function diskUsage(source: PanelSource, path: string): Promise<Disk
   return result;
 }
 
-/** Одна запись селектора дисков: метка кнопки + путь корня диска/точки монтирования. */
+/**
+ * Одна запись селектора дисков: метка кнопки + путь корня диска/точки
+ * монтирования. `mounted: false` (только Linux/UDisks2) — диск обнаружен, но
+ * ещё не смонтирован; `path` в этом случае пуста, а `device` задаёт цель для
+ * {@link mountDisk}.
+ */
 export interface MountPoint {
   readonly name: string;
   readonly path: string;
+  readonly mounted: boolean;
+  readonly device: string | null;
 }
 
 /** Type guard: провалидированный {@link MountPoint} из invoke (граница). */
@@ -198,13 +205,20 @@ function isMountPoint(value: unknown): value is MountPoint {
     return false;
   }
   const v = value as Record<string, unknown>;
-  return typeof v.name === "string" && typeof v.path === "string";
+  return (
+    typeof v.name === "string" &&
+    typeof v.path === "string" &&
+    typeof v.mounted === "boolean" &&
+    (typeof v.device === "string" || v.device === null)
+  );
 }
 
 /**
  * Перечисляет диски/точки монтирования локальной ФС (для селектора дисков
- * панели). Windows — логические диски; Linux — точки монтирования; прочие
- * Unix — корень `/`. Валидация массива на границе (как в {@link listDir}).
+ * панели). Windows — логические диски; Linux — точки монтирования из
+ * `/proc/mounts` плюс ещё не смонтированные разделы с ФС (обнаружены через
+ * UDisks2, `mounted: false`); прочие Unix — корень `/`. Валидация массива на
+ * границе (как в {@link listDir}).
  */
 export async function localDisks(): Promise<MountPoint[]> {
   const result = await invoke("fs_local_disks");
@@ -212,6 +226,37 @@ export async function localDisks(): Promise<MountPoint[]> {
     throw new Error("fs_local_disks вернул данные неожиданного формата");
   }
   return result;
+}
+
+/**
+ * Монтирует ранее обнаруженный, но не смонтированный локальный диск
+ * (`MountPoint.mounted === false`) через UDisks2 (Linux) — возвращает путь
+ * монтирования для последующей навигации панели.
+ *
+ * Поддерживается только на Linux. Отклоняется с понятным сообщением на
+ * прочих ОС или при сбое D-Bus (демон недоступен, авторизация отклонена) —
+ * вызывающий должен показать это как toast-предупреждение, не как крах (см.
+ * AGENTS.md).
+ */
+export async function mountDisk(device: string): Promise<string> {
+  const result = await invoke("fs_mount_disk", { device });
+  if (typeof result !== "string") {
+    throw new Error("fs_mount_disk вернул данные неожиданного формата");
+  }
+  return result;
+}
+
+/**
+ * Размонтирует ранее подключённый локальный диск (`MountPoint.mounted ===
+ * true`) через UDisks2 (Linux) — пункт «Размонтировать» контекстного меню
+ * селектора дисков.
+ *
+ * Поддерживается только на Linux. Отклоняется с понятным сообщением на
+ * прочих ОС или при сбое D-Bus (демон недоступен, диск занят) — вызывающий
+ * должен показать это как toast-предупреждение, не как крах (см. AGENTS.md).
+ */
+export async function unmountDisk(device: string): Promise<void> {
+  await invoke("fs_unmount_disk", { device });
 }
 
 /** Домашняя директория (стартовый путь панели). */

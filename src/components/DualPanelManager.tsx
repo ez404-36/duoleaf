@@ -10,6 +10,7 @@ import type { PanelId } from "@/types/panel";
 import type { LoadDir, PanelController } from "@/hooks/usePanel";
 import { usePanel } from "@/hooks/usePanel";
 import { usePanelTabs } from "@/hooks/usePanelTabs";
+import { useLocalDisks } from "@/hooks/useLocalDisks";
 import { actionForEvent, isEditableTarget, requiresTarget } from "@/lib/panelShortcuts";
 import { columnsForTileGrid } from "@/lib/gridColumns";
 import { joinPath, parentPath } from "@/lib/fsPath";
@@ -152,6 +153,19 @@ export interface DualPanelDeps {
    * селектор рендерится только для local-панелей.
    */
   readonly listDisks?: () => Promise<MountPoint[]>;
+  /**
+   * Монтирует ещё не смонтированный диск селектора ({@link DiskSelector},
+   * `mounted: false`, только Linux/UDisks2) — возвращает путь монтирования, в
+   * который менеджер переходит. Необязателен: без него клик по несмонтированному
+   * диску не выполняет действия.
+   */
+  readonly mountDisk?: (device: string) => Promise<string>;
+  /**
+   * Размонтирует подключённый диск селектора ({@link DiskSelector}, пункт
+   * «Размонтировать» контекстного меню). Необязателен: без него пункт
+   * «Размонтировать» не отображается в меню.
+   */
+  readonly unmountDisk?: (device: string) => Promise<void>;
   /**
    * Подключается (или переиспользует сессию) к SSH-хосту `alias` для смены
    * источника панели через {@link HostSelector}. Двухфазный TOFU-флоу:
@@ -451,6 +465,16 @@ export function DualPanelManager({
     [notifyProp, onError],
   );
 
+  // Ошибка монтирования диска через DiskSelector (отклонённая авторизация,
+  // устройство исчезло, демон UDisks2 недоступен) — ожидаемый сбой, не крах:
+  // показываем toast-предупреждением (см. AGENTS.md), не error-репортом.
+  const onDiskMountError = useCallback(
+    (message: string) => {
+      notify(message, "warning");
+    },
+    [notify],
+  );
+
   // Открывает файл в редакторе F4. Только текстовые файлы: содержимое читается
   // через тот же `viewFile` (детект text/binary/image/toolarge на backend). Если
   // это не простой текст — открываем read-only во `FileViewer` + предупреждение
@@ -555,11 +579,18 @@ export function DualPanelManager({
     [changeSourceToPathFor],
   );
 
+  // Список локальных дисков — один на менеджер (не per-панель: обе панели
+  // видят одну и ту же локальную ФС), для группировки вкладок «хост + диск»
+  // в usePanelTabs (см. lib/diskRoot.tabGroupKey) — без него вкладки на
+  // разных локальных дисках смешивались бы в одном списке.
+  const localDisks = useLocalDisks(deps.listDisks);
+
   // Вкладки директорий (folder tabs) — по одной панели вкладок на сторону.
   // «Живой» usePanel отражает активную вкладку; usePanelTabs хранит снимки
-  // остальных и приводит живую панель к выбранной вкладке (F1).
-  const leftTabs = usePanelTabs(left, leftSource, changeLeftSourceToPath);
-  const rightTabs = usePanelTabs(right, rightSource, changeRightSourceToPath);
+  // остальных и приводит живую панель к выбранной вкладке (F1). Список видимых
+  // вкладок фильтруется по группе «хост + диск» текущей активной вкладки.
+  const leftTabs = usePanelTabs(left, leftSource, changeLeftSourceToPath, localDisks);
+  const rightTabs = usePanelTabs(right, rightSource, changeRightSourceToPath, localDisks);
   const tabsOf = useCallback(
     (id: PanelId) => (id === "left" ? leftTabs : rightTabs),
     [leftTabs, rightTabs],
@@ -1532,6 +1563,9 @@ export function DualPanelManager({
           {...(leftCountDir !== undefined ? { countDir: leftCountDir } : {})}
           {...(leftDiskUsage !== undefined ? { diskUsage: leftDiskUsage } : {})}
           {...(deps.listDisks !== undefined ? { listDisks: deps.listDisks } : {})}
+          {...(deps.mountDisk !== undefined ? { mountDisk: deps.mountDisk } : {})}
+          {...(deps.unmountDisk !== undefined ? { unmountDisk: deps.unmountDisk } : {})}
+          onDiskMountError={onDiskMountError}
         />
       </div>
       <div className={styles.panelColumn}>
@@ -1572,6 +1606,9 @@ export function DualPanelManager({
           {...(rightCountDir !== undefined ? { countDir: rightCountDir } : {})}
           {...(rightDiskUsage !== undefined ? { diskUsage: rightDiskUsage } : {})}
           {...(deps.listDisks !== undefined ? { listDisks: deps.listDisks } : {})}
+          {...(deps.mountDisk !== undefined ? { mountDisk: deps.mountDisk } : {})}
+          {...(deps.unmountDisk !== undefined ? { unmountDisk: deps.unmountDisk } : {})}
+          onDiskMountError={onDiskMountError}
         />
       </div>
       <div className={styles.functionKeys}>

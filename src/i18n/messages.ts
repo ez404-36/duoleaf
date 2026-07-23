@@ -97,6 +97,12 @@ export const ru = {
   // Селектор дисков (кнопки дисков/точек монтирования над путём панели)
   "disk.select": "Выбор диска",
   "disk.selectDrive": "Перейти к {path}",
+  "disk.mountDrive": "Подключить «{name}»",
+  "disk.mounting": "Подключение…",
+  "disk.status.mounted": "Подключён",
+  "disk.status.unmounted": "Не подключён",
+  "disk.contextMenu.mount": "Смонтировать",
+  "disk.contextMenu.unmount": "Размонтировать",
 
   // Быстрый inline-фильтр списка (по имени)
   "filter.placeholder": "Фильтр (по имени)",
@@ -366,6 +372,12 @@ export const en: Record<MessageKey, string> = {
 
   "disk.select": "Select drive",
   "disk.selectDrive": "Go to {path}",
+  "disk.mountDrive": "Mount \"{name}\"",
+  "disk.mounting": "Mounting…",
+  "disk.status.mounted": "Mounted",
+  "disk.status.unmounted": "Not mounted",
+  "disk.contextMenu.mount": "Mount",
+  "disk.contextMenu.unmount": "Unmount",
 
   "filter.placeholder": "Filter (by name)",
   "filter.label": "Filter list by name",

@@ -78,6 +78,8 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
     countEntries: (source, path) => fs.countEntries(source, path),
     diskUsage: (source, path) => fs.diskUsage(source, path),
     listDisks: () => fs.localDisks(),
+    mountDisk: (device) => fs.mountDisk(device),
+    unmountDisk: (device) => fs.unmountDisk(device),
     connect: (alias, trustUnknown) => sshInventory.connect(alias, trustUnknown),
     setPassword: (alias, password) => sshInventory.setPassword(alias, password),
     remoteHomeDir: (alias) => fs.remoteHomeDir(alias),

@@ -38,3 +38,52 @@
 .itemActive:hover {
   background: var(--color-bg-selected);
 }
+
+.item:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+/* Спиннер-лоадер во время монтирования диска (заменяет цветной индикатор
+   состояния на время операции): тонкое кольцо с акцентной верхней дугой,
+   вращается через CSS-анимацию. */
+.spinner {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: var(--space-1);
+  vertical-align: middle;
+  border: 1.5px solid var(--color-border-strong);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 1.5s;
+  }
+}
+
+.statusDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: var(--space-1);
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+.statusDotMounted {
+  background: var(--color-success);
+}
+
+.statusDotUnmounted {
+  background: var(--color-danger);
+}

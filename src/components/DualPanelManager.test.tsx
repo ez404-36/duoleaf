@@ -1890,6 +1890,155 @@ describe("DualPanelManager — вкладки директорий (folder tabs)
   });
 });
 
+describe("DualPanelManager — вкладки фильтруются по группе «хост + диск»", () => {
+  const disks = [
+    { name: "/", path: "/", mounted: true, device: "/dev/sda1" },
+    { name: "USB", path: "/media/user/USB", mounted: true, device: "/dev/sdb1" },
+  ];
+
+  function makeDisksDeps(overrides?: Partial<DualPanelDeps>): DualPanelDeps {
+    return makeDeps({
+      listDisks: vi.fn(() => Promise.resolve(disks)),
+      loadDir: vi.fn((_src: PanelSource, path: string) => {
+        if (path === "/media/user/USB") {
+          return Promise.resolve([file("usb-file")]);
+        }
+        return Promise.resolve([file("a.txt"), file("dir", "directory")]);
+      }),
+      ...overrides,
+    });
+  }
+
+  it("вкладка, открытая на другом локальном диске, скрывает вкладки исходного диска", async () => {
+    const user = userEvent.setup();
+    await renderReady(makeDisksDeps());
+    await screen.findAllByTestId("disk-selector");
+
+    // Новая вкладка слева (дубль /home на диске "/"), затем переходим на USB-диск.
+    await user.click(screen.getByTestId("panel-tab-new-left"));
+    await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
+    await user.click(screen.getAllByTestId("disk-selector-/media/user/USB")[0]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/"));
+
+    // Вкладка 0 (диск "/") больше не отображается — только текущая (USB).
+    expect(screen.queryByTestId("panel-tab-left-0")).not.toBeInTheDocument();
+    expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument();
+  });
+
+  it("возврат на диск исходной вкладки снова показывает её вкладки", async () => {
+    const user = userEvent.setup();
+    await renderReady(makeDisksDeps());
+    await screen.findAllByTestId("disk-selector");
+
+    await user.click(screen.getByTestId("panel-tab-new-left"));
+    await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
+    await user.click(screen.getAllByTestId("disk-selector-/media/user/USB")[0]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/"));
+    expect(screen.queryByTestId("panel-tab-left-0")).not.toBeInTheDocument();
+
+    // Возврат на диск "/" через селектор дисков.
+    await user.click(screen.getAllByTestId("disk-selector-/")[0]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/"));
+    expect(screen.getByTestId("panel-tab-left-0")).toBeInTheDocument();
+  });
+
+  it("Ctrl+Tab не переключает на вкладку скрытого (другого) диска", async () => {
+    await renderReady(makeDisksDeps());
+    await screen.findAllByTestId("disk-selector");
+    const user = userEvent.setup();
+
+    await user.click(screen.getByTestId("panel-tab-new-left"));
+    await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
+    await user.click(screen.getAllByTestId("disk-selector-/media/user/USB")[0]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/"));
+
+    // Единственная видимая вкладка (USB) — Ctrl+Tab не должен увести на диск "/".
+    fireEvent.keyDown(window, { key: "Tab", ctrlKey: true });
+    expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/");
+  });
+
+  it("правая панель фильтруется независимо от левой", async () => {
+    const user = userEvent.setup();
+    await renderReady(makeDisksDeps());
+    await screen.findAllByTestId("disk-selector");
+
+    // Переводим ПРАВУЮ панель на USB-диск; левая остаётся на диске "/".
+    await user.click(screen.getAllByTestId("disk-selector-/media/user/USB")[1]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-right")).toHaveValue("/media/user/USB/"));
+    // Левая панель по-прежнему на диске "/" с единственной вкладкой видимой.
+    expect(screen.getByTestId("panel-tab-left-0")).toBeInTheDocument();
+    expect(screen.getByTestId("path-input-left")).toHaveValue("/home/");
+  });
+});
+
+describe("DualPanelManager — контекстное меню селектора дисков (Смонтировать/Размонтировать)", () => {
+  const disksWithUnmounted = [
+    { name: "/", path: "/", mounted: true, device: "/dev/sda1" },
+    { name: "USB", path: "/media/user/USB", mounted: true, device: "/dev/sdb1" },
+    { name: "Games", path: "", mounted: false, device: "/dev/sdc1" },
+  ];
+
+  function makeMountDeps(overrides?: Partial<DualPanelDeps>): DualPanelDeps {
+    return makeDeps({
+      listDisks: vi.fn(() => Promise.resolve(disksWithUnmounted)),
+      loadDir: vi.fn((_src: PanelSource, path: string) => {
+        if (path === "/media/user/Games" || path === "/media/user/USB") {
+          return Promise.resolve([file("x")]);
+        }
+        return Promise.resolve([file("a.txt"), file("dir", "directory")]);
+      }),
+      ...overrides,
+    });
+  }
+
+  it("пункт «Смонтировать» контекстного меню монтирует диск и переходит в него", async () => {
+    const user = userEvent.setup();
+    const mountDisk = vi.fn(() => Promise.resolve("/media/user/Games"));
+    await renderReady(makeMountDeps({ mountDisk }));
+    await screen.findAllByTestId("disk-selector");
+
+    fireEvent.contextMenu(screen.getAllByTestId("disk-selector-/dev/sdc1")[0]!, {
+      clientX: 5,
+      clientY: 5,
+    });
+    await user.click(await screen.findByTestId("context-menu-mount"));
+    expect(mountDisk).toHaveBeenCalledWith("/dev/sdc1");
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/Games/"));
+  });
+
+  it("пункт «Размонтировать» контекстного меню размонтирует диск, не содержащий текущий путь", async () => {
+    const user = userEvent.setup();
+    const unmountDisk = vi.fn(() => Promise.resolve());
+    await renderReady(makeMountDeps({ unmountDisk }));
+    await screen.findAllByTestId("disk-selector");
+
+    fireEvent.contextMenu(screen.getAllByTestId("disk-selector-/media/user/USB")[0]!, {
+      clientX: 5,
+      clientY: 5,
+    });
+    await user.click(await screen.findByTestId("context-menu-unmount"));
+    await waitFor(() => expect(unmountDisk).toHaveBeenCalledWith("/dev/sdb1"));
+    // Путь панели не менялся — левая панель была на /home, не на USB.
+    expect(screen.getByTestId("path-input-left")).toHaveValue("/home/");
+  });
+
+  it("ошибка монтирования/размонтирования показывается toast-предупреждением", async () => {
+    const user = userEvent.setup();
+    const notify = vi.fn();
+    const mountDisk = vi.fn(() => Promise.reject(new Error("авторизация отклонена")));
+    const deps = makeMountDeps({ mountDisk });
+    render(<DualPanelManager deps={deps} initialPath="/home" notify={notify} />);
+    await screen.findAllByTestId("disk-selector");
+
+    fireEvent.contextMenu(screen.getAllByTestId("disk-selector-/dev/sdc1")[0]!, {
+      clientX: 5,
+      clientY: 5,
+    });
+    await user.click(await screen.findByTestId("context-menu-mount"));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith("авторизация отклонена", "warning"));
+  });
+});
+
 describe("DualPanelManager — файловый буфер обмена (Ctrl+C/X/V)", () => {
   it("Ctrl+C затем Ctrl+V копирует (move=false) в текущую директорию", async () => {
     const user = userEvent.setup();

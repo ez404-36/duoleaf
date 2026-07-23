@@ -78,10 +78,36 @@ pub fn fs_local_disk_usage(path: String) -> Result<Option<DiskUsage>, String> {
 
 /// Перечисляет диски/точки монтирования локальной ФС (для селектора дисков
 /// панели). Windows — логические диски; Linux — точки монтирования из
-/// `/proc/mounts`; прочие Unix — корень `/`.
+/// `/proc/mounts` плюс ещё не смонтированные разделы с ФС, обнаруженные через
+/// UDisks2 (D-Bus); прочие Unix — корень `/`.
 #[tauri::command]
-pub fn fs_local_disks() -> Result<Vec<MountPoint>, String> {
-    local_fs::disks::list_disks().map_err(|e| e.to_string())
+pub async fn fs_local_disks() -> Result<Vec<MountPoint>, String> {
+    local_fs::disks::list_disks().await.map_err(|e| e.to_string())
+}
+
+/// Монтирует ранее обнаруженный, но не смонтированный локальный диск (клик по
+/// диску селектора с `mounted: false`) через UDisks2 и возвращает путь
+/// монтирования — панель должна перейти в него после успешного вызова.
+///
+/// Поддерживается только на Linux (UDisks2). На прочих ОС/при сбое D-Bus
+/// (демон недоступен, устройство исчезло, PolicyKit-авторизация отклонена)
+/// возвращает ошибку — ожидаемый (не крашащий) сбой, UI показывает как
+/// предупреждение (см. AGENTS.md).
+#[tauri::command]
+pub async fn fs_mount_disk(device: String) -> Result<String, String> {
+    local_fs::disks::mount_disk(&device).await.map_err(|e| e.to_string())
+}
+
+/// Размонтирует ранее подключённый локальный диск (пункт «Размонтировать»
+/// контекстного меню селектора дисков) через UDisks2.
+///
+/// Поддерживается только на Linux (UDisks2). На прочих ОС/при сбое D-Bus
+/// (демон недоступен, диск занят, устройство исчезло) возвращает ошибку —
+/// ожидаемый (не крашащий) сбой, UI показывает как предупреждение (см.
+/// AGENTS.md).
+#[tauri::command]
+pub async fn fs_unmount_disk(device: String) -> Result<(), String> {
+    local_fs::disks::unmount_disk(&device).await.map_err(|e| e.to_string())
 }
 
 /// Создаёт локальную директорию.
@@ -640,9 +666,9 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn local_disks_lists_root() {
-        let disks = fs_local_disks().unwrap();
+    #[tokio::test]
+    async fn local_disks_lists_root() {
+        let disks = fs_local_disks().await.unwrap();
         assert!(disks.iter().any(|d| d.path == "/"));
     }
 
