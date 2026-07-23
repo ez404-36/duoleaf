@@ -1,4 +1,4 @@
-import type { JSX, MouseEvent as ReactMouseEvent } from "react";
+import type { JSX, MouseEvent as ReactMouseEvent, WheelEvent as ReactWheelEvent } from "react";
 import type { PanelTab } from "@/hooks/usePanelTabs";
 import { tabLabel } from "@/hooks/usePanelTabs";
 import { useSettings } from "@/settings/useSettings";
@@ -42,8 +42,32 @@ export function PanelTabsBar({
     onClose(id);
   };
 
+  // Скроллбар строки скрыт (см. .module.css), поэтому вертикальная прокрутка
+  // мышью (deltaY) по умолчанию не листает горизонтальный ряд чипов — без
+  // этого при переполнении строка становится непрокручиваемой обычным
+  // колесом (доступна только трекпадом/Shift+колесом). Конвертируем deltaY в
+  // горизонтальную прокрутку контейнера, как в табах браузера/VS Code.
+  // Только когда есть что скроллить (deltaY !== 0) — иначе перехватывался бы
+  // и горизонтальный wheel/trackpad-жест, ломая его нативную обработку.
+  const handleWheel = (e: ReactWheelEvent<HTMLDivElement>): void => {
+    if (e.deltaY === 0) {
+      return;
+    }
+    const el = e.currentTarget;
+    if (el.scrollWidth <= el.clientWidth) {
+      return;
+    }
+    e.preventDefault();
+    el.scrollLeft += e.deltaY;
+  };
+
   return (
-    <div className={styles.bar} role="tablist" data-testid={`panel-tabs-${suffix}`}>
+    <div
+      className={styles.bar}
+      role="tablist"
+      data-testid={`panel-tabs-${suffix}`}
+      onWheel={handleWheel}
+    >
       {tabs.map((tab) => {
         const active = tab.id === activeTabId;
         return (
@@ -57,17 +81,27 @@ export function PanelTabsBar({
             onClick={() => onSelect(tab.id)}
           >
             <span className={styles.label}>{tabLabel(tab.snapshot.path)}</span>
-            {canClose && (
-              <button
-                type="button"
-                className={styles.close}
-                aria-label={t("tabs.close")}
-                data-testid={`panel-tab-close-${suffix}-${tab.id}`}
-                onClick={(e) => handleClose(tab.id, e)}
-              >
-                ×
-              </button>
-            )}
+            {/*
+             * Кнопка «×» рендерится ВСЕГДА (даже при единственной вкладке,
+             * когда закрыть нельзя) — скрывается через `visibility: hidden`
+             * (`.closeHidden`), а не условным немонтированием. Иначе высота
+             * `.tab` зависела бы от наличия «×» (18px кнопка выше строки
+             * текста), и панель с одной вкладкой была бы на 1-2px ниже
+             * панели с несколькими — рассинхронизируя высоту строк вкладок
+             * (и всей колонки) между левой и правой панелью.
+             */}
+            <button
+              type="button"
+              className={canClose ? styles.close : `${styles.close} ${styles.closeHidden}`}
+              aria-label={t("tabs.close")}
+              aria-hidden={!canClose}
+              tabIndex={canClose ? 0 : -1}
+              disabled={!canClose}
+              data-testid={`panel-tab-close-${suffix}-${tab.id}`}
+              onClick={(e) => handleClose(tab.id, e)}
+            >
+              ×
+            </button>
           </div>
         );
       })}

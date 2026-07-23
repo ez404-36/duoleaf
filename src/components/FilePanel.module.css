@@ -14,23 +14,12 @@
   background: var(--color-bg-panel);
 }
 
-.sourceBar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-4) 0;
-}
-
 .diskUsage {
+  flex: none;
   margin-left: auto;
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   white-space: nowrap;
-}
-
-.diskBar {
-  display: flex;
-  padding: var(--space-1) var(--space-4) 0;
 }
 
 .header {
@@ -49,11 +38,15 @@
 
 .filterBar {
   display: flex;
+  align-items: center;
+  gap: var(--space-3);
   padding: var(--space-1) var(--space-4);
   /*
    * Зеленоватый фон окна (`--color-bg`) вокруг инпута пути — контраст с
    * белым полем `PathInput.input`. Граница снизу отделяет от списка/шапки
-   * колонок файлов (последний бар перед `.columns`/`.list`).
+   * колонок файлов (последний бар перед `.columns`/`.list`). Индикатор
+   * свободного места (`.diskUsage`, если задан) — в этой же строке, справа
+   * от поля пути (`margin-left: auto`), не отдельным баром над тулбаром.
    */
   background: var(--color-bg);
   border-bottom: 1px solid var(--color-border);

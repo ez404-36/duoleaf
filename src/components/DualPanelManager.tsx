@@ -39,6 +39,7 @@ import { MultiRenameDialog } from "./MultiRenameDialog";
 import type { RenamePair } from "./MultiRenameDialog";
 import { PanelTabsBar } from "./PanelTabsBar";
 import { HostSelector } from "./HostSelector";
+import { DiskSelector } from "./DiskSelector";
 import { ViewModeToolbar } from "./ViewModeToolbar";
 import { StatusBar } from "./StatusBar";
 import { computePanelStats } from "@/lib/panelStats";
@@ -1532,6 +1533,20 @@ export function DualPanelManager({
             onSelect={(source) => void changeSource("left", source)}
           />
         </div>
+        <div className={styles.diskBar}>
+          {left.source.kind === "local" && deps.listDisks !== undefined && (
+            <DiskSelector
+              currentPath={left.path}
+              onSelect={(target) => void left.navigateTo(target)}
+              deps={{
+                listDisks: deps.listDisks,
+                ...(deps.mountDisk !== undefined ? { mountDisk: deps.mountDisk } : {}),
+                ...(deps.unmountDisk !== undefined ? { unmountDisk: deps.unmountDisk } : {}),
+              }}
+              onError={onDiskMountError}
+            />
+          )}
+        </div>
         <PanelTabsBar
           tabs={leftTabs.tabs}
           activeTabId={leftTabs.activeTabId}
@@ -1562,10 +1577,6 @@ export function DualPanelManager({
           cutNames={leftCutNames}
           {...(leftCountDir !== undefined ? { countDir: leftCountDir } : {})}
           {...(leftDiskUsage !== undefined ? { diskUsage: leftDiskUsage } : {})}
-          {...(deps.listDisks !== undefined ? { listDisks: deps.listDisks } : {})}
-          {...(deps.mountDisk !== undefined ? { mountDisk: deps.mountDisk } : {})}
-          {...(deps.unmountDisk !== undefined ? { unmountDisk: deps.unmountDisk } : {})}
-          onDiskMountError={onDiskMountError}
         />
       </div>
       <div className={styles.panelColumn}>
@@ -1574,6 +1585,20 @@ export function DualPanelManager({
             source={right.source}
             onSelect={(source) => void changeSource("right", source)}
           />
+        </div>
+        <div className={styles.diskBar}>
+          {right.source.kind === "local" && deps.listDisks !== undefined && (
+            <DiskSelector
+              currentPath={right.path}
+              onSelect={(target) => void right.navigateTo(target)}
+              deps={{
+                listDisks: deps.listDisks,
+                ...(deps.mountDisk !== undefined ? { mountDisk: deps.mountDisk } : {}),
+                ...(deps.unmountDisk !== undefined ? { unmountDisk: deps.unmountDisk } : {}),
+              }}
+              onError={onDiskMountError}
+            />
+          )}
         </div>
         <PanelTabsBar
           tabs={rightTabs.tabs}
@@ -1605,10 +1630,6 @@ export function DualPanelManager({
           cutNames={rightCutNames}
           {...(rightCountDir !== undefined ? { countDir: rightCountDir } : {})}
           {...(rightDiskUsage !== undefined ? { diskUsage: rightDiskUsage } : {})}
-          {...(deps.listDisks !== undefined ? { listDisks: deps.listDisks } : {})}
-          {...(deps.mountDisk !== undefined ? { mountDisk: deps.mountDisk } : {})}
-          {...(deps.unmountDisk !== undefined ? { unmountDisk: deps.unmountDisk } : {})}
-          onDiskMountError={onDiskMountError}
         />
       </div>
       <div className={styles.functionKeys}>

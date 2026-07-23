@@ -1737,8 +1737,9 @@ describe("DualPanelManager — вкладки директорий (folder tabs)
     await renderReady(makeDeps());
     expect(screen.getByTestId("panel-tab-left-0")).toBeInTheDocument();
     expect(screen.getByTestId("panel-tab-right-0")).toBeInTheDocument();
-    // «×» скрыт при единственной вкладке.
-    expect(screen.queryByTestId("panel-tab-close-left-0")).not.toBeInTheDocument();
+    // «×» присутствует в DOM (стабильная высота чипа), но недоступен для
+    // закрытия при единственной вкладке.
+    expect(screen.getByTestId("panel-tab-close-left-0")).toBeDisabled();
   });
 
   it("Ctrl+T добавляет вкладку активной (левой) панели, правая не задета", async () => {
@@ -1765,8 +1766,8 @@ describe("DualPanelManager — вкладки директорий (folder tabs)
     await renderReady(makeDeps());
     await user.click(screen.getByTestId("panel-tab-new-left"));
     await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
-    // Теперь «×» появляется (вкладок > 1).
-    expect(screen.getByTestId("panel-tab-close-left-0")).toBeInTheDocument();
+    // Теперь «×» становится доступен для закрытия (вкладок > 1).
+    expect(screen.getByTestId("panel-tab-close-left-0")).not.toBeDisabled();
   });
 
   it("Ctrl+W закрывает активную вкладку, но не последнюю", async () => {
@@ -2036,6 +2037,38 @@ describe("DualPanelManager — контекстное меню селектор�
     });
     await user.click(await screen.findByTestId("context-menu-mount"));
     await waitFor(() => expect(notify).toHaveBeenCalledWith("авторизация отклонена", "warning"));
+  });
+});
+
+describe("DualPanelManager — вертикальный порядок колонки панели", () => {
+  const disks = [{ name: "/", path: "/", mounted: true, device: "/dev/sda1" }];
+
+  it("хост-селектор → селектор дисков → вкладки → FilePanel (local-источник)", async () => {
+    await renderReady(makeDeps({ listDisks: vi.fn(() => Promise.resolve(disks)) }));
+    await screen.findAllByTestId("disk-selector");
+
+    const hostTrigger = screen.getAllByTestId("host-selector-trigger")[0]!;
+    const diskSelector = screen.getAllByTestId("disk-selector")[0]!;
+    const tab = screen.getAllByTestId("panel-tab-left-0")[0]!;
+    const filePanel = screen.getAllByTestId("file-panel-local")[0]!;
+
+    // DOCUMENT_POSITION_FOLLOWING (4) — второй аргумент идёт ПОСЛЕ первого в DOM.
+    expect(hostTrigger.compareDocumentPosition(diskSelector) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(diskSelector.compareDocumentPosition(tab) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(tab.compareDocumentPosition(filePanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("без дисков (listDisks не задан) панель файлов всё равно рендерится и следует за вкладками", async () => {
+    await renderReady(makeDeps());
+
+    expect(screen.queryByTestId("disk-selector")).not.toBeInTheDocument();
+
+    const hostTrigger = screen.getAllByTestId("host-selector-trigger")[0]!;
+    const tab = screen.getAllByTestId("panel-tab-left-0")[0]!;
+    const filePanel = screen.getAllByTestId("file-panel-local")[0]!;
+
+    expect(hostTrigger.compareDocumentPosition(tab) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(tab.compareDocumentPosition(filePanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 

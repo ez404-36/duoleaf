@@ -1,11 +1,30 @@
+/*
+ * Фон совпадает с `FilePanel.header` (тулбар `PanelActionsBar`) сразу под
+ * этой строкой — единая зеленоватая поверхность без цветового шва на стыке
+ * вкладок и тулбара (в отличие от `--color-bg-panel`, используемого выше по
+ * колонке в `HostSelector`/`DiskSelector`).
+ */
 .bar {
   display: flex;
   align-items: stretch;
   gap: var(--space-1);
   padding: var(--space-1) var(--space-2) 0;
-  background: var(--color-bg-panel);
+  background: var(--color-bg);
+  /* Тот же стиль границы, что у выделенной вкладки (`.active`, --color-accent). */
+  border-bottom: 1px solid var(--color-accent);
   overflow-x: auto;
-  scrollbar-width: thin;
+  /*
+   * Скроллбар скрыт (переопределяет глобальный тонкий скроллбар из
+   * theme.css): прокрутка колесом/drag остаётся рабочей через
+   * `overflow-x: auto`, но видимая полоса при большом числе вкладок садится
+   * прямо на границу с тулбаром (`FilePanel.header`) и визуально отлепляет
+   * строку вкладок от него — то же поведение, что у табов браузера/редактора.
+   */
+  scrollbar-width: none;
+}
+
+.bar::-webkit-scrollbar {
+  display: none;
 }
 
 .tab {
@@ -62,6 +81,17 @@
 .new:hover {
   background: var(--color-bg-hover);
   color: var(--color-text);
+}
+
+/*
+ * При единственной вкладке «×» недоступен для закрытия (последнюю нельзя
+ * закрыть), но остаётся в потоке (visibility, не display:none) — иначе
+ * высота `.tab` теряла бы 18px кнопки и была бы ниже, чем у чипов с «×»,
+ * рассинхронизируя высоту строки вкладок между панелями.
+ */
+.closeHidden {
+  visibility: hidden;
+  cursor: default;
 }
 
 .new {

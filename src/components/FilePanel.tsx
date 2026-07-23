@@ -41,8 +41,6 @@ import { PanelActionsBar } from "./PanelActionsBar";
 import type { PanelActions } from "./PanelActionsBar";
 import { ContextMenu } from "./ContextMenu";
 import type { ContextMenuItem } from "./ContextMenu";
-import { DiskSelector } from "./DiskSelector";
-import type { MountPoint } from "@/services/fs";
 import { FileTypeIcon } from "./fileIcon";
 import FolderIcon from "@/assets/icons/folder.svg?react";
 import iconStyles from "./fileIcon.module.css";
@@ -127,35 +125,6 @@ export interface FilePanelProps {
    */
   readonly diskUsage?: LoadDiskUsage;
   /**
-   * Загрузчик списка дисков/точек монтирования локальной ФС для селектора
-   * дисков ({@link DiskSelector}) над путём. Если не задан — селектор не
-   * отображается. Рендерится только для local-панелей (на remote-источниках
-   * понятия «диск» нет).
-   */
-  readonly listDisks?: () => Promise<MountPoint[]>;
-  /**
-   * Монтирует ещё не смонтированный диск селектора ({@link DiskSelector},
-   * `mounted: false`, только Linux/UDisks2) — клик по такому диску вызывает
-   * эту функцию с путём устройства и переходит в полученный путь монтирования.
-   * Необязателен: без него клик по несмонтированному диску не выполняет
-   * действия (см. `DiskSelectorDeps.mountDisk`).
-   */
-  readonly mountDisk?: (device: string) => Promise<string>;
-  /**
-   * Размонтирует подключённый диск селектора ({@link DiskSelector}, пункт
-   * «Размонтировать» контекстного меню, ПКМ по диску). Необязателен: без
-   * него пункт «Размонтировать» не отображается в меню (см.
-   * `DiskSelectorDeps.unmountDisk`).
-   */
-  readonly unmountDisk?: (device: string) => Promise<void>;
-  /**
-   * Сообщает об ошибке монтирования/размонтирования диска (ожидаемый сбой —
-   * отклонённая авторизация, устройство занято/исчезло, демон недоступен) —
-   * должен показать её как toast-предупреждение (см. AGENTS.md).
-   * Необязателен: без него ошибка молча игнорируется.
-   */
-  readonly onDiskMountError?: (message: string) => void;
-  /**
    * Загрузчик детей поддиректории для режима «дерево» (привязан к источнику
    * панели). Если не задан — дерево строится только из корня без ленивой
    * загрузки поддиректорий (одиночный рендер/тесты).
@@ -215,10 +184,6 @@ export function FilePanel({
   cutNames,
   countDir,
   diskUsage,
-  listDisks,
-  mountDisk,
-  unmountDisk,
-  onDiskMountError,
   loadChildren,
 }: FilePanelProps): JSX.Element {
   const { t, viewMode } = useSettings();
@@ -529,30 +494,6 @@ export function FilePanel({
       aria-label={`Панель: ${describeSource(panel.source)}`}
       onClick={activate}
     >
-      {usage !== null && (
-        <div className={styles.sourceBar}>
-          <span className={styles.diskUsage} data-testid="disk-usage">
-            {t("disk.usage", {
-              free: formatSize(usage.freeBytes, false),
-              total: formatSize(usage.totalBytes, false),
-            })}
-          </span>
-        </div>
-      )}
-      {panel.source.kind === "local" && listDisks !== undefined && (
-        <div className={styles.diskBar}>
-          <DiskSelector
-            currentPath={panel.path}
-            onSelect={(target) => void panel.navigateTo(target)}
-            deps={{
-              listDisks,
-              ...(mountDisk !== undefined ? { mountDisk } : {}),
-              ...(unmountDisk !== undefined ? { unmountDisk } : {}),
-            }}
-            {...(onDiskMountError !== undefined ? { onError: onDiskMountError } : {})}
-          />
-        </div>
-      )}
       <div className={styles.header}>
         {actions !== undefined && <PanelActionsBar actions={actions} />}
         <input
@@ -575,6 +516,14 @@ export function FilePanel({
           onNavigate={(target) => void panel.navigateTo(target)}
           idSuffix={idSuffix ?? panel.source.kind}
         />
+        {usage !== null && (
+          <span className={styles.diskUsage} data-testid="disk-usage">
+            {t("disk.usage", {
+              free: formatSize(usage.freeBytes, false),
+              total: formatSize(usage.totalBytes, false),
+            })}
+          </span>
+        )}
       </div>
       {viewMode === "list" && (
         <div className={styles.columnsBar}>

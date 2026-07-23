@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { PanelTab } from "@/hooks/usePanelTabs";
 import { renderWithProviders } from "@/test/renderWithProviders";
@@ -122,18 +122,28 @@ describe("PanelTabsBar", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
-  it("при единственной вкладке «×» отсутствует (последнюю не закрыть)", () => {
+  it("при единственной вкладке «×» скрыт и недоступен (последнюю не закрыть), но остаётся в DOM для стабильной высоты чипа", () => {
+    const onClose = vi.fn();
     renderWithProviders(
       <PanelTabsBar
         tabs={[tab("0", "/home")]}
         activeTabId="0"
         onSelect={vi.fn()}
-        onClose={vi.fn()}
+        onClose={onClose}
         onNew={vi.fn()}
         idSuffix="left"
       />,
     );
-    expect(screen.queryByTestId("panel-tab-close-left-0")).not.toBeInTheDocument();
+    // В DOM (не unmount) — чтобы `.tab` не «худел» без «×» и высота строки
+    // вкладок не расходилась между панелями с одной/несколькими вкладками.
+    const close = screen.getByTestId("panel-tab-close-left-0");
+    expect(close).toBeInTheDocument();
+    expect(close).toBeDisabled();
+    expect(close).toHaveAttribute("aria-hidden", "true");
+    expect(close).toHaveAttribute("tabindex", "-1");
+    // disabled — клик нативно не срабатывает.
+    fireEvent.click(close);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("локализует aria-label кнопок (ru/en)", () => {
@@ -167,5 +177,65 @@ describe("PanelTabsBar", () => {
       { locale: "en" },
     );
     expect(screen.getByTestId("panel-tab-new-left")).toHaveAttribute("aria-label", "New tab");
+  });
+
+  describe("прокрутка колесом при переполнении", () => {
+    it("вертикальный wheel (deltaY) листает контейнер горизонтально, когда есть переполнение", () => {
+      renderWithProviders(
+        <PanelTabsBar
+          tabs={twoTabs}
+          activeTabId="0"
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+          onNew={vi.fn()}
+          idSuffix="left"
+        />,
+      );
+      const bar = screen.getByTestId("panel-tabs-left");
+      // jsdom не считает реальный layout — эмулируем переполнение напрямую.
+      Object.defineProperty(bar, "scrollWidth", { value: 400, configurable: true });
+      Object.defineProperty(bar, "clientWidth", { value: 200, configurable: true });
+      bar.scrollLeft = 0;
+      fireEvent.wheel(bar, { deltaY: 50 });
+      expect(bar.scrollLeft).toBe(50);
+    });
+
+    it("не трогает scrollLeft, когда переполнения нет (весь ряд помещается)", () => {
+      renderWithProviders(
+        <PanelTabsBar
+          tabs={twoTabs}
+          activeTabId="0"
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+          onNew={vi.fn()}
+          idSuffix="left"
+        />,
+      );
+      const bar = screen.getByTestId("panel-tabs-left");
+      Object.defineProperty(bar, "scrollWidth", { value: 200, configurable: true });
+      Object.defineProperty(bar, "clientWidth", { value: 200, configurable: true });
+      bar.scrollLeft = 0;
+      fireEvent.wheel(bar, { deltaY: 50 });
+      expect(bar.scrollLeft).toBe(0);
+    });
+
+    it("не трогает scrollLeft при чисто горизонтальном жесте (deltaY === 0)", () => {
+      renderWithProviders(
+        <PanelTabsBar
+          tabs={twoTabs}
+          activeTabId="0"
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+          onNew={vi.fn()}
+          idSuffix="left"
+        />,
+      );
+      const bar = screen.getByTestId("panel-tabs-left");
+      Object.defineProperty(bar, "scrollWidth", { value: 400, configurable: true });
+      Object.defineProperty(bar, "clientWidth", { value: 200, configurable: true });
+      bar.scrollLeft = 0;
+      fireEvent.wheel(bar, { deltaY: 0, deltaX: 30 });
+      expect(bar.scrollLeft).toBe(0);
+    });
   });
 });
