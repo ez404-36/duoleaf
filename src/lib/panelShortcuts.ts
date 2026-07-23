@@ -4,6 +4,7 @@
  * `DEFAULT_KEYMAP` в `lib/keymap`), а не захардкожен здесь. Логика вынесена
  * отдельно для юнит-тестирования без DOM.
  */
+import type { MessageKey } from "@/i18n";
 import type { KeyCombo, Keymap } from "./keymap";
 import { comboMatches } from "./keymap";
 
@@ -42,6 +43,39 @@ export const PANEL_ACTIONS = [
 
 /** Действие панели по шорткату. */
 export type PanelAction = (typeof PANEL_ACTIONS)[number];
+
+/**
+ * Ключ локализованной подписи действия панели. Единый источник для всех мест,
+ * где действию нужна человекочитаемая подпись (таб «Горячие клавиши» в
+ * `SettingsDialog`, таб настройки F-bar, сам `FunctionKeyBar`) — типобезопасно
+ * (`Record<PanelAction, MessageKey>`), поэтому добавление нового действия без
+ * соответствующего ключа перевода поймает typecheck.
+ */
+export const ACTION_LABEL_KEY: Record<PanelAction, MessageKey> = {
+  view: "settings.shortcuts.action.view",
+  edit: "settings.shortcuts.action.edit",
+  copy: "settings.shortcuts.action.copy",
+  move: "settings.shortcuts.action.move",
+  mkdir: "settings.shortcuts.action.mkdir",
+  delete: "settings.shortcuts.action.delete",
+  trash: "settings.shortcuts.action.trash",
+  rename: "settings.shortcuts.action.rename",
+  up: "settings.shortcuts.action.up",
+  refresh: "settings.shortcuts.action.refresh",
+  properties: "settings.shortcuts.action.properties",
+  search: "settings.shortcuts.action.search",
+  archive: "settings.shortcuts.action.archive",
+  extract: "settings.shortcuts.action.extract",
+  selectAll: "settings.shortcuts.action.selectAll",
+  filter: "settings.shortcuts.action.filter",
+  newTab: "settings.shortcuts.action.newTab",
+  closeTab: "settings.shortcuts.action.closeTab",
+  nextTab: "settings.shortcuts.action.nextTab",
+  multiRename: "settings.shortcuts.action.multiRename",
+  clipCopy: "settings.shortcuts.action.clipCopy",
+  clipCut: "settings.shortcuts.action.clipCut",
+  clipPaste: "settings.shortcuts.action.clipPaste",
+};
 
 /**
  * Сопоставляет событие клавиатуры с действием панели по заданной раскладке

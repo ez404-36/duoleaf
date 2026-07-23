@@ -11,6 +11,8 @@ import type { ViewMode } from "@/lib/viewMode";
 import { DEFAULT_VIEW_MODE, isViewMode } from "@/lib/viewMode";
 import type { Keymap } from "@/lib/keymap";
 import { DEFAULT_KEYMAP, parseKeymap } from "@/lib/keymap";
+import type { PanelAction } from "@/lib/panelShortcuts";
+import { DEFAULT_FBAR_ACTIONS, parseFbarActions } from "@/lib/functionKeyBar";
 
 /** Предпочтение темы. */
 export type ThemePreference = "light" | "dark";
@@ -27,6 +29,10 @@ export interface Settings {
   readonly foldersFirst: boolean;
   /** Настраиваемая раскладка горячих клавиш панели. */
   readonly keymap: Keymap;
+  /** Показывать ли строку функциональных клавиш (F-bar) внизу менеджера. */
+  readonly showFunctionKeyBar: boolean;
+  /** Настраиваемый список действий, отображаемых кнопками F-bar. */
+  readonly functionKeyBarActions: readonly PanelAction[];
 }
 
 const LOCALE_KEY = "duoleaf.locale";
@@ -35,6 +41,8 @@ const VIEW_MODE_KEY = "duoleaf.viewMode";
 const SHOW_HIDDEN_KEY = "duoleaf.showHidden";
 const FOLDERS_FIRST_KEY = "duoleaf.foldersFirst";
 const KEYMAP_KEY = "duoleaf.keymap";
+const SHOW_FBAR_KEY = "duoleaf.showFunctionKeyBar";
+const FBAR_ACTIONS_KEY = "duoleaf.functionKeyBarActions";
 
 const THEME_VALUES: readonly ThemePreference[] = ["light", "dark"];
 
@@ -78,6 +86,8 @@ export function loadSettings(
   let showHidden = false;
   let foldersFirst = true;
   let keymap: Keymap = DEFAULT_KEYMAP;
+  let showFunctionKeyBar = true;
+  let functionKeyBarActions: readonly PanelAction[] = DEFAULT_FBAR_ACTIONS;
   if (storage !== undefined) {
     const storedLocale = safeGet(storage, LOCALE_KEY);
     if (isLocale(storedLocale)) {
@@ -100,8 +110,22 @@ export function loadSettings(
       foldersFirst = storedFoldersFirst;
     }
     keymap = loadKeymap(storage);
+    const storedShowFbar = parseBoolean(safeGet(storage, SHOW_FBAR_KEY));
+    if (storedShowFbar !== null) {
+      showFunctionKeyBar = storedShowFbar;
+    }
+    functionKeyBarActions = loadFunctionKeyBarActions(storage);
   }
-  return { locale, theme, viewMode, showHidden, foldersFirst, keymap };
+  return {
+    locale,
+    theme,
+    viewMode,
+    showHidden,
+    foldersFirst,
+    keymap,
+    showFunctionKeyBar,
+    functionKeyBarActions,
+  };
 }
 
 /**
@@ -126,6 +150,37 @@ export function loadKeymap(storage: Storage | undefined): Keymap {
 /** Сохраняет раскладку горячих клавиш в хранилище (тихо игнорирует сбой записи). */
 export function saveKeymap(storage: Storage | undefined, keymap: Keymap): void {
   safeSet(storage, KEYMAP_KEY, JSON.stringify(keymap));
+}
+
+/**
+ * Читает список действий F-bar из хранилища. Битый JSON, отсутствие ключа и
+ * некорректная форма деградируют к {@link DEFAULT_FBAR_ACTIONS} через
+ * {@link parseFbarActions} (валидация на границе). Никогда не бросает.
+ */
+export function loadFunctionKeyBarActions(storage: Storage | undefined): readonly PanelAction[] {
+  const raw = storage === undefined ? null : safeGet(storage, FBAR_ACTIONS_KEY);
+  if (raw === null) {
+    return DEFAULT_FBAR_ACTIONS;
+  }
+  try {
+    return parseFbarActions(JSON.parse(raw));
+  } catch {
+    // Битый JSON в хранилище — деградируем к дефолту, а не роняем приложение.
+    return DEFAULT_FBAR_ACTIONS;
+  }
+}
+
+/** Сохраняет список действий F-bar в хранилище (тихо игнорирует сбой записи). */
+export function saveFunctionKeyBarActions(
+  storage: Storage | undefined,
+  actions: readonly PanelAction[],
+): void {
+  safeSet(storage, FBAR_ACTIONS_KEY, JSON.stringify(actions));
+}
+
+/** Сохраняет видимость строки функциональных клавиш (F-bar) (тихо игнорирует сбой записи). */
+export function saveShowFunctionKeyBar(storage: Storage | undefined, show: boolean): void {
+  safeSet(storage, SHOW_FBAR_KEY, String(show));
 }
 
 /** Сохраняет локаль в хранилище (тихо игнорирует сбой записи). */

@@ -34,6 +34,7 @@ export const ru = {
   "settings.tab.general": "Общие",
   "settings.tab.appearance": "Оформление",
   "settings.tab.shortcuts": "Горячие клавиши",
+  "settings.tab.fbar": "Панель хоткеев",
   "settings.language": "Язык",
   "settings.theme": "Тема",
   "settings.theme.light": "Светлая",
@@ -77,6 +78,11 @@ export const ru = {
   "settings.shortcuts.action.clipCopy": "Копировать в буфер",
   "settings.shortcuts.action.clipCut": "Вырезать в буфер",
   "settings.shortcuts.action.clipPaste": "Вставить из буфера",
+
+  // Настройки — панель хоткеев (F-bar, таб «Панель хоткеев»)
+  "settings.fbar.show": "Показывать панель хоткеев",
+  "settings.fbar.count": "Выбрано {count} из {max} действий",
+  "settings.fbar.resetAll": "Сбросить набор действий по умолчанию",
 
   // Общие действия / кнопки
   "action.apply": "Применить",
@@ -125,15 +131,6 @@ export const ru = {
   "actions.copy": "Копировать в соседнюю панель",
   "actions.delete": "Удалить безвозвратно",
   "actions.rename": "Переименовать",
-
-  // Строка функциональных клавиш (F-bar внизу менеджера).
-  // Клавиша (F3/F5/…) рендерится отдельным badge — переводится только слово действия.
-  "fkeys.view": "Просмотр",
-  "fkeys.edit": "Редактировать",
-  "fkeys.copy": "Копировать",
-  "fkeys.move": "Переместить",
-  "fkeys.mkdir": "Новая папка",
-  "fkeys.delete": "Удалить",
 
   // Контекстное меню (ПКМ по записи)
   "contextMenu.copy": "Копировать",
@@ -317,6 +314,7 @@ export const en: Record<MessageKey, string> = {
   "settings.tab.general": "General",
   "settings.tab.appearance": "Appearance",
   "settings.tab.shortcuts": "Shortcuts",
+  "settings.tab.fbar": "F-bar",
   "settings.language": "Language",
   "settings.theme": "Theme",
   "settings.theme.light": "Light",
@@ -361,6 +359,11 @@ export const en: Record<MessageKey, string> = {
   "settings.shortcuts.action.clipCut": "Cut to clipboard",
   "settings.shortcuts.action.clipPaste": "Paste from clipboard",
 
+  // Settings — function key bar (F-bar tab)
+  "settings.fbar.show": "Show function key bar",
+  "settings.fbar.count": "{count} of {max} actions selected",
+  "settings.fbar.resetAll": "Reset to default actions",
+
   "action.apply": "Apply",
   "action.cancel": "Cancel",
   "action.close": "Close",
@@ -401,13 +404,6 @@ export const en: Record<MessageKey, string> = {
   "actions.copy": "Copy to the other panel",
   "actions.delete": "Delete permanently",
   "actions.rename": "Rename",
-
-  "fkeys.view": "View",
-  "fkeys.edit": "Edit",
-  "fkeys.copy": "Copy",
-  "fkeys.move": "Move",
-  "fkeys.mkdir": "New folder",
-  "fkeys.delete": "Delete",
 
   "contextMenu.copy": "Copy",
   "contextMenu.cut": "Cut",

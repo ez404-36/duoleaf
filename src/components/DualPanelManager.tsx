@@ -281,7 +281,15 @@ export function DualPanelManager({
   );
   const resolveLeftPath = useMemo(() => resolveInitialPathFor("left"), [resolveInitialPathFor]);
   const resolveRightPath = useMemo(() => resolveInitialPathFor("right"), [resolveInitialPathFor]);
-  const { t, showHidden, foldersFirst, viewMode, keymap } = useSettings();
+  const {
+    t,
+    showHidden,
+    foldersFirst,
+    viewMode,
+    keymap,
+    showFunctionKeyBar,
+    functionKeyBarActions,
+  } = useSettings();
   const panelDisplayOptions = useMemo(
     () => ({ showHidden, foldersFirst }),
     [showHidden, foldersFirst],
@@ -1318,17 +1326,36 @@ export function DualPanelManager({
   const rightActions = actionsFor("right");
 
   // Действия строки функциональных клавиш (F-bar) — «из активной панели»,
-  // переиспользуют те же run*, что и клавиатурные шорткаты (без дублирования
-  // логики). hasTarget завязан на targetsOf() (активная панель).
+  // переиспользуют те же run*/обработчики, что и клавиатурные шорткаты (без
+  // дублирования логики, тот же свитч действий, что и в useEffect ниже).
+  // Полная карта по ВСЕМ PanelAction — какие из них реально показываются
+  // кнопками, решает настраиваемый `functionKeyBarActions` (см. рендер).
   const functionKeyActions: FunctionKeyActions = {
-    onView: () => void runView(),
-    onEdit: () => void runEdit(),
-    onCopy: () => void runCopyOrMove(false),
-    onMove: () => void runCopyOrMove(true),
-    onMkdir: () => void runMkdir(),
-    onDelete: () => void runDelete(),
-    hasTarget: targetsOf().length > 0,
+    view: () => void runView(),
+    edit: () => void runEdit(),
+    copy: () => void runCopyOrMove(false),
+    move: () => void runCopyOrMove(true),
+    mkdir: () => void runMkdir(),
+    delete: () => void runDelete(),
+    trash: () => void runTrash(),
+    rename: () => void runRename(),
+    up: () => void activePanel.navigateUp(),
+    refresh: () => void activePanel.reload(),
+    properties: () => void runProperties(),
+    search: () => setSearchOpen(true),
+    archive: () => runArchive(),
+    extract: () => runExtract(),
+    selectAll: () => runSelectAll(),
+    filter: () => activePanel.requestFilterFocus(),
+    newTab: () => tabsOf(activeId).newTab(),
+    closeTab: () => tabsOf(activeId).closeTab(tabsOf(activeId).activeTabId),
+    nextTab: () => tabsOf(activeId).nextTab(),
+    multiRename: () => runOpenMultiRename(),
+    clipCopy: () => runClipCopy(),
+    clipCut: () => runClipCut(),
+    clipPaste: () => void runClipPaste(),
   };
+  const functionKeyBarHasTarget = targetsOf().length > 0;
 
   // Сводка активной панели для статус-бара (в стиле Total Commander):
   // выделено/всего файлов и папок, размер выделенных/всех файлов. Чистое
@@ -1633,7 +1660,13 @@ export function DualPanelManager({
         />
       </div>
       <div className={styles.functionKeys}>
-        <FunctionKeyBar actions={functionKeyActions} />
+        {showFunctionKeyBar && (
+          <FunctionKeyBar
+            actions={functionKeyActions}
+            activeActions={functionKeyBarActions}
+            hasTarget={functionKeyBarHasTarget}
+          />
+        )}
       </div>
       <div className={styles.statusBar}>
         <StatusBar stats={activeStats} />

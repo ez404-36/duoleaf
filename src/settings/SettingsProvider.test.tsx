@@ -4,6 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { SettingsProvider } from "./SettingsProvider";
 import { useSettings } from "./useSettings";
 import { DEFAULT_KEYMAP, formatCombo } from "@/lib/keymap";
+import { DEFAULT_FBAR_ACTIONS, MAX_FBAR_ACTIONS } from "@/lib/functionKeyBar";
+import { PANEL_ACTIONS } from "@/lib/panelShortcuts";
+import type { PanelAction } from "@/lib/panelShortcuts";
 
 // Мутаторы провайдера персистят в реальный jsdom-localStorage — чистим после
 // каждого теста, чтобы записи не протекали в другие файлы (порядок-зависимая
@@ -193,6 +196,157 @@ function KeymapProbe(): React.JSX.Element {
     </div>
   );
 }
+
+const DEFAULT_TOGGLE_TARGETS: readonly PanelAction[] = ["view", "refresh"];
+
+/** Пробник F-bar: отображает видимость и список действий, управляет ими. */
+function FbarProbe({
+  toggleTargets = DEFAULT_TOGGLE_TARGETS,
+}: {
+  toggleTargets?: readonly PanelAction[];
+}): React.JSX.Element {
+  const {
+    showFunctionKeyBar,
+    setShowFunctionKeyBar,
+    functionKeyBarActions,
+    toggleFunctionKeyBarAction,
+    resetFunctionKeyBarActions,
+  } = useSettings();
+  return (
+    <div>
+      <span data-testid="fbar-show">{String(showFunctionKeyBar)}</span>
+      <span data-testid="fbar-actions">{functionKeyBarActions.join(",")}</span>
+      <button
+        type="button"
+        data-testid="fbar-toggle-show"
+        onClick={() => setShowFunctionKeyBar(!showFunctionKeyBar)}
+      >
+        toggle-show
+      </button>
+      {toggleTargets.map((action) => (
+        <button
+          key={action}
+          type="button"
+          data-testid={`fbar-toggle-${action}`}
+          onClick={() => toggleFunctionKeyBarAction(action)}
+        >
+          toggle-{action}
+        </button>
+      ))}
+      <button type="button" data-testid="fbar-reset" onClick={() => resetFunctionKeyBarActions()}>
+        reset
+      </button>
+    </div>
+  );
+}
+
+describe("SettingsProvider — панель хоткеев (F-bar)", () => {
+  it("дефолтная видимость и набор действий доступны в контексте", () => {
+    render(
+      <SettingsProvider initialLocale="ru" initialTheme="light">
+        <FbarProbe />
+      </SettingsProvider>,
+    );
+    expect(screen.getByTestId("fbar-show")).toHaveTextContent("true");
+    expect(screen.getByTestId("fbar-actions")).toHaveTextContent(
+      DEFAULT_FBAR_ACTIONS.join(","),
+    );
+  });
+
+  it("уважает initialShowFunctionKeyBar/initialFunctionKeyBarActions", () => {
+    render(
+      <SettingsProvider
+        initialLocale="ru"
+        initialTheme="light"
+        initialShowFunctionKeyBar={false}
+        initialFunctionKeyBarActions={["refresh", "search"]}
+      >
+        <FbarProbe />
+      </SettingsProvider>,
+    );
+    expect(screen.getByTestId("fbar-show")).toHaveTextContent("false");
+    expect(screen.getByTestId("fbar-actions")).toHaveTextContent("refresh,search");
+  });
+
+  it("setShowFunctionKeyBar переключает и персистит видимость", async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsProvider initialLocale="ru" initialTheme="light">
+        <FbarProbe />
+      </SettingsProvider>,
+    );
+    await user.click(screen.getByTestId("fbar-toggle-show"));
+    expect(screen.getByTestId("fbar-show")).toHaveTextContent("false");
+    expect(localStorage.getItem("duoleaf.showFunctionKeyBar")).toBe("false");
+  });
+
+  it("toggleFunctionKeyBarAction добавляет/убирает действие", async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsProvider initialLocale="ru" initialTheme="light">
+        <FbarProbe />
+      </SettingsProvider>,
+    );
+    await user.click(screen.getByTestId("fbar-toggle-refresh"));
+    expect(screen.getByTestId("fbar-actions")).toHaveTextContent("refresh");
+    await user.click(screen.getByTestId("fbar-toggle-refresh"));
+    expect(screen.getByTestId("fbar-actions")).not.toHaveTextContent("refresh");
+  });
+
+  it("не убирает последнее оставшееся действие", async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsProvider
+        initialLocale="ru"
+        initialTheme="light"
+        initialFunctionKeyBarActions={["view"]}
+      >
+        <FbarProbe />
+      </SettingsProvider>,
+    );
+    await user.click(screen.getByTestId("fbar-toggle-view"));
+    expect(screen.getByTestId("fbar-actions")).toHaveTextContent("view");
+  });
+
+  it("не добавляет действие сверх MAX_FBAR_ACTIONS", async () => {
+    const user = userEvent.setup();
+    const full = PANEL_ACTIONS.slice(0, MAX_FBAR_ACTIONS);
+    const extra = PANEL_ACTIONS.find((a) => !full.includes(a))!;
+    render(
+      <SettingsProvider
+        initialLocale="ru"
+        initialTheme="light"
+        initialFunctionKeyBarActions={full}
+      >
+        <FbarProbe toggleTargets={[extra]} />
+      </SettingsProvider>,
+    );
+    expect(screen.getByTestId("fbar-actions")).toHaveTextContent(full.join(","));
+    expect(full).toHaveLength(MAX_FBAR_ACTIONS);
+    // Попытка добавить действие сверх лимита — no-op, набор не меняется.
+    await user.click(screen.getByTestId(`fbar-toggle-${extra}`));
+    expect(screen.getByTestId("fbar-actions")).toHaveTextContent(full.join(","));
+    expect(screen.getByTestId("fbar-actions")).not.toHaveTextContent(extra);
+  });
+
+  it("resetFunctionKeyBarActions возвращает дефолтный набор", async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsProvider
+        initialLocale="ru"
+        initialTheme="light"
+        initialFunctionKeyBarActions={["refresh", "search"]}
+      >
+        <FbarProbe />
+      </SettingsProvider>,
+    );
+    expect(screen.getByTestId("fbar-actions")).toHaveTextContent("refresh,search");
+    await user.click(screen.getByTestId("fbar-reset"));
+    expect(screen.getByTestId("fbar-actions")).toHaveTextContent(
+      DEFAULT_FBAR_ACTIONS.join(","),
+    );
+  });
+});
 
 describe("SettingsProvider — раскладка горячих клавиш", () => {
   it("дефолтная раскладка доступна в контексте", () => {

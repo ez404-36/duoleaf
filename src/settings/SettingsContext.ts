@@ -43,6 +43,16 @@ export interface SettingsContextValue {
   readonly resetActionKeymap: (action: PanelAction) => void;
   /** Сбрасывает всю раскладку горячих клавиш к дефолту (глобальный сброс). */
   readonly resetKeymap: () => void;
+  /** Показывать ли строку функциональных клавиш (F-bar) внизу менеджера. */
+  readonly showFunctionKeyBar: boolean;
+  /** Меняет и сохраняет видимость F-bar. */
+  readonly setShowFunctionKeyBar: (show: boolean) => void;
+  /** Настраиваемый список действий, отображаемых кнопками F-bar. */
+  readonly functionKeyBarActions: readonly PanelAction[];
+  /** Переключает действие в списке F-bar (добавляет/убирает), уважая лимиты. */
+  readonly toggleFunctionKeyBarAction: (action: PanelAction) => void;
+  /** Сбрасывает список действий F-bar к дефолту. */
+  readonly resetFunctionKeyBarActions: () => void;
 }
 
 export const SettingsContext = createContext<SettingsContextValue | null>(null);

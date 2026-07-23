@@ -1646,6 +1646,39 @@ describe("DualPanelManager — строка функциональных кла�
     expect(screen.getByTestId("fkey-delete")).toBeDisabled();
     expect(screen.getByTestId("fkey-mkdir")).toBeEnabled();
   });
+
+  it("настройка showFunctionKeyBar=false скрывает F-bar целиком", async () => {
+    const deps = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      showFunctionKeyBar: false,
+    });
+    await screen.findAllByTestId("panel-row-a.txt");
+    expect(screen.queryByTestId("function-key-bar")).not.toBeInTheDocument();
+  });
+
+  it("настраиваемый набор действий F-bar рендерит только выбранные кнопки", async () => {
+    const deps = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      functionKeyBarActions: ["refresh", "selectAll"],
+    });
+    await screen.findAllByTestId("panel-row-a.txt");
+    expect(screen.getByTestId("fkey-refresh")).toBeInTheDocument();
+    expect(screen.getByTestId("fkey-selectAll")).toBeInTheDocument();
+    expect(screen.queryByTestId("fkey-view")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("fkey-copy")).not.toBeInTheDocument();
+  });
+
+  it("клик по кнопке действия вне фиксированной шестёрки (refresh) вызывает reload активной панели", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      functionKeyBarActions: ["refresh"],
+    });
+    await screen.findAllByTestId("panel-row-a.txt");
+    (deps.loadDir as ReturnType<typeof vi.fn>).mockClear();
+    await user.click(screen.getByTestId("fkey-refresh"));
+    await waitFor(() => expect(deps.loadDir).toHaveBeenCalled());
+  });
 });
 
 describe("DualPanelManager — статус-бар (сводка активной панели)", () => {

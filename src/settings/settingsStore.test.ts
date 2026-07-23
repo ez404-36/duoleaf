@@ -1,17 +1,22 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   defaultLocale,
+  loadFunctionKeyBarActions,
   loadKeymap,
   loadSettings,
   saveFoldersFirst,
+  saveFunctionKeyBarActions,
   saveKeymap,
   saveLocale,
+  saveShowFunctionKeyBar,
   saveShowHidden,
   saveTheme,
   saveViewMode,
 } from "./settingsStore";
 import { DEFAULT_KEYMAP } from "@/lib/keymap";
 import type { Keymap } from "@/lib/keymap";
+import { DEFAULT_FBAR_ACTIONS } from "@/lib/functionKeyBar";
+import type { PanelAction } from "@/lib/panelShortcuts";
 
 /** Простой in-memory Storage для тестов. */
 class MemStorage implements Storage {
@@ -85,6 +90,8 @@ describe("loadSettings", () => {
       showHidden: false,
       foldersFirst: true,
       keymap: DEFAULT_KEYMAP,
+      showFunctionKeyBar: true,
+      functionKeyBarActions: DEFAULT_FBAR_ACTIONS,
     });
     expect(loadSettings(storage, "ru-RU")).toEqual({
       locale: "ru",
@@ -93,6 +100,8 @@ describe("loadSettings", () => {
       showHidden: false,
       foldersFirst: true,
       keymap: DEFAULT_KEYMAP,
+      showFunctionKeyBar: true,
+      functionKeyBarActions: DEFAULT_FBAR_ACTIONS,
     });
   });
 
@@ -102,6 +111,8 @@ describe("loadSettings", () => {
     saveViewMode(storage, "tree");
     saveShowHidden(storage, true);
     saveFoldersFirst(storage, false);
+    saveShowFunctionKeyBar(storage, false);
+    saveFunctionKeyBarActions(storage, ["refresh", "search"]);
     expect(loadSettings(storage, "ru-RU")).toEqual({
       locale: "en",
       theme: "dark",
@@ -109,6 +120,8 @@ describe("loadSettings", () => {
       showHidden: true,
       foldersFirst: false,
       keymap: DEFAULT_KEYMAP,
+      showFunctionKeyBar: false,
+      functionKeyBarActions: ["refresh", "search"],
     });
   });
 
@@ -118,6 +131,8 @@ describe("loadSettings", () => {
     storage.setItem("duoleaf.viewMode", "grid");
     storage.setItem("duoleaf.showHidden", "yes");
     storage.setItem("duoleaf.foldersFirst", "nope");
+    storage.setItem("duoleaf.showFunctionKeyBar", "nope");
+    storage.setItem("duoleaf.functionKeyBarActions", "not json");
     expect(loadSettings(storage, "ru-RU")).toEqual({
       locale: "ru",
       theme: "light",
@@ -125,6 +140,8 @@ describe("loadSettings", () => {
       showHidden: false,
       foldersFirst: true,
       keymap: DEFAULT_KEYMAP,
+      showFunctionKeyBar: true,
+      functionKeyBarActions: DEFAULT_FBAR_ACTIONS,
     });
   });
 
@@ -136,6 +153,8 @@ describe("loadSettings", () => {
       showHidden: false,
       foldersFirst: true,
       keymap: DEFAULT_KEYMAP,
+      showFunctionKeyBar: true,
+      functionKeyBarActions: DEFAULT_FBAR_ACTIONS,
     });
   });
 
@@ -148,6 +167,8 @@ describe("loadSettings", () => {
       showHidden: false,
       foldersFirst: true,
       keymap: DEFAULT_KEYMAP,
+      showFunctionKeyBar: true,
+      functionKeyBarActions: DEFAULT_FBAR_ACTIONS,
     });
   });
 
@@ -252,5 +273,60 @@ describe("saveLocale / saveTheme / saveViewMode / saveShowHidden / saveFoldersFi
     expect(() => saveViewMode(throwing, "tree")).not.toThrow();
     expect(() => saveShowHidden(throwing, true)).not.toThrow();
     expect(() => saveFoldersFirst(throwing, false)).not.toThrow();
+  });
+});
+
+describe("loadFunctionKeyBarActions / saveFunctionKeyBarActions", () => {
+  it("пустое хранилище → дефолтный набор действий", () => {
+    expect(loadFunctionKeyBarActions(storage)).toEqual(DEFAULT_FBAR_ACTIONS);
+  });
+
+  it("undefined-хранилище → дефолт", () => {
+    expect(loadFunctionKeyBarActions(undefined)).toEqual(DEFAULT_FBAR_ACTIONS);
+  });
+
+  it("round-trip: saveFunctionKeyBarActions → loadFunctionKeyBarActions возвращает то же", () => {
+    const custom: PanelAction[] = ["refresh", "search", "selectAll"];
+    saveFunctionKeyBarActions(storage, custom);
+    expect(loadFunctionKeyBarActions(storage)).toEqual(custom);
+  });
+
+  it("битый JSON в хранилище → дефолт (не бросает)", () => {
+    storage.setItem("duoleaf.functionKeyBarActions", "{ not valid json");
+    expect(() => loadFunctionKeyBarActions(storage)).not.toThrow();
+    expect(loadFunctionKeyBarActions(storage)).toEqual(DEFAULT_FBAR_ACTIONS);
+  });
+
+  it("невалидные/дублирующиеся значения отбрасываются, порядок канонизируется", () => {
+    storage.setItem(
+      "duoleaf.functionKeyBarActions",
+      JSON.stringify(["delete", "view", "delete", "not-an-action", 42]),
+    );
+    // Канонический порядок PANEL_ACTIONS: view раньше delete.
+    expect(loadFunctionKeyBarActions(storage)).toEqual(["view", "delete"]);
+  });
+
+  it("пустой список после валидации деградирует к дефолту", () => {
+    storage.setItem("duoleaf.functionKeyBarActions", JSON.stringify(["nope", 1, null]));
+    expect(loadFunctionKeyBarActions(storage)).toEqual(DEFAULT_FBAR_ACTIONS);
+  });
+
+  it("не бросает при записи в недоступное хранилище", () => {
+    const throwing = new ThrowingStorage();
+    expect(() => saveFunctionKeyBarActions(throwing, DEFAULT_FBAR_ACTIONS)).not.toThrow();
+    expect(() => saveFunctionKeyBarActions(undefined, DEFAULT_FBAR_ACTIONS)).not.toThrow();
+  });
+});
+
+describe("saveShowFunctionKeyBar", () => {
+  it("персистит значение", () => {
+    saveShowFunctionKeyBar(storage, false);
+    expect(storage.getItem("duoleaf.showFunctionKeyBar")).toBe("false");
+  });
+
+  it("не бросает при undefined-хранилище/сбое записи", () => {
+    const throwing = new ThrowingStorage();
+    expect(() => saveShowFunctionKeyBar(undefined, true)).not.toThrow();
+    expect(() => saveShowFunctionKeyBar(throwing, true)).not.toThrow();
   });
 });

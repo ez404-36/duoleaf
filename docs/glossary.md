@@ -198,6 +198,16 @@
   `saveKeymap`, ключ `duoleaf.keymap`), доступна через `useSettings` (`keymap`,
   `setActionCombos`, `resetActionKeymap`, `resetKeymap`). UI переназначения — таб
   «Горячие клавиши» в `SettingsDialog` + захват «вживую» через `ShortcutCapture`.
+- **Панель хоткеев (F-bar, FunctionKeyBar)** — горизонтальная строка кнопок внизу
+  двухпанельного менеджера в стиле Total Commander; каждая кнопка = badge текущей клавиши
+  (из `Keymap`) + локализованная подпись действия. Видимость строки (`showFunctionKeyBar`) и
+  настраиваемый набор отображаемых действий (`functionKeyBarActions: PanelAction[]`) задаются в
+  табе «Панель хоткеев» `SettingsDialog`. Модель — `lib/functionKeyBar`
+  (`DEFAULT_FBAR_ACTIONS`, `MAX_FBAR_ACTIONS = 12`, `MIN_FBAR_ACTIONS = 1`, `parseFbarActions`,
+  `toggleFbarAction`); персист — `settingsStore` (ключи `duoleaf.showFunctionKeyBar`/
+  `duoleaf.functionKeyBarActions`). Переполнение строки (много активных действий) сдерживается
+  комбинацией лимита количества + ограничения ширины кнопки (CSS `min/max-width`) +
+  горизонтального скролла контейнера (тот же паттерн, что у `PanelTabsBar`).
 - **Выделение по клику (селекция)** — конвенция ОС-проводников в `usePanel`: обычный клик
   заменяет выделение (`selectOnly`), Ctrl+клик переключает одну запись (`toggleSelected`),
   Shift+клик выделяет диапазон от якоря (`selectRange`), Ctrl+Shift+клик — диапазон,

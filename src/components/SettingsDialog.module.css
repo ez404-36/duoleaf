@@ -233,6 +233,39 @@
   font-size: var(--font-size-sm);
 }
 
+/* Счётчик «N из MAX_FBAR_ACTIONS» над списком чекбоксов таба F-bar. */
+.fbarCount {
+  margin: 0 0 var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+/*
+ * Строка чекбокса действия в табе F-bar — тот же паттерн `<label>` +
+ * нативный чекбокс, что и в `ColumnMenu` (единственный прецедент мультивыбора
+ * чекбоксами в проекте), но в виде строк таблицы (не popover-меню):
+ * список `.shortcutList` уже даёт скролл при переполнении (>MAX_FBAR_ACTIONS
+ * строк тут быть не может, но список действий панели длиннее лимита).
+ */
+.fbarRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.fbarRow:last-child {
+  border-bottom: none;
+}
+
+.fbarRow:has(input:disabled) {
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
 .navItem {
   padding: var(--space-2) var(--space-3);
   border: none;

@@ -11,6 +11,7 @@ import type { RenderOptions, RenderResult } from "@testing-library/react";
 import type { Locale } from "@/i18n";
 import type { ViewMode } from "@/lib/viewMode";
 import type { Keymap } from "@/lib/keymap";
+import type { PanelAction } from "@/lib/panelShortcuts";
 import type { ThemePreference } from "@/settings/settingsStore";
 import { SettingsProvider } from "@/settings/SettingsProvider";
 import { ToastProvider } from "@/toast/ToastProvider";
@@ -26,6 +27,10 @@ export interface ProviderOptions {
   readonly foldersFirst?: boolean;
   /** Начальная раскладка горячих клавиш (по умолчанию — дефолтная). */
   readonly keymap?: Keymap;
+  /** Начальная видимость F-bar (по умолчанию — включена). */
+  readonly showFunctionKeyBar?: boolean;
+  /** Начальный список действий F-bar (по умолчанию — дефолтный). */
+  readonly functionKeyBarActions?: readonly PanelAction[];
 }
 
 /** Оборачивает `ui` в провайдеры настроек и toast для теста. */
@@ -40,6 +45,8 @@ export function renderWithProviders(
     showHidden = false,
     foldersFirst = true,
     keymap,
+    showFunctionKeyBar,
+    functionKeyBarActions,
     ...renderOptions
   } = options ?? {};
   function Wrapper({ children }: { children: ReactNode }): ReactElement {
@@ -51,6 +58,12 @@ export function renderWithProviders(
         initialShowHidden={showHidden}
         initialFoldersFirst={foldersFirst}
         {...(keymap !== undefined ? { initialKeymap: keymap } : {})}
+        {...(showFunctionKeyBar !== undefined
+          ? { initialShowFunctionKeyBar: showFunctionKeyBar }
+          : {})}
+        {...(functionKeyBarActions !== undefined
+          ? { initialFunctionKeyBarActions: functionKeyBarActions }
+          : {})}
       >
         <ToastProvider>{children}</ToastProvider>
       </SettingsProvider>

@@ -3,6 +3,8 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SettingsDialog } from "./SettingsDialog";
 import { renderWithProviders } from "@/test/renderWithProviders";
+import { DEFAULT_FBAR_ACTIONS, MAX_FBAR_ACTIONS } from "@/lib/functionKeyBar";
+import { PANEL_ACTIONS } from "@/lib/panelShortcuts";
 
 /** Диспатчит keydown на документе внутри act (захват идёт через глобальный keydown). */
 function pressKey(init: KeyboardEventInit): void {
@@ -194,5 +196,102 @@ describe("SettingsDialog — вкладка горячих клавиш", () => 
       .getByTestId("settings-shortcut-row-copy")
       .querySelectorAll('[data-testid^="settings-shortcut-remove-copy-"]');
     expect(chips).toHaveLength(1);
+  });
+});
+
+describe("SettingsDialog — вкладка панели хоткеев (F-bar)", () => {
+  async function openFbar(): Promise<ReturnType<typeof userEvent.setup>> {
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
+    await user.click(screen.getByTestId("settings-tab-fbar"));
+    return user;
+  }
+
+  it("показывает переключатель видимости и счётчик действий по умолчанию", async () => {
+    await openFbar();
+    expect(screen.getByTestId("settings-fbar-show")).toHaveTextContent("Показывать панель хоткеев");
+    expect(screen.getByTestId("settings-fbar-show-input")).toBeChecked();
+    expect(screen.getByTestId("settings-fbar-count")).toHaveTextContent(
+      `${DEFAULT_FBAR_ACTIONS.length}`,
+    );
+    expect(screen.getByTestId("settings-fbar-count")).toHaveTextContent(`${MAX_FBAR_ACTIONS}`);
+  });
+
+  it("переключатель видимости выключает F-bar", async () => {
+    const user = await openFbar();
+    await user.click(screen.getByTestId("settings-fbar-show-input"));
+    expect(screen.getByTestId("settings-fbar-show-input")).not.toBeChecked();
+  });
+
+  it("чекбоксы по умолчанию отмечены строго для DEFAULT_FBAR_ACTIONS", async () => {
+    await openFbar();
+    for (const action of PANEL_ACTIONS) {
+      const checkbox = screen.getByTestId(`settings-fbar-toggle-${action}`);
+      if (DEFAULT_FBAR_ACTIONS.includes(action)) {
+        expect(checkbox).toBeChecked();
+      } else {
+        expect(checkbox).not.toBeChecked();
+      }
+    }
+  });
+
+  it("снятие чекбокса убирает действие из набора", async () => {
+    const user = await openFbar();
+    await user.click(screen.getByTestId("settings-fbar-toggle-copy"));
+    expect(screen.getByTestId("settings-fbar-toggle-copy")).not.toBeChecked();
+    expect(screen.getByTestId("settings-fbar-count")).toHaveTextContent(
+      `${DEFAULT_FBAR_ACTIONS.length - 1}`,
+    );
+  });
+
+  it("установка чекбокса добавляет действие в набор", async () => {
+    const user = await openFbar();
+    await user.click(screen.getByTestId("settings-fbar-toggle-refresh"));
+    expect(screen.getByTestId("settings-fbar-toggle-refresh")).toBeChecked();
+    expect(screen.getByTestId("settings-fbar-count")).toHaveTextContent(
+      `${DEFAULT_FBAR_ACTIONS.length + 1}`,
+    );
+  });
+
+  it("нельзя снять последнее оставшееся действие — чекбокс disabled", async () => {
+    const user = await openFbar();
+    // Снимаем все, кроме одного действия (view), оставленного последним.
+    for (const action of DEFAULT_FBAR_ACTIONS) {
+      if (action !== "view") {
+        await user.click(screen.getByTestId(`settings-fbar-toggle-${action}`));
+      }
+    }
+    expect(screen.getByTestId("settings-fbar-toggle-view")).toBeChecked();
+    expect(screen.getByTestId("settings-fbar-toggle-view")).toBeDisabled();
+    expect(screen.getByTestId("settings-fbar-count")).toHaveTextContent("1");
+  });
+
+  it("при достижении лимита MAX_FBAR_ACTIONS невыбранные чекбоксы блокируются", async () => {
+    const user = await openFbar();
+    const remaining = PANEL_ACTIONS.filter((a) => !DEFAULT_FBAR_ACTIONS.includes(a));
+    const toAdd = remaining.slice(0, MAX_FBAR_ACTIONS - DEFAULT_FBAR_ACTIONS.length);
+    for (const action of toAdd) {
+      await user.click(screen.getByTestId(`settings-fbar-toggle-${action}`));
+    }
+    expect(screen.getByTestId("settings-fbar-count")).toHaveTextContent(`${MAX_FBAR_ACTIONS}`);
+    const untouched = remaining.find((a) => !toAdd.includes(a));
+    expect(untouched).toBeDefined();
+    expect(screen.getByTestId(`settings-fbar-toggle-${untouched}`)).toBeDisabled();
+    expect(screen.getByTestId(`settings-fbar-toggle-${untouched}`)).not.toBeChecked();
+  });
+
+  it("сброс возвращает дефолтный набор действий", async () => {
+    const user = await openFbar();
+    await user.click(screen.getByTestId("settings-fbar-toggle-copy"));
+    await user.click(screen.getByTestId("settings-fbar-toggle-refresh"));
+    await user.click(screen.getByTestId("settings-fbar-reset-all"));
+    for (const action of PANEL_ACTIONS) {
+      const checkbox = screen.getByTestId(`settings-fbar-toggle-${action}`);
+      if (DEFAULT_FBAR_ACTIONS.includes(action)) {
+        expect(checkbox).toBeChecked();
+      } else {
+        expect(checkbox).not.toBeChecked();
+      }
+    }
   });
 });

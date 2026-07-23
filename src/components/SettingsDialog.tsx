@@ -1,13 +1,14 @@
 import type { JSX } from "react";
 import { useCallback, useEffect, useState } from "react";
-import type { Locale, MessageKey } from "@/i18n";
+import type { Locale } from "@/i18n";
 import { LOCALES } from "@/i18n";
 import { useSettings } from "@/settings/useSettings";
 import type { ThemePreference } from "@/settings/settingsStore";
 import type { KeyCombo } from "@/lib/keymap";
 import { comboEquals, findComboConflict, formatCombo } from "@/lib/keymap";
 import type { PanelAction } from "@/lib/panelShortcuts";
-import { PANEL_ACTIONS } from "@/lib/panelShortcuts";
+import { ACTION_LABEL_KEY, PANEL_ACTIONS } from "@/lib/panelShortcuts";
+import { MAX_FBAR_ACTIONS, MIN_FBAR_ACTIONS } from "@/lib/functionKeyBar";
 import { ToggleSwitch } from "./ToggleSwitch";
 import { ShortcutCapture } from "./ShortcutCapture";
 import { Select } from "./Select";
@@ -37,46 +38,16 @@ const THEME_LABEL_KEY = {
   dark: "settings.theme.dark",
 } as const;
 
-type SettingsTab = "general" | "appearance" | "shortcuts";
+type SettingsTab = "general" | "appearance" | "shortcuts" | "fbar";
 
-const TABS: readonly SettingsTab[] = ["general", "appearance", "shortcuts"];
+const TABS: readonly SettingsTab[] = ["general", "appearance", "shortcuts", "fbar"];
 
 const TAB_LABEL_KEY = {
   general: "settings.tab.general",
   appearance: "settings.tab.appearance",
   shortcuts: "settings.tab.shortcuts",
+  fbar: "settings.tab.fbar",
 } as const;
-
-/**
- * Ключ локализованной подписи действия панели. Собран из `PANEL_ACTIONS` —
- * типобезопасно (`Record<PanelAction, MessageKey>`), поэтому добавление нового
- * действия без соответствующего ключа перевода поймает typecheck.
- */
-const ACTION_LABEL_KEY: Record<PanelAction, MessageKey> = {
-  view: "settings.shortcuts.action.view",
-  edit: "settings.shortcuts.action.edit",
-  copy: "settings.shortcuts.action.copy",
-  move: "settings.shortcuts.action.move",
-  mkdir: "settings.shortcuts.action.mkdir",
-  delete: "settings.shortcuts.action.delete",
-  trash: "settings.shortcuts.action.trash",
-  rename: "settings.shortcuts.action.rename",
-  up: "settings.shortcuts.action.up",
-  refresh: "settings.shortcuts.action.refresh",
-  properties: "settings.shortcuts.action.properties",
-  search: "settings.shortcuts.action.search",
-  archive: "settings.shortcuts.action.archive",
-  extract: "settings.shortcuts.action.extract",
-  selectAll: "settings.shortcuts.action.selectAll",
-  filter: "settings.shortcuts.action.filter",
-  newTab: "settings.shortcuts.action.newTab",
-  closeTab: "settings.shortcuts.action.closeTab",
-  nextTab: "settings.shortcuts.action.nextTab",
-  multiRename: "settings.shortcuts.action.multiRename",
-  clipCopy: "settings.shortcuts.action.clipCopy",
-  clipCut: "settings.shortcuts.action.clipCut",
-  clipPaste: "settings.shortcuts.action.clipPaste",
-};
 
 /**
  * Диалог настроек: разделы General (язык), Appearance (тема) и Shortcuts
@@ -100,6 +71,11 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
     setActionCombos,
     resetActionKeymap,
     resetKeymap,
+    showFunctionKeyBar,
+    setShowFunctionKeyBar,
+    functionKeyBarActions,
+    toggleFunctionKeyBarAction,
+    resetFunctionKeyBarActions,
   } = useSettings();
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
   // Сообщение о конфликте назначения (одна комбинация — два действия). Живёт до
@@ -331,6 +307,67 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
                     }}
                   >
                     {t("settings.shortcuts.resetAll")}
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {activeTab === "fbar" && (
+              <section className={styles.shortcutsSection}>
+                <div className={styles.toggles}>
+                  <ToggleSwitch
+                    checked={showFunctionKeyBar}
+                    onChange={setShowFunctionKeyBar}
+                    label={t("settings.fbar.show")}
+                    testId="settings-fbar-show"
+                  />
+                </div>
+
+                <p className={styles.fbarCount} data-testid="settings-fbar-count">
+                  {t("settings.fbar.count", {
+                    count: functionKeyBarActions.length,
+                    max: MAX_FBAR_ACTIONS,
+                  })}
+                </p>
+
+                <div className={styles.shortcutList} data-testid="settings-fbar-list">
+                  {PANEL_ACTIONS.map((action) => {
+                    const checked = functionKeyBarActions.includes(action);
+                    // Последнее оставшееся действие снять нельзя (F-bar никогда не
+                    // пуст) — чекбокс становится disabled только в этом случае.
+                    const disableUncheck = checked && functionKeyBarActions.length <= MIN_FBAR_ACTIONS;
+                    // При достижении лимита новые действия добавлять нельзя —
+                    // невыбранные чекбоксы блокируются, уже выбранные остаются
+                    // доступными для снятия.
+                    const disableCheck =
+                      !checked && functionKeyBarActions.length >= MAX_FBAR_ACTIONS;
+                    return (
+                      <label
+                        key={action}
+                        className={styles.fbarRow}
+                        data-testid={`settings-fbar-row-${action}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={disableUncheck || disableCheck}
+                          data-testid={`settings-fbar-toggle-${action}`}
+                          onChange={() => toggleFunctionKeyBarAction(action)}
+                        />
+                        <span>{t(ACTION_LABEL_KEY[action])}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                <div className={styles.shortcutFooter}>
+                  <button
+                    type="button"
+                    className={styles.button}
+                    data-testid="settings-fbar-reset-all"
+                    onClick={() => resetFunctionKeyBarActions()}
+                  >
+                    {t("settings.fbar.resetAll")}
                   </button>
                 </div>
               </section>

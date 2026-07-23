@@ -6,15 +6,19 @@ import type { ViewMode } from "@/lib/viewMode";
 import type { KeyCombo, Keymap } from "@/lib/keymap";
 import { DEFAULT_KEYMAP } from "@/lib/keymap";
 import type { PanelAction } from "@/lib/panelShortcuts";
+import { DEFAULT_FBAR_ACTIONS, toggleFbarAction } from "@/lib/functionKeyBar";
 import { SettingsContext } from "./SettingsContext";
 import type { SettingsContextValue } from "./SettingsContext";
 import type { ThemePreference } from "./settingsStore";
 import {
+  loadFunctionKeyBarActions,
   loadKeymap,
   loadSettings,
   saveFoldersFirst,
+  saveFunctionKeyBarActions,
   saveKeymap,
   saveLocale,
+  saveShowFunctionKeyBar,
   saveShowHidden,
   saveTheme,
   saveViewMode,
@@ -34,6 +38,10 @@ export interface SettingsProviderProps {
   readonly initialFoldersFirst?: boolean;
   /** Переопределение начальной раскладки горячих клавиш (тесты). */
   readonly initialKeymap?: Keymap;
+  /** Переопределение начальной видимости F-bar (тесты). */
+  readonly initialShowFunctionKeyBar?: boolean;
+  /** Переопределение начального списка действий F-bar (тесты). */
+  readonly initialFunctionKeyBarActions?: readonly PanelAction[];
 }
 
 /** Безопасно возвращает `localStorage` (или `undefined` вне браузера). */
@@ -58,6 +66,8 @@ export function SettingsProvider({
   initialShowHidden,
   initialFoldersFirst,
   initialKeymap,
+  initialShowFunctionKeyBar,
+  initialFunctionKeyBarActions,
 }: SettingsProviderProps): JSX.Element {
   const storage = getStorage();
 
@@ -101,6 +111,22 @@ export function SettingsProvider({
       return initialKeymap;
     }
     return loadKeymap(storage);
+  });
+
+  const [showFunctionKeyBar, setShowFunctionKeyBarState] = useState<boolean>(() => {
+    if (initialShowFunctionKeyBar !== undefined) {
+      return initialShowFunctionKeyBar;
+    }
+    return loadSettings(storage, globalThis.navigator?.language).showFunctionKeyBar;
+  });
+
+  const [functionKeyBarActions, setFunctionKeyBarActionsState] = useState<
+    readonly PanelAction[]
+  >(() => {
+    if (initialFunctionKeyBarActions !== undefined) {
+      return initialFunctionKeyBarActions;
+    }
+    return loadFunctionKeyBarActions(storage);
   });
 
   // Применяем тему к корню документа.
@@ -183,6 +209,30 @@ export function SettingsProvider({
     saveKeymap(storage, DEFAULT_KEYMAP);
   }, [storage]);
 
+  const setShowFunctionKeyBar = useCallback(
+    (next: boolean) => {
+      setShowFunctionKeyBarState(next);
+      saveShowFunctionKeyBar(storage, next);
+    },
+    [storage],
+  );
+
+  const toggleFunctionKeyBarAction = useCallback(
+    (action: PanelAction) => {
+      setFunctionKeyBarActionsState((prev) => {
+        const next = toggleFbarAction(prev, action);
+        saveFunctionKeyBarActions(storage, next);
+        return next;
+      });
+    },
+    [storage],
+  );
+
+  const resetFunctionKeyBarActions = useCallback(() => {
+    setFunctionKeyBarActionsState(DEFAULT_FBAR_ACTIONS);
+    saveFunctionKeyBarActions(storage, DEFAULT_FBAR_ACTIONS);
+  }, [storage]);
+
   const t = useCallback(
     (key: MessageKey, params?: TranslateParams) => translate(locale, key, params),
     [locale],
@@ -205,6 +255,11 @@ export function SettingsProvider({
       setActionCombos,
       resetActionKeymap,
       resetKeymap,
+      showFunctionKeyBar,
+      setShowFunctionKeyBar,
+      functionKeyBarActions,
+      toggleFunctionKeyBarAction,
+      resetFunctionKeyBarActions,
     }),
     [
       locale,
@@ -222,6 +277,11 @@ export function SettingsProvider({
       setActionCombos,
       resetActionKeymap,
       resetKeymap,
+      showFunctionKeyBar,
+      setShowFunctionKeyBar,
+      functionKeyBarActions,
+      toggleFunctionKeyBarAction,
+      resetFunctionKeyBarActions,
     ],
   );
 
