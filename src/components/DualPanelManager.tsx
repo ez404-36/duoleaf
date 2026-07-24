@@ -1730,6 +1730,7 @@ export function DualPanelManager({
       {propsState !== null && (
         <PropertiesDialog
           entry={propsState.entry}
+          source={propsState.source}
           path={propsState.path}
           symlinkTarget={propsState.symlinkTarget}
           onApply={async (change) => {

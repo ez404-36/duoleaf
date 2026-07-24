@@ -81,6 +81,8 @@ pub fn run() {
             commands::bookmarks::bookmarks_remove,
             commands::search::search_start,
             commands::search::search_cancel,
+            commands::dir_size::dir_size_start,
+            commands::dir_size::dir_size_cancel,
             commands::archive::archive_create_local,
             commands::archive::archive_extract_local,
             commands::archive::archive_create_remote,

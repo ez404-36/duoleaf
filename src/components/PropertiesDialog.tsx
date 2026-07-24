@@ -1,7 +1,11 @@
 import type { JSX } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { AttrChange } from "@/types/attrs";
+import type { PanelSource } from "@/types/panel";
+import type { DirSizeDoneEvent, DirSizeProgressEvent } from "@/types/dirSize";
+import type { DirSizeHandle, DirSizeHandlers } from "@/services/dirSize";
+import { startDirSize as defaultStartDirSize } from "@/services/dirSize";
 import type { ModeMatrix, Perm, Role } from "@/lib/mode";
 import {
   formatModeOctal,
@@ -13,6 +17,8 @@ import {
   toggleBit,
 } from "@/lib/mode";
 import { formatDateTimeFull } from "@/lib/dateTime";
+import { formatSize } from "@/lib/fileSort";
+import { pluralRu } from "@/lib/pluralRu";
 import { useSettings } from "@/settings/useSettings";
 import styles from "./PropertiesDialog.module.css";
 
@@ -32,9 +38,22 @@ const PERM_LABEL: Record<Perm, string> = {
   execute: "Выполнение",
 };
 
+/** Инъекция зависимостей — для тестируемости без Tauri. */
+export interface PropertiesDialogDeps {
+  readonly startDirSize: (
+    source: PanelSource,
+    path: string,
+    handlers: DirSizeHandlers,
+  ) => Promise<DirSizeHandle>;
+}
+
+const defaultDeps: PropertiesDialogDeps = { startDirSize: defaultStartDirSize };
+
 export interface PropertiesDialogProps {
   /** Запись, чьи свойства редактируются. */
   readonly entry: FileEntry;
+  /** Источник записи (для фонового подсчёта размера директории). */
+  readonly source: PanelSource;
   /** Полный путь (в заголовке). */
   readonly path: string;
   /** Цель симлинка (если запись — симлинк), уже загруженная. */
@@ -43,7 +62,15 @@ export interface PropertiesDialogProps {
   readonly onApply: (change: AttrChange) => Promise<void>;
   /** Закрыть диалог. */
   readonly onClose: () => void;
+  /** Переопределение зависимостей (тесты). */
+  readonly deps?: PropertiesDialogDeps;
 }
+
+/** Состояние фонового подсчёта размера директории. */
+type DirSizeState =
+  | { readonly status: "counting"; readonly bytes: number; readonly entries: number }
+  | { readonly status: "done"; readonly done: DirSizeDoneEvent }
+  | { readonly status: "error"; readonly message: string };
 
 /** Опциональное число из строки; пустая строка → undefined; иначе валидное >=0. */
 function parseOptionalNumber(text: string): number | null | undefined {
@@ -59,10 +86,12 @@ function parseOptionalNumber(text: string): number | null | undefined {
 
 export function PropertiesDialog({
   entry,
+  source,
   path,
   symlinkTarget,
   onApply,
   onClose,
+  deps = defaultDeps,
 }: PropertiesDialogProps): JSX.Element {
   const { locale } = useSettings();
   // mode доступен только если известны права (на Windows-local — null).
@@ -77,6 +106,11 @@ export function PropertiesDialog({
   const [mtime, setMtime] = useState(entry.mtime === null ? "" : String(entry.mtime));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const isDirectory = entry.kind === "directory";
+  const [dirSize, setDirSize] = useState<DirSizeState | null>(() =>
+    isDirectory ? { status: "counting", bytes: 0, entries: 0 } : null,
+  );
+  const dirSizeHandleRef = useRef<DirSizeHandle | null>(null);
 
   const ownershipAvailable = entry.uid !== null || entry.gid !== null;
 
@@ -89,6 +123,51 @@ export function PropertiesDialog({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  // Фоновый подсчёт размера папки: запускается при монтировании для
+  // директорий (не блокирует остальной рендер диалога), отменяется при
+  // размонтировании (закрытие диалога) — как в SearchDialog/handleRef.
+  useEffect(() => {
+    if (!isDirectory) {
+      return;
+    }
+    let cancelled = false;
+
+    const onProgress = (progress: DirSizeProgressEvent): void => {
+      if (!cancelled) {
+        setDirSize({ status: "counting", bytes: progress.bytes, entries: progress.entries });
+      }
+    };
+    const onDone = (done: DirSizeDoneEvent): void => {
+      if (!cancelled) {
+        setDirSize({ status: "done", done });
+      }
+      dirSizeHandleRef.current = null;
+    };
+
+    deps
+      .startDirSize(source, path, { onProgress, onDone })
+      .then((handle) => {
+        if (cancelled) {
+          void handle.cancel();
+        } else {
+          dirSizeHandleRef.current = handle;
+        }
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) {
+          setDirSize({ status: "error", message: e instanceof Error ? e.message : String(e) });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (dirSizeHandleRef.current) {
+        void dirSizeHandleRef.current.cancel();
+        dirSizeHandleRef.current = null;
+      }
+    };
+  }, [isDirectory, deps, source, path]);
 
   const onToggle = (role: Role, perm: Perm): void => {
     const next = toggleBit(matrix, role, perm);
@@ -174,6 +253,13 @@ export function PropertiesDialog({
         {error !== null && (
           <div className={styles.error} role="alert">
             {error}
+          </div>
+        )}
+
+        {isDirectory && (
+          <div className={styles.section}>
+            <p className={styles.sectionTitle}>Размер</p>
+            <DirSizeDisplay state={dirSize} />
           </div>
         )}
 
@@ -321,5 +407,64 @@ function RoleRow({ role, matrix, onToggle }: RoleRowProps): JSX.Element {
         </span>
       ))}
     </>
+  );
+}
+
+interface DirSizeDisplayProps {
+  readonly state: DirSizeState | null;
+}
+
+/**
+ * Отображение фонового подсчёта размера папки: спиннер-лоадер + счётчик
+ * объектов пока идёт подсчёт (`PROGRESS_STEP` промежуточных обновлений от
+ * backend), итоговый размер по завершении, ошибка запуска — предупреждением.
+ * Ошибки листинга отдельных поддиректорий (`done.errors`, напр. Permission
+ * denied) не считаются крахом — показываются припиской к итогу.
+ */
+function DirSizeDisplay({ state }: DirSizeDisplayProps): JSX.Element | null {
+  if (state === null) {
+    return null;
+  }
+  if (state.status === "error") {
+    return (
+      <p className={styles.degraded} data-testid="dir-size-error">
+        Не удалось посчитать размер: {state.message}
+      </p>
+    );
+  }
+  if (state.status === "counting") {
+    return (
+      <div className={styles.dirSizeRow} data-testid="dir-size-counting">
+        <span
+          className={styles.spinner}
+          role="img"
+          aria-label="Подсчёт размера…"
+          data-testid="dir-size-spinner"
+        />
+        <span className={styles.readonlyValue}>
+          Подсчитывается… {formatSize(state.bytes, false)}, {state.entries}{" "}
+          {pluralRu(state.entries, { one: "объект", few: "объекта", many: "объектов" })}
+        </span>
+      </div>
+    );
+  }
+  const { done } = state;
+  return (
+    <div data-testid="dir-size-done">
+      <span className={styles.readonlyValue}>
+        {formatSize(done.bytes, false)}, {done.entries}{" "}
+        {pluralRu(done.entries, { one: "объект", few: "объекта", many: "объектов" })}
+      </span>
+      {done.errors.length > 0 && (
+        <p className={styles.degraded} data-testid="dir-size-errors">
+          Не удалось прочитать {done.errors.length}{" "}
+          {pluralRu(done.errors.length, {
+            one: "директорию",
+            few: "директории",
+            many: "директорий",
+          })}
+        </p>
+      )}
+    </div>
   );
 }

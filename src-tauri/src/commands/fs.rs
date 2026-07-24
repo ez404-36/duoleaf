@@ -28,6 +28,9 @@ pub struct AppState {
     pub transfers: Mutex<std::collections::HashMap<String, CancellationToken>>,
     /// Активные поиски с их токенами отмены (по id операции).
     pub searches: Mutex<std::collections::HashMap<String, CancellationToken>>,
+    /// Активные фоновые подсчёты размера директории с их токенами отмены (по
+    /// id операции) — диалог свойств, аналогично `searches`.
+    pub dir_sizes: Mutex<std::collections::HashMap<String, CancellationToken>>,
 }
 
 impl AppState {
@@ -41,6 +44,7 @@ impl AppState {
             manager: Arc::new(manager),
             transfers: Mutex::new(std::collections::HashMap::new()),
             searches: Mutex::new(std::collections::HashMap::new()),
+            dir_sizes: Mutex::new(std::collections::HashMap::new()),
         })
     }
 }
