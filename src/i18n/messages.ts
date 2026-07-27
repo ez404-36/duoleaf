@@ -78,6 +78,7 @@ export const ru = {
   "settings.shortcuts.action.clipCopy": "Копировать в буфер",
   "settings.shortcuts.action.clipCut": "Вырезать в буфер",
   "settings.shortcuts.action.clipPaste": "Вставить из буфера",
+  "settings.shortcuts.action.hotlist": "Быстрый доступ к путям",
 
   // Настройки — панель хоткеев (F-bar, таб «Панель хоткеев»)
   "settings.fbar.show": "Показывать панель хоткеев",
@@ -141,6 +142,8 @@ export const ru = {
   "contextMenu.deletePermanently": "Удалить безвозвратно",
   "contextMenu.properties": "Свойства",
   "contextMenu.multiRename": "Групповое переименование",
+  "contextMenu.bookmarkAdd": "Добавить в закладки",
+  "contextMenu.bookmarkRemove": "Удалить из закладок",
 
   // Переименование
   "rename.prompt": "Новое имя для «{name}»",
@@ -226,6 +229,19 @@ export const ru = {
   "bookmarks.addDuplicate": "Путь уже есть в закладках: «{name}»",
   "bookmarks.remove": "Удалить закладку {name}",
   "bookmarks.open": "Открыть {path}",
+
+  // Directory Hotlist (быстрый доступ к путям, Ctrl+D)
+  "hotlist.title": "Быстрый доступ к путям",
+  "hotlist.filter.placeholder": "Фильтр по имени/пути",
+  "hotlist.section.bookmarks": "Закладки",
+  "hotlist.section.history": "История",
+  "hotlist.empty.bookmarks": "Закладок нет",
+  "hotlist.empty.history": "История пуста",
+  "hotlist.close": "Закрыть",
+  "hotlist.filter.host": "Хост",
+  "hotlist.filter.hostAll": "Все хосты",
+  "hotlist.filter.disk": "Диск",
+  "hotlist.filter.diskAll": "Все диски",
 
   // Поиск
   "search.title": "Поиск в {root}",
@@ -358,6 +374,7 @@ export const en: Record<MessageKey, string> = {
   "settings.shortcuts.action.clipCopy": "Copy to clipboard",
   "settings.shortcuts.action.clipCut": "Cut to clipboard",
   "settings.shortcuts.action.clipPaste": "Paste from clipboard",
+  "settings.shortcuts.action.hotlist": "Directory hotlist",
 
   // Settings — function key bar (F-bar tab)
   "settings.fbar.show": "Show function key bar",
@@ -413,6 +430,8 @@ export const en: Record<MessageKey, string> = {
   "contextMenu.deletePermanently": "Delete permanently",
   "contextMenu.properties": "Properties",
   "contextMenu.multiRename": "Multi-rename",
+  "contextMenu.bookmarkAdd": "Add to bookmarks",
+  "contextMenu.bookmarkRemove": "Remove from bookmarks",
 
   "rename.prompt": "New name for “{name}”",
 
@@ -489,6 +508,18 @@ export const en: Record<MessageKey, string> = {
   "bookmarks.addDuplicate": "Path is already bookmarked: “{name}”",
   "bookmarks.remove": "Remove bookmark {name}",
   "bookmarks.open": "Open {path}",
+
+  "hotlist.title": "Directory hotlist",
+  "hotlist.filter.placeholder": "Filter by name/path",
+  "hotlist.section.bookmarks": "Bookmarks",
+  "hotlist.section.history": "History",
+  "hotlist.empty.bookmarks": "No bookmarks",
+  "hotlist.empty.history": "History is empty",
+  "hotlist.close": "Close",
+  "hotlist.filter.host": "Host",
+  "hotlist.filter.hostAll": "All hosts",
+  "hotlist.filter.disk": "Disk",
+  "hotlist.filter.diskAll": "All disks",
 
   "search.title": "Search in {root}",
   "search.pattern": "Pattern (e.g. *.rs or part of a name)",

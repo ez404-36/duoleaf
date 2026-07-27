@@ -627,12 +627,124 @@ describe("usePanel", () => {
     });
   });
 
+  describe("onNavigate (история посещённых путей, Directory Hotlist)", () => {
+    it("вызывается на navigateTo с (source, path)", async () => {
+      const load = makeLoader({ "/home": [file("a")], "/srv": [file("s")] });
+      const onNavigate = vi.fn();
+      const { result } = renderHook(() => usePanel(local, "/home", load, undefined, undefined, onNavigate));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+
+      await act(async () => {
+        await result.current.navigateTo("/srv");
+      });
+      expect(onNavigate).toHaveBeenCalledWith(local, "/srv");
+    });
+
+    it("вызывается на navigateInto/navigateUp", async () => {
+      const load = makeLoader({
+        "/home": [file("sub", "directory")],
+        "/home/sub": [file("inner")],
+      });
+      const onNavigate = vi.fn();
+      const { result } = renderHook(() => usePanel(local, "/home", load, undefined, undefined, onNavigate));
+      await waitFor(() => expect(result.current.entries).toHaveLength(1));
+
+      await act(async () => {
+        await result.current.navigateInto(file("sub", "directory"));
+      });
+      expect(onNavigate).toHaveBeenLastCalledWith(local, "/home/sub");
+
+      await act(async () => {
+        await result.current.navigateUp();
+      });
+      expect(onNavigate).toHaveBeenLastCalledWith(local, "/home");
+    });
+
+    it("вызывается на navigateFresh", async () => {
+      const load = makeLoader({ "/home": [file("a")], "/srv": [file("s")] });
+      const onNavigate = vi.fn();
+      const { result } = renderHook(() => usePanel(local, "/home", load, undefined, undefined, onNavigate));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+
+      await act(async () => {
+        await result.current.navigateFresh("/srv");
+      });
+      expect(onNavigate).toHaveBeenCalledWith(local, "/srv");
+    });
+
+    it("вызывается на navigateBack/navigateForward", async () => {
+      const load = makeLoader({
+        "/home": [file("sub", "directory")],
+        "/home/sub": [file("inner")],
+      });
+      const onNavigate = vi.fn();
+      const { result } = renderHook(() => usePanel(local, "/home", load, undefined, undefined, onNavigate));
+      await waitFor(() => expect(result.current.entries).toHaveLength(1));
+      await act(async () => {
+        await result.current.navigateInto(file("sub", "directory"));
+      });
+      onNavigate.mockClear();
+
+      await act(async () => {
+        await result.current.navigateBack();
+      });
+      expect(onNavigate).toHaveBeenCalledWith(local, "/home");
+
+      await act(async () => {
+        await result.current.navigateForward();
+      });
+      expect(onNavigate).toHaveBeenCalledWith(local, "/home/sub");
+    });
+
+    it("НЕ вызывается на начальную загрузку (смену source/маунт)", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const onNavigate = vi.fn();
+      const { result } = renderHook(() => usePanel(local, "/home", load, undefined, undefined, onNavigate));
+      await waitFor(() => expect(result.current.entries).toHaveLength(1));
+      expect(onNavigate).not.toHaveBeenCalled();
+    });
+
+    it("НЕ вызывается при неудачной навигации (ошибка загрузки)", async () => {
+      const load: LoadDir = vi.fn((_source: PanelSource, path: string) =>
+        path === "/broken"
+          ? Promise.reject(new Error("нет доступа"))
+          : Promise.resolve([file("a")]),
+      );
+      const onNavigate = vi.fn();
+      const { result } = renderHook(() => usePanel(local, "/home", load, undefined, undefined, onNavigate));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+
+      await act(async () => {
+        await result.current.navigateTo("/broken");
+      });
+      expect(result.current.error).toBe("нет доступа");
+      expect(onNavigate).not.toHaveBeenCalled();
+    });
+
+    it("navigateTo в тот же путь — no-op, onNavigate не вызывается", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const onNavigate = vi.fn();
+      const { result } = renderHook(() => usePanel(local, "/home", load, undefined, undefined, onNavigate));
+      await waitFor(() => expect(result.current.path).toBe("/home"));
+
+      await act(async () => {
+        await result.current.navigateTo("/home");
+      });
+      expect(onNavigate).not.toHaveBeenCalled();
+    });
+  });
+
   describe("resolveInitialPath (remote home directory при смене source)", () => {
     it("без resolveInitialPath использует фиксированный initialPath (прежнее поведение)", async () => {
+      // Regression: `path` инициализируется синхронно через useState(initialPath),
+      // поэтому `waitFor(() => path === initialPath)` истинно уже на первом
+      // рендере — ДО того, как асинхронный loadDir() успел разрешиться. Ждать
+      // нужно именно завершения загрузки (entries), иначе следующая проверка
+      // гоняется с промисом loadPath и тест флакует (падает ~intermittently).
       const load = makeLoader({ "/home/egor": [file("a")] });
       const { result } = renderHook(() => usePanel(local, "/home/egor", load));
-      await waitFor(() => expect(result.current.path).toBe("/home/egor"));
-      expect(result.current.entries).toHaveLength(1);
+      await waitFor(() => expect(result.current.entries).toHaveLength(1));
+      expect(result.current.path).toBe("/home/egor");
     });
 
     it("с resolveInitialPath грузит путь, который он вернул, а не initialPath", async () => {

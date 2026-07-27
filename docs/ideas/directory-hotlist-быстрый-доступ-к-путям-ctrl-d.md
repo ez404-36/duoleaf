@@ -6,13 +6,16 @@ tags:
   - ux
   - total-commander
   - frontend
-status: draft
+status: done
 priority: high
 linkedDialogIds: []
 createdBy: dev-user
 createdAt: "2026-07-20T09:13:59.987Z"
-updatedAt: "2026-07-20T12:15:50.788Z"
+updatedAt: "2026-07-26T00:00:00.000Z"
 ---
+
+> **Реализовано.** План: [`docs/plans/directory-hotlist.md`](../plans/directory-hotlist.md).
+> Ctrl+1..9 и подключение `BookmarksBar` к UI сознательно оставлены вне объёма (см. план).
 
 ## Проблема
 

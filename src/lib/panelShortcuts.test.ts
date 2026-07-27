@@ -98,6 +98,17 @@ describe("actionForEvent", () => {
     expect(act("v", true, false, true)).toBeNull();
   });
 
+  it("Ctrl+D → hotlist (быстрый доступ к путям)", () => {
+    expect(act("d", false, false, true)).toBe("hotlist");
+    expect(act("D", false, false, true)).toBe("hotlist");
+    // Без Ctrl — не привязано.
+    expect(act("d", false, false, false)).toBeNull();
+    // Ctrl+Alt+D — Alt-ветка, не hotlist.
+    expect(act("d", true, false, true)).toBeNull();
+    // Не конфликтует с другими Ctrl-действиями.
+    expect(act("a", false, false, true)).toBe("selectAll");
+  });
+
   it("Alt+F7 → search, F7 без Alt → mkdir", () => {
     expect(act("F7", true)).toBe("search");
     expect(act("F7", false)).toBe("mkdir");

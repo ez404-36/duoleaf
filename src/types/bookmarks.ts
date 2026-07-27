@@ -33,6 +33,31 @@ export function sourceOfBookmark(bookmark: Bookmark): PanelSource {
   return { kind: "local" };
 }
 
+/** Источник панели, соответствующий цели закладки (для навигации). */
+export function sourceOfTarget(target: BookmarkTarget): PanelSource {
+  return target.kind === "remote" ? { kind: "remote", alias: target.alias } : { kind: "local" };
+}
+
+/** Совпадает ли цель закладки `bookmark` с `target` (kind + alias + path). */
+export function bookmarkMatchesTarget(bookmark: Bookmark, target: BookmarkTarget): boolean {
+  if (target.kind === "local") {
+    return bookmark.kind === "local" && bookmark.path === target.path;
+  }
+  return bookmark.kind === "remote" && bookmark.alias === target.alias && bookmark.path === target.path;
+}
+
+/**
+ * Ищет существующую закладку для `target` в списке `bookmarks` (или
+ * `undefined`, если её нет) — используется контекстным меню записи, чтобы
+ * решить, показывать «Добавить в закладки» или «Удалить из закладок».
+ */
+export function findBookmarkForTarget(
+  bookmarks: readonly Bookmark[],
+  target: BookmarkTarget,
+): Bookmark | undefined {
+  return bookmarks.find((b) => bookmarkMatchesTarget(b, target));
+}
+
 /** Type guard для {@link Bookmark}, приходящего с backend. */
 export function isBookmark(value: unknown): value is Bookmark {
   if (typeof value !== "object" || value === null) {

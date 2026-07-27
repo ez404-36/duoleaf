@@ -56,6 +56,20 @@ describe("DEFAULT_KEYMAP", () => {
     expect(DEFAULT_KEYMAP.selectAll[0]?.key).toBe("a");
     expect(DEFAULT_KEYMAP.clipCopy[0]?.key).toBe("c");
   });
+
+  it("hotlist назначен на Ctrl+D", () => {
+    expect(DEFAULT_KEYMAP.hotlist).toEqual([
+      { key: "d", alt: false, shift: false, ctrl: true },
+    ]);
+  });
+
+  it("ни одна дефолтная комбинация не назначена двум действиям (нет внутренних конфликтов)", () => {
+    for (const action of PANEL_ACTIONS) {
+      for (const c of DEFAULT_KEYMAP[action]) {
+        expect(findComboConflict(DEFAULT_KEYMAP, c, action)).toBeNull();
+      }
+    }
+  });
 });
 
 describe("comboEquals", () => {

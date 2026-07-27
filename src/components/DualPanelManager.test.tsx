@@ -1200,6 +1200,156 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     await user.click(await screen.findByTestId("context-menu-multiRename"));
     expect(await screen.findByTestId("multi-rename-dialog")).toBeInTheDocument();
   });
+
+  it("ПКМ по файлу НЕ показывает пункт закладок (только для директорий)", async () => {
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await screen.findByTestId("context-menu");
+    expect(screen.queryByTestId("context-menu-bookmarkAdd")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("context-menu-bookmarkRemove")).not.toBeInTheDocument();
+  });
+
+  it("ПКМ по директории без существующей закладки показывает «Добавить в закладки»", async () => {
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-dir")[0]!);
+    expect(await screen.findByTestId("context-menu-bookmarkAdd")).toHaveTextContent(
+      "Добавить в закладки",
+    );
+    expect(screen.queryByTestId("context-menu-bookmarkRemove")).not.toBeInTheDocument();
+  });
+
+  it("клик по «Добавить в закладки» вызывает bookmarks_add с целью директории", async () => {
+    const user = userEvent.setup();
+    vi.mocked(invoke).mockImplementation((cmd: string) => {
+      if (cmd === "bookmarks_list") {
+        return Promise.resolve([]);
+      }
+      if (cmd === "bookmarks_add") {
+        return Promise.resolve("new-id");
+      }
+      return Promise.resolve(undefined);
+    });
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-dir")[0]!);
+    await user.click(await screen.findByTestId("context-menu-bookmarkAdd"));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("bookmarks_add", {
+        target: { kind: "local", path: "/home/dir" },
+        name: null,
+      }),
+    );
+  });
+
+  it("ПКМ по директории с уже существующей закладкой показывает «Удалить из закладок»", async () => {
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "bookmarks_list"
+          ? [{ id: "1", name: "dir", kind: "local", path: "/home/dir" }]
+          : undefined,
+      ),
+    );
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-dir")[0]!);
+    expect(await screen.findByTestId("context-menu-bookmarkRemove")).toHaveTextContent(
+      "Удалить из закладок",
+    );
+    expect(screen.queryByTestId("context-menu-bookmarkAdd")).not.toBeInTheDocument();
+  });
+
+  it("клик по «Удалить из закладок» вызывает bookmarks_remove с id существующей закладки", async () => {
+    const user = userEvent.setup();
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "bookmarks_list"
+          ? [{ id: "1", name: "dir", kind: "local", path: "/home/dir" }]
+          : cmd === "bookmarks_remove"
+            ? true
+            : undefined,
+      ),
+    );
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-dir")[0]!);
+    await user.click(await screen.findByTestId("context-menu-bookmarkRemove"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("bookmarks_remove", { id: "1" }));
+  });
+
+  it("после добавления повторное ПКМ по той же директории показывает «Удалить из закладок» (кэш обновился)", async () => {
+    const user = userEvent.setup();
+    // Мок, отслеживающий состояние (как реальный backend): bookmarks_add
+    // добавляет запись, которую следующий bookmarks_list уже видит.
+    let stored: Array<{ id: string; name: string; kind: string; path: string }> = [];
+    vi.mocked(invoke).mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "bookmarks_list") {
+        return Promise.resolve(stored);
+      }
+      if (cmd === "bookmarks_add") {
+        const target = (args as { target: { kind: string; path: string } }).target;
+        const id = "new-id";
+        stored = [...stored, { id, name: "dir", kind: target.kind, path: target.path }];
+        return Promise.resolve(id);
+      }
+      return Promise.resolve(undefined);
+    });
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-dir")[0]!);
+    await user.click(await screen.findByTestId("context-menu-bookmarkAdd"));
+    await waitFor(() => expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument());
+
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-dir")[0]!);
+    expect(await screen.findByTestId("context-menu-bookmarkRemove")).toBeInTheDocument();
+  });
+
+  it("remote-панель строит цель закладки с alias активного источника", async () => {
+    vi.mocked(invoke).mockImplementation((cmd: string) => {
+      if (cmd === "ssh_list_hosts") {
+        return Promise.resolve([
+          { alias: "web", hostname: "10.0.0.1", user: null, port: 22, identityFile: null },
+        ]);
+      }
+      if (cmd === "bookmarks_list") {
+        return Promise.resolve([]);
+      }
+      if (cmd === "bookmarks_add") {
+        return Promise.resolve("new-id");
+      }
+      return Promise.resolve(undefined);
+    });
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      connect: vi.fn(() =>
+        Promise.resolve({ connected: true, hostKeyDecision: null, needsPassword: false }),
+      ),
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote"
+            ? [file("dir", "directory")]
+            : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    // Обе панели показывают "dir" (левая переключилась на remote, правая
+    // осталась local с тем же дефолтным листингом) — берём левую (индекс 0).
+    await waitFor(() => expect(screen.getAllByTestId("panel-row-dir")).toHaveLength(2));
+    const dirRow = screen.getAllByTestId("panel-row-dir")[0]!;
+    fireEvent.contextMenu(dirRow);
+    await user.click(await screen.findByTestId("context-menu-bookmarkAdd"));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("bookmarks_add", {
+        target: { kind: "remote", alias: "web", path: "/home/dir" },
+        name: null,
+      }),
+    );
+  });
 });
 
 describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-подключение", () => {
@@ -2278,5 +2428,172 @@ describe("DualPanelManager — навигация стрелками в режи
     fireEvent.keyDown(window, { key: "ArrowRight" });
     expect(rowA.className).toMatch(/cursorRow/);
     expect(screen.getAllByTestId("panel-row-dir")[0]!.className).not.toMatch(/cursorRow/);
+  });
+});
+
+describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
+  // HotlistDialog использует дефолтные зависимости (services/bookmarks,
+  // services/history → invoke("bookmarks_list"/"history_list")), не
+  // пробрасываемые через DualPanelDeps — мокаем Tauri IPC напрямую (как и
+  // хост-селектор в других тестах этого файла).
+  beforeEach(() => {
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "ssh_list_hosts"
+          ? [{ alias: "web", hostname: "10.0.0.1", user: null, port: 22, identityFile: null }]
+          : cmd === "bookmarks_list" || cmd === "history_list"
+            ? []
+            : undefined,
+      ),
+    );
+  });
+
+  it("Ctrl+D открывает HotlistDialog", async () => {
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    expect(await screen.findByTestId("hotlist-dialog")).toBeInTheDocument();
+  });
+
+  it("кнопка F-bar hotlist открывает HotlistDialog", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    render(
+      <DualPanelManager deps={deps} initialPath="/home" />,
+      { functionKeyBarActions: ["hotlist"] },
+    );
+    await screen.findAllByTestId("panel-row-a.txt");
+    await user.click(screen.getByTestId("fkey-hotlist"));
+    expect(await screen.findByTestId("hotlist-dialog")).toBeInTheDocument();
+  });
+
+  it("открытие local-записи навигирует активную панель и закрывает диалог", async () => {
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "bookmarks_list"
+          ? [{ id: "1", name: "srv", kind: "local", path: "/srv" }]
+          : cmd === "history_list"
+            ? []
+            : undefined,
+      ),
+    );
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      loadDir: vi.fn((_source: PanelSource, path: string) =>
+        Promise.resolve(path === "/srv" ? [file("srv-file")] : [file("a.txt"), file("dir", "directory")]),
+      ),
+    });
+    await renderReady(deps);
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    await user.click(await screen.findByTestId("hotlist-bookmark-1"));
+    await waitFor(() => expect(deps.loadDir).toHaveBeenCalledWith({ kind: "local" }, "/srv"));
+    expect(screen.queryByTestId("hotlist-dialog")).not.toBeInTheDocument();
+  });
+
+  it("открытие remote-цели с другим alias запускает TOFU-флоу подключения", async () => {
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "bookmarks_list"
+          ? [{ id: "2", name: "prod", kind: "remote", path: "/srv/app", alias: "web" }]
+          : cmd === "history_list"
+            ? []
+            : undefined,
+      ),
+    );
+    const user = userEvent.setup();
+    const connect = vi.fn(() =>
+      Promise.resolve({ connected: true, hostKeyDecision: null, needsPassword: false }),
+    );
+    const deps = makeDeps({
+      connect,
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    await renderReady(deps);
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    await user.click(await screen.findByTestId("hotlist-bookmark-2"));
+    expect(connect).toHaveBeenCalledWith("web", false);
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/srv/app"),
+    );
+    expect(screen.queryByTestId("hotlist-dialog")).not.toBeInTheDocument();
+  });
+
+  it("открытие remote-цели, требующей TOFU-подтверждения, показывает HostKeyPrompt перед переходом", async () => {
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "bookmarks_list"
+          ? [{ id: "2", name: "prod", kind: "remote", path: "/srv/app", alias: "web" }]
+          : cmd === "history_list"
+            ? []
+            : undefined,
+      ),
+    );
+    const user = userEvent.setup();
+    const connect = vi.fn((_alias: string, trustUnknown: boolean) =>
+      Promise.resolve(
+        trustUnknown
+          ? { connected: true, hostKeyDecision: null, needsPassword: false }
+          : {
+              connected: false,
+              hostKeyDecision: { decision: "unknown" as const, fingerprint: "SHA256:abc" },
+              needsPassword: false,
+            },
+      ),
+    );
+    const deps = makeDeps({
+      connect,
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    await renderReady(deps);
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    await user.click(await screen.findByTestId("hotlist-bookmark-2"));
+    expect(await screen.findByTestId("host-key-prompt")).toBeInTheDocument();
+    await user.click(screen.getByText("Доверять и подключиться"));
+    expect(connect).toHaveBeenCalledWith("web", true);
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/srv/app"),
+    );
+  });
+
+  it("открытие цели того же источника, что активная панель — просто навигация, без connect", async () => {
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "bookmarks_list"
+          ? [{ id: "1", name: "srv", kind: "local", path: "/srv" }]
+          : cmd === "history_list"
+            ? []
+            : undefined,
+      ),
+    );
+    const user = userEvent.setup();
+    const connect = vi.fn();
+    const deps = makeDeps({
+      connect,
+      loadDir: vi.fn((_source: PanelSource, path: string) =>
+        Promise.resolve(path === "/srv" ? [file("srv-file")] : [file("a.txt"), file("dir", "directory")]),
+      ),
+    });
+    await renderReady(deps);
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    await user.click(await screen.findByTestId("hotlist-bookmark-1"));
+    await waitFor(() => expect(deps.loadDir).toHaveBeenCalledWith({ kind: "local" }, "/srv"));
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it("Escape закрывает HotlistDialog", async () => {
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    await screen.findByTestId("hotlist-dialog");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("hotlist-dialog")).not.toBeInTheDocument();
   });
 });
