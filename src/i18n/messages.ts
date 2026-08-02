@@ -141,6 +141,8 @@ export const ru = {
   "contextMenu.deletePermanently": "Удалить безвозвратно",
   "contextMenu.properties": "Свойства",
   "contextMenu.multiRename": "Групповое переименование",
+  "contextMenu.copyPath": "Копировать полный путь",
+  "contextMenu.pathCopied": "Путь скопирован в буфер обмена",
 
   // Переименование
   "rename.prompt": "Новое имя для «{name}»",
@@ -454,6 +456,8 @@ export const en: Record<MessageKey, string> = {
   "contextMenu.deletePermanently": "Delete permanently",
   "contextMenu.properties": "Properties",
   "contextMenu.multiRename": "Multi-rename",
+  "contextMenu.copyPath": "Copy full path",
+  "contextMenu.pathCopied": "Path copied to clipboard",
 
   "rename.prompt": "New name for “{name}”",
 

@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import { makeDefaultPanelDeps } from "./defaultPanelDeps";
 
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
+  writeText: vi.fn(() => Promise.resolve()),
+}));
+
 const invokeMock = vi.mocked(invoke);
+const writeTextMock = vi.mocked(writeText);
 const local: PanelSource = { kind: "local" };
 
 function file(name: string, kind: FileEntry["kind"] = "file"): FileEntry {
@@ -23,6 +29,7 @@ function file(name: string, kind: FileEntry["kind"] = "file"): FileEntry {
 
 beforeEach(() => {
   invokeMock.mockReset();
+  writeTextMock.mockReset();
 });
 
 describe("makeDefaultPanelDeps", () => {
@@ -224,4 +231,11 @@ describe("makeDefaultPanelDeps", () => {
     expect(invokeMock).toHaveBeenCalledWith("fs_remote_home_dir", { alias: "eist_cruiser" });
   });
 
+  it("copyToClipboard делегирует в системный буфер обмена (writeText)", async () => {
+    writeTextMock.mockResolvedValueOnce(undefined);
+    const deps = makeDefaultPanelDeps();
+    expect(deps.copyToClipboard).toBeDefined();
+    await deps.copyToClipboard!("/home/egor/a.txt");
+    expect(writeTextMock).toHaveBeenCalledWith("/home/egor/a.txt");
+  });
 });

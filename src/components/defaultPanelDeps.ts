@@ -9,6 +9,7 @@ import type { PanelSource } from "@/types/panel";
 import type { DualPanelDeps } from "./DualPanelManager";
 import * as fs from "@/services/fs";
 import * as sshInventory from "@/services/sshInventory";
+import { copyTextToClipboard } from "@/services/clipboard";
 import { joinPath } from "@/lib/fsPath";
 
 /**
@@ -84,5 +85,6 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
     connect: (alias, trustUnknown) => sshInventory.connect(alias, trustUnknown),
     setPassword: (alias, password) => sshInventory.setPassword(alias, password),
     remoteHomeDir: (alias) => fs.remoteHomeDir(alias),
+    copyToClipboard: (text) => copyTextToClipboard(text),
   };
 }

@@ -860,9 +860,18 @@
   `FunctionKeyBar`), hover-подсветка подавляется (`:hover:not(:disabled)`).
   Пункты `rename`/`trash`/`delete` дизейблятся по правам ФС (см. запись
   «Гейтинг по правам на запись» ниже); `properties`/буфер обмена/
-  `multiRename` — нет. Строится через `contextMenuItems` в
+  `copyPath`/`multiRename` — нет. Строится через `contextMenuItems` в
   `FilePanel`, привязанные к стороне панели в `DualPanelManager`
   (`contextMenuItemsFor(side)`).
+- **«Копировать полный путь» (`copyPath`):** копирует `joinPath(panel.path,
+  entry.name)` в **системный** буфер обмена через `deps.copyToClipboard`
+  (`@tauri-apps/plugin-clipboard-manager`, обёртка —
+  `services/clipboard.copyTextToClipboard`) — не путать с внутренним буфером
+  copy/cut/paste записей (`DualPanelManager` state `clipboard`). Пункт
+  отображается только если `deps.copyToClipboard` задан (в DI-тестах без этой
+  зависимости пункт отсутствует). Успех — success-toast
+  (`contextMenu.pathCopied`), ошибка — `reportError` (тот же канал, что у
+  файловых операций).
 
 ### Гейтинг по правам на запись (canModify / DirWriteCheck)
 

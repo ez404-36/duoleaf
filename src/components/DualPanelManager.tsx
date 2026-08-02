@@ -126,6 +126,13 @@ export interface DualPanelDeps {
   /** Читает цель симлинка. */
   readonly readLink: (source: PanelSource, path: string) => Promise<string>;
   /**
+   * Копирует текст в системный буфер обмена (пункт контекстного меню
+   * «Копировать полный путь»). Необязателен: если не задан, пункт меню не
+   * отображается (DI-тестам, которым не важна эта функция, не нужно её
+   * подделывать).
+   */
+  readonly copyToClipboard?: (text: string) => Promise<void>;
+  /**
    * Метаданные одной записи (lstat, без следования по симлинку) — нужно для
    * диалога свойств, открытого без уже готового `FileEntry` из листинга
    * панели (напр. по результату поиска в {@link SearchDialog}).
@@ -1127,6 +1134,21 @@ export function DualPanelManager({
   // пункт контекстного меню «Копировать полный путь». Ошибка записи в буфер
   // (напр. нет разрешения ОС) репортится тем же каналом, что и файловые
   // операции; успех показывает success-toast (см. editor.saved).
+  const copyPathFor = useCallback(
+    async (panel: PanelController, entry: FileEntry) => {
+      if (deps.copyToClipboard === undefined) {
+        return;
+      }
+      const path = joinPath(panel.path, entry.name);
+      try {
+        await deps.copyToClipboard(path);
+        notify(t("contextMenu.pathCopied"), "success");
+      } catch (e) {
+        reportError(e);
+      }
+    },
+    [deps, notify, reportError, t],
+  );
 
   const runProperties = useCallback(async () => {
     const entries = targetsOf();
@@ -1541,6 +1563,17 @@ export function DualPanelManager({
             label: t("contextMenu.properties"),
             onSelect: () => void openPropertiesFor(panelOf(side), entry),
           },
+          // Доступна только если DI предоставляет доступ к системному буферу
+          // обмена (см. `DualPanelDeps.copyToClipboard`).
+          ...(deps.copyToClipboard !== undefined
+            ? [
+                {
+                  key: "copyPath",
+                  label: t("contextMenu.copyPath"),
+                  onSelect: () => void copyPathFor(panelOf(side), entry),
+                },
+              ]
+            : []),
           {
             key: "multiRename",
             label: t("contextMenu.multiRename"),
@@ -1562,6 +1595,7 @@ export function DualPanelManager({
       trashIn,
       deleteIn,
       openPropertiesFor,
+      copyPathFor,
       openMultiRenameFor,
       targetsOfPanel,
       panelOf,

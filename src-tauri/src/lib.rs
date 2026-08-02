@@ -35,6 +35,7 @@ pub fn run() {
     }
 
     builder
+        .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             app_version_command,
             commands::ssh::ssh_list_hosts,

@@ -1201,6 +1201,54 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     await user.click(await screen.findByTestId("context-menu-multiRename"));
     expect(await screen.findByTestId("multi-rename-dialog")).toBeInTheDocument();
   });
+
+  it("без deps.copyToClipboard пункт «Копировать полный путь» не отображается", async () => {
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await screen.findByTestId("context-menu");
+    expect(screen.queryByTestId("context-menu-copyPath")).not.toBeInTheDocument();
+  });
+
+  it("пункт «Копировать полный путь» копирует полный путь записи и показывает success-toast", async () => {
+    const user = userEvent.setup();
+    const copyToClipboard = vi.fn(() => Promise.resolve());
+    const notify = vi.fn();
+    const deps = makeDeps({ copyToClipboard });
+    render(
+      <DualPanelManager deps={deps} initialPath="/home" notify={notify} />,
+    );
+    await screen.findAllByTestId("panel-row-a.txt");
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.click(await screen.findByTestId("context-menu-copyPath"));
+    expect(copyToClipboard).toHaveBeenCalledWith("/home/a.txt");
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith("Путь скопирован в буфер обмена", "success"),
+    );
+  });
+
+  it("ошибка deps.copyToClipboard репортится через onError", async () => {
+    const user = userEvent.setup();
+    const copyToClipboard = vi.fn(() => Promise.reject(new Error("буфер обмена недоступен")));
+    const onError = vi.fn();
+    const deps = makeDeps({ copyToClipboard });
+    render(<DualPanelManager deps={deps} initialPath="/home" onError={onError} />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.click(await screen.findByTestId("context-menu-copyPath"));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith("буфер обмена недоступен"));
+  });
+
+  it("пункт «Копировать полный путь» в правой панели копирует путь правой панели", async () => {
+    const user = userEvent.setup();
+    const copyToClipboard = vi.fn(() => Promise.resolve());
+    const deps = makeDeps({ copyToClipboard });
+    await renderReady(deps);
+    const rightRow = screen.getAllByTestId("panel-row-a.txt")[1]!;
+    fireEvent.contextMenu(rightRow);
+    await user.click(await screen.findByTestId("context-menu-copyPath"));
+    expect(copyToClipboard).toHaveBeenCalledWith("/home/a.txt");
+  });
 });
 
 describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-подключение", () => {
