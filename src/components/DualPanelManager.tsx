@@ -20,7 +20,7 @@ import {
 } from "@/lib/panelShortcuts";
 import { canModifyEntries } from "@/lib/writeAccess";
 import { columnsForTileGrid } from "@/lib/gridColumns";
-import { joinPath, parentPath } from "@/lib/fsPath";
+import { baseName, joinPath, parentPath } from "@/lib/fsPath";
 import { fsErrorText } from "@/lib/fsErrorText";
 import type { DragPayload } from "@/lib/dragPayload";
 import { isSameLocation } from "@/lib/dragPayload";
@@ -34,6 +34,7 @@ import type { Bookmark, BookmarkTarget } from "@/types/bookmarks";
 import { findBookmarkForTarget, sourceOfTarget, targetOf } from "@/types/bookmarks";
 import * as historyService from "@/services/history";
 import * as bookmarksService from "@/services/bookmarks";
+import * as recentFilesService from "@/services/recentFiles";
 import { FilePanel } from "./FilePanel";
 import { FileViewer } from "./FileViewer";
 import { FileEditor } from "./FileEditor";
@@ -55,6 +56,8 @@ import { DiskSelector } from "./DiskSelector";
 import { ViewModeToolbar } from "./ViewModeToolbar";
 import { StatusBar } from "./StatusBar";
 import { HotlistDialog } from "./HotlistDialog";
+import type { HotlistTab } from "./HotlistDialog";
+import { HotlistButton } from "./HotlistButton";
 import { computePanelStats } from "@/lib/panelStats";
 import type { PanelActions } from "./PanelActionsBar";
 import type { ContextMenuItem } from "./ContextMenu";
@@ -334,6 +337,15 @@ export function DualPanelManager({
     });
   }, []);
 
+  // Best-effort запись недавних файлов (вкладка «Недавние файлы» Hotlist) —
+  // тот же принцип, что `recordHistory`: фоновая, не роняет открытие/правку.
+  const recordRecentFile = useCallback(
+    (source: PanelSource, path: string, action: "opened" | "edited"): void => {
+      void recentFilesService.pushRecentFile(targetOf(source, path), action).catch(() => {});
+    },
+    [],
+  );
+
   const left = usePanel(
     leftSource,
     initialPath,
@@ -356,6 +368,10 @@ export function DualPanelManager({
   const [propsState, setPropsState] = useState<PropsState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [hotlistOpen, setHotlistOpen] = useState(false);
+  // Последняя активная вкладка Directory Hotlist — запоминается между
+  // открытиями диалога (сессия), чтобы повторный `Ctrl+D`/★ открывал ту же
+  // вкладку. Не персистится в localStorage — это UI-преференс сессии.
+  const [hotlistTab, setHotlistTab] = useState<HotlistTab>("bookmarks");
   const [archiveMode, setArchiveMode] = useState<ArchiveMode | null>(null);
   // Записи для группового переименования (Multi-Rename Tool). Диалог хранит
   // ссылку на панель, к которой относятся записи (не обязательно активная —
@@ -467,6 +483,7 @@ export function DualPanelManager({
       try {
         const content = await deps.viewFile(source, path);
         setViewer({ name: entry.name, path, source, content, error: null });
+        recordRecentFile(source, path, "opened");
       } catch (e) {
         setViewer({
           name: entry.name,
@@ -477,7 +494,7 @@ export function DualPanelManager({
         });
       }
     },
-    [deps, activePanel, t],
+    [deps, activePanel, t, recordRecentFile],
   );
 
   // Цель операции для конкретной панели: выделенные записи, иначе запись под
@@ -663,6 +680,7 @@ export function DualPanelManager({
       }
       await deps.writeFile(editor.source, editor.path, text);
       notify(t("editor.saved", { name: editor.name }), "success");
+      recordRecentFile(editor.source, editor.path, "edited");
       if (left.source.kind === editor.source.kind) {
         void left.reload();
       }
@@ -672,7 +690,7 @@ export function DualPanelManager({
       // Обновляем базовую линию, чтобы после сохранения флаг «изменено» сбросился.
       setEditor((prev) => (prev === null ? null : { ...prev, initialText: text }));
     },
-    [editor, deps, notify, t, left, right],
+    [editor, deps, notify, t, left, right, recordRecentFile],
   );
 
   // Переключение «Просмотр → Редактирование» по кнопке в FileViewer. Содержимое
@@ -928,6 +946,33 @@ export function DualPanelManager({
       void changeSource(activeId, targetSource, target.path);
     },
     [activePanel, activeId, changeSource],
+  );
+
+  // Открывает файл из вкладки «Недавние файлы» Hotlist в просмотрщике по цели
+  // (source + путь файла), независимо от активной панели — как `openViewer`, но
+  // из готового пути, а не записи под курсором. Записывает файл в недавние.
+  const openFileByTarget = useCallback(
+    (target: BookmarkTarget): void => {
+      const source = sourceOfTarget(target);
+      const name = baseName(target.path);
+      setViewer({ name, path: target.path, source, content: null, error: null });
+      void deps
+        .viewFile(source, target.path)
+        .then((content) => {
+          setViewer({ name, path: target.path, source, content, error: null });
+          recordRecentFile(source, target.path, "opened");
+        })
+        .catch((e: unknown) => {
+          setViewer({
+            name,
+            path: target.path,
+            source,
+            content: null,
+            error: e instanceof Error ? e.message : String(e),
+          });
+        });
+    },
+    [deps, recordRecentFile],
   );
 
   // Копирование/перемещение из панели `fromId` в противоположную. Кнопки
@@ -1374,7 +1419,14 @@ export function DualPanelManager({
         activePanel.moveCursor(direction, e.shiftKey, columns);
         return;
       }
-      const action = actionForEvent(keymap, e.key, e.altKey, e.shiftKey, e.ctrlKey || e.metaKey);
+      const action = actionForEvent(
+        keymap,
+        e.key,
+        e.altKey,
+        e.shiftKey,
+        e.ctrlKey || e.metaKey,
+        e.code,
+      );
       if (action === null) {
         return;
       }
@@ -1848,6 +1900,7 @@ export function DualPanelManager({
   return (
     <div className={styles.manager} data-testid="dual-panel">
       <div className={styles.viewModeBar}>
+        <HotlistButton onClick={() => setHotlistOpen(true)} />
         <ViewModeToolbar />
       </div>
       <div className={styles.panelColumn}>
@@ -2050,10 +2103,14 @@ export function DualPanelManager({
       {hotlistOpen && (
         <HotlistDialog
           onOpen={openBookmarkTarget}
+          onOpenFile={openFileByTarget}
           onClose={() => setHotlistOpen(false)}
+          initialTab={hotlistTab}
+          onTabChange={setHotlistTab}
           deps={{
             listBookmarks: bookmarksService.listBookmarks,
             listHistory: historyService.listHistory,
+            listRecentFiles: recentFilesService.listRecentFiles,
             // Тот же listDisks, что и DiskSelector панели — селект «Диск»
             // фильтра Hotlist использует реальные точки монтирования, а не
             // отдельный источник (не дублирует логику).

@@ -83,6 +83,8 @@ pub fn run() {
             commands::bookmarks::bookmarks_remove,
             commands::history::history_list,
             commands::history::history_push,
+            commands::recent_files::recent_files_list,
+            commands::recent_files::recent_files_push,
             commands::search::search_start,
             commands::search::search_cancel,
             commands::dir_size::dir_size_start,

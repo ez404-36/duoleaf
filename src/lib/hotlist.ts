@@ -12,6 +12,8 @@ import type { Bookmark, BookmarkTarget } from "@/types/bookmarks";
 import { sourceOfTarget } from "@/types/bookmarks";
 import type { HistoryEntry } from "@/types/history";
 import { targetOfHistoryEntry } from "@/types/history";
+import type { RecentFileEntry } from "@/types/recentFiles";
+import { targetOfRecentFile } from "@/types/recentFiles";
 import type { MountPoint } from "@/services/fs";
 import type { PanelSource } from "@/types/panel";
 import { baseName } from "@/lib/fsPath";
@@ -107,6 +109,15 @@ export function historyEntryLabel(entry: HistoryEntry): string {
   return base === "" ? "/" : base;
 }
 
+/**
+ * Отображаемое имя недавнего файла — basename пути (как {@link historyEntryLabel},
+ * та же реализация `baseName` из `lib/fsPath`, корректная для Windows-путей).
+ */
+export function recentFileLabel(entry: RecentFileEntry): string {
+  const base = baseName(entry.path);
+  return base === "" ? entry.path : base;
+}
+
 /** Совпадает ли `haystack` с `needle` по подстроке (регистронезависимо). */
 function matches(needle: string, ...haystack: readonly string[]): boolean {
   if (needle === "") {
@@ -172,6 +183,27 @@ export function filterHistoryForHotlist(
   });
 }
 
+/**
+ * Фильтрует записи недавних файлов по подстроке в имени (basename) или пути и
+ * каскадному фильтру «хост → диск». Порядок (most-recent-first) сохраняется.
+ * Та же логика, что {@link filterHistoryForHotlist}.
+ */
+export function filterRecentFilesForHotlist(
+  recentFiles: readonly RecentFileEntry[],
+  query: string,
+  cascade: HotlistCascadeFilter,
+): RecentFileEntry[] {
+  const needle = query.trim();
+  return recentFiles.filter((e) => {
+    const target = targetOfRecentFile(e);
+    return (
+      (needle === "" || matches(needle, recentFileLabel(e), e.path)) &&
+      matchesHostFilter(target, cascade.host) &&
+      matchesDiskFilter(target, cascade.disk, cascade.disks)
+    );
+  });
+}
+
 /** Строит {@link BookmarkTarget} из закладки (для внутреннего матчинга фильтров). */
 function targetOfBookmarkForFilter(bookmark: Bookmark): BookmarkTarget {
   return bookmark.kind === "remote" && bookmark.alias !== undefined
@@ -181,13 +213,15 @@ function targetOfBookmarkForFilter(bookmark: Bookmark): BookmarkTarget {
 
 /**
  * Собирает опции селекта «Хост» из фактических источников, встречающихся в
- * закладках и истории (не полный SSH-инвентарь — показываем только те
- * хосты, по которым реально есть записи, иначе пустые пункты только шумят).
- * `null` (local) идёт первым, если встречается; remote-алиасы — по алфавиту.
+ * закладках, истории и недавних файлах (не полный SSH-инвентарь — показываем
+ * только те хосты, по которым реально есть записи, иначе пустые пункты только
+ * шумят). `null` (local) идёт первым, если встречается; remote-алиасы — по
+ * алфавиту.
  */
 export function collectHostFilterOptions(
   bookmarks: readonly Bookmark[],
   history: readonly HistoryEntry[],
+  recentFiles: readonly RecentFileEntry[] = [],
 ): readonly PanelSource[] {
   let hasLocal = false;
   const aliases = new Set<string>();
@@ -200,6 +234,13 @@ export function collectHostFilterOptions(
     }
   }
   for (const e of history) {
+    if (e.kind === "local") {
+      hasLocal = true;
+    } else {
+      aliases.add(e.alias);
+    }
+  }
+  for (const e of recentFiles) {
     if (e.kind === "local") {
       hasLocal = true;
     } else {

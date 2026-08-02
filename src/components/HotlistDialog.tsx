@@ -3,9 +3,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Bookmark, BookmarkTarget } from "@/types/bookmarks";
 import type { HistoryEntry } from "@/types/history";
 import { targetOfHistoryEntry } from "@/types/history";
+import type { RecentFileEntry } from "@/types/recentFiles";
+import { targetOfRecentFile } from "@/types/recentFiles";
 import type { MountPoint } from "@/services/fs";
 import * as bookmarksService from "@/services/bookmarks";
 import * as historyService from "@/services/history";
+import * as recentFilesService from "@/services/recentFiles";
 import {
   collectHostFilterOptions,
   decodeHostFilter,
@@ -13,9 +16,12 @@ import {
   encodeHostFilter,
   filterBookmarksForHotlist,
   filterHistoryForHotlist,
+  filterRecentFilesForHotlist,
   historyEntryLabel,
+  recentFileLabel,
 } from "@/lib/hotlist";
 import type { HotlistDiskFilter, HotlistHostFilter } from "@/lib/hotlist";
+import { parentPath } from "@/lib/fsPath";
 import { useLocalDisks } from "@/hooks/useLocalDisks";
 import { useSettings } from "@/settings/useSettings";
 import { Select } from "./Select";
@@ -26,6 +32,7 @@ import styles from "./HotlistDialog.module.css";
 export interface HotlistDialogDeps {
   readonly listBookmarks: () => Promise<Bookmark[]>;
   readonly listHistory: () => Promise<HistoryEntry[]>;
+  readonly listRecentFiles: () => Promise<RecentFileEntry[]>;
   /**
    * Точки монтирования локальной ФС — источник опций селекта «Диск».
    * Необязателен: если не задан, селект диска не показывается (деградация,
@@ -37,17 +44,33 @@ export interface HotlistDialogDeps {
 const defaultDeps: HotlistDialogDeps = {
   listBookmarks: bookmarksService.listBookmarks,
   listHistory: historyService.listHistory,
+  listRecentFiles: recentFilesService.listRecentFiles,
 };
 
 const HOST_FILTER_ALL_VALUE = "all";
 
 export interface HotlistDialogProps {
-  /** Переход к выбранной записи (закладке или истории). */
+  /** Переход к выбранной записи (закладке или истории) — навигация панели в каталог. */
   readonly onOpen: (target: BookmarkTarget) => void;
+  /**
+   * Открытие файла из вкладки «Недавние файлы» (просмотр). Необязателен: если
+   * не задан, клик по файлу выполняет навигацию в родительский каталог (через
+   * `onOpen`) — деградация для сред без просмотрщика (тесты без UI).
+   */
+  readonly onOpenFile?: (target: BookmarkTarget) => void;
   /** Закрытие диалога. */
   readonly onClose: () => void;
   /** Переопределение зависимостей (тесты). */
   readonly deps?: HotlistDialogDeps;
+  /**
+   * Начальная активная вкладка (запоминается между открытиями — см.
+   * `DualPanelManager.hotlistTab`). Применяется через `useState` initializer
+   * при монтировании диалога (он перемонтируется на каждое открытие, т.к.
+   * рендерится по условию `hotlistOpen &&`).
+   */
+  readonly initialTab?: HotlistTab;
+  /** Уведомление о смене вкладки (для запоминания между открытиями). */
+  readonly onTabChange?: (tab: HotlistTab) => void;
 }
 
 /** Строит {@link BookmarkTarget} из закладки (для перехода/навигации). */
@@ -57,14 +80,18 @@ function targetOfBookmark(bookmark: Bookmark): BookmarkTarget {
     : { kind: "local", path: bookmark.path };
 }
 
-/** Активная вкладка диалога: закладки или история посещений. */
-type HotlistTab = "bookmarks" | "history";
+/** Активная вкладка диалога: закладки, история посещений или недавние файлы. */
+export type HotlistTab = "bookmarks" | "history" | "recentFiles";
 
-const TABS: readonly HotlistTab[] = ["bookmarks", "history"];
+const TABS: readonly HotlistTab[] = ["bookmarks", "history", "recentFiles"];
 
-const TAB_LABEL_KEY: Record<HotlistTab, "hotlist.section.bookmarks" | "hotlist.section.history"> = {
+const TAB_LABEL_KEY: Record<
+  HotlistTab,
+  "hotlist.section.bookmarks" | "hotlist.section.history" | "hotlist.section.recentFiles"
+> = {
   bookmarks: "hotlist.section.bookmarks",
   history: "hotlist.section.history",
+  recentFiles: "hotlist.section.recentFiles",
 };
 
 /**
@@ -81,13 +108,17 @@ const TAB_LABEL_KEY: Record<HotlistTab, "hotlist.section.bookmarks" | "hotlist.s
  */
 export function HotlistDialog({
   onOpen,
+  onOpenFile,
   onClose,
   deps = defaultDeps,
+  initialTab = "bookmarks",
+  onTabChange,
 }: HotlistDialogProps): JSX.Element {
   const { t } = useSettings();
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
-  const [activeTab, setActiveTab] = useState<HotlistTab>("bookmarks");
+  const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>([]);
+  const [activeTab, setActiveTabState] = useState<HotlistTab>(initialTab);
   const [filter, setFilter] = useState("");
   const [hostFilter, setHostFilter] = useState<HotlistHostFilter>("all");
   const [diskFilter, setDiskFilter] = useState<HotlistDiskFilter>(DISK_FILTER_ALL);
@@ -96,17 +127,27 @@ export function HotlistDialog({
   // же хук, что и `DiskSelector`/`DualPanelManager`, не дублирует загрузку).
   const disks = useLocalDisks(deps.listDisks);
 
+  // Переключение вкладки с уведомлением родителя (запоминание между открытиями).
+  const setActiveTab = useCallback(
+    (tab: HotlistTab) => {
+      setActiveTabState(tab);
+      onTabChange?.(tab);
+    },
+    [onTabChange],
+  );
+
   // Одноразовая загрузка при монтировании — синхронизация с внешним
   // хранилищем (backend), допустимое использование эффекта для data fetching.
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    Promise.all([deps.listBookmarks(), deps.listHistory()])
-      .then(([b, h]) => {
+    Promise.all([deps.listBookmarks(), deps.listHistory(), deps.listRecentFiles()])
+      .then(([b, h, rf]) => {
         if (!cancelled) {
           setBookmarks(b);
           setHistory(h);
+          setRecentFiles(rf);
         }
       })
       .catch((e: unknown) => {
@@ -146,11 +187,28 @@ export function HotlistDialog({
     [onOpen, onClose],
   );
 
+  // Открытие недавнего файла: если задан `onOpenFile` — открываем файл в
+  // просмотрщике; иначе деградируем к навигации в родительский каталог (через
+  // `onOpen`), чтобы клик не был no-op в средах без просмотрщика (тесты).
+  const openRecentFile = useCallback(
+    (entry: RecentFileEntry) => {
+      const target = targetOfRecentFile(entry);
+      if (onOpenFile !== undefined) {
+        onOpenFile(target);
+      } else {
+        const dir = parentPath(entry.path);
+        onOpen(entry.kind === "remote" ? { kind: "remote", alias: entry.alias, path: dir } : { kind: "local", path: dir });
+      }
+      onClose();
+    },
+    [onOpenFile, onOpen, onClose],
+  );
+
   // Опции селекта «Хост» — только фактические источники, встречающиеся в
-  // закладках/истории (не полный SSH-инвентарь, см. `collectHostFilterOptions`).
+  // закладках/истории/недавних файлах (см. `collectHostFilterOptions`).
   const hostOptions = useMemo(
-    () => collectHostFilterOptions(bookmarks, history),
-    [bookmarks, history],
+    () => collectHostFilterOptions(bookmarks, history, recentFiles),
+    [bookmarks, history, recentFiles],
   );
   const hostSelectOptions: SelectOption<string>[] = useMemo(
     () => [
@@ -196,6 +254,7 @@ export function HotlistDialog({
   );
   const filteredBookmarks = filterBookmarksForHotlist(bookmarks, filter, cascade);
   const filteredHistory = filterHistoryForHotlist(history, filter, cascade);
+  const filteredRecentFiles = filterRecentFilesForHotlist(recentFiles, filter, cascade);
 
   return (
     <div className={styles.overlay} role="presentation" onClick={onClose}>
@@ -306,6 +365,40 @@ export function HotlistDialog({
                         <span className={styles.itemAlias}>{entry.alias}:</span>
                       )}
                       <span className={styles.itemName}>{historyEntryLabel(entry)}</span>
+                      <span className={styles.itemPath}>{entry.path}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ))}
+
+          {activeTab === "recentFiles" &&
+            (filteredRecentFiles.length === 0 ? (
+              <p className={styles.empty}>{t("hotlist.empty.recentFiles")}</p>
+            ) : (
+              <ul className={styles.list}>
+                {filteredRecentFiles.map((entry, idx) => (
+                  <li
+                    key={`rf:${entry.kind}:${entry.kind === "remote" ? entry.alias : ""}:${entry.path}`}
+                    className={styles.item}
+                  >
+                    <button
+                      type="button"
+                      className={styles.itemButton}
+                      data-testid={`hotlist-recent-${idx}`}
+                      onClick={() => openRecentFile(entry)}
+                    >
+                      {entry.kind === "remote" && (
+                        <span className={styles.itemAlias}>{entry.alias}:</span>
+                      )}
+                      <span className={styles.itemName}>{recentFileLabel(entry)}</span>
+                      <span className={styles.itemAction}>
+                        {t(
+                          entry.action === "edited"
+                            ? "hotlist.recentFiles.edited"
+                            : "hotlist.recentFiles.opened",
+                        )}
+                      </span>
                       <span className={styles.itemPath}>{entry.path}</span>
                     </button>
                   </li>

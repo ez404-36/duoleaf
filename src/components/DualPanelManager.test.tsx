@@ -2842,7 +2842,7 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
       Promise.resolve(
         cmd === "ssh_list_hosts"
           ? [{ alias: "web", hostname: "10.0.0.1", user: null, port: 22, identityFile: null }]
-          : cmd === "bookmarks_list" || cmd === "history_list"
+          : cmd === "bookmarks_list" || cmd === "history_list" || cmd === "recent_files_list"
             ? []
             : undefined,
       ),
@@ -2868,12 +2868,47 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
     expect(await screen.findByTestId("hotlist-dialog")).toBeInTheDocument();
   });
 
+  it("кнопка ★ в полосе над панелями открывает HotlistDialog", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    await user.click(screen.getByTestId("hotlist-button"));
+    expect(await screen.findByTestId("hotlist-dialog")).toBeInTheDocument();
+  });
+
+  it("запоминает активную вкладку между открытиями диалога", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+
+    // Первое открытие — переключаем на «Недавние файлы».
+    await user.click(screen.getByTestId("hotlist-button"));
+    await screen.findByTestId("hotlist-dialog");
+    await user.click(screen.getByTestId("hotlist-tab-recentFiles"));
+    expect(screen.getByTestId("hotlist-tab-recentFiles")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    // Закрываем (Escape).
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("hotlist-dialog")).not.toBeInTheDocument(),
+    );
+
+    // Второе открытие — должна открыться та же вкладка «Недавние файлы».
+    await user.click(screen.getByTestId("hotlist-button"));
+    expect(await screen.findByTestId("hotlist-tab-recentFiles")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
   it("открытие local-записи навигирует активную панель и закрывает диалог", async () => {
     vi.mocked(invoke).mockImplementation((cmd: string) =>
       Promise.resolve(
         cmd === "bookmarks_list"
           ? [{ id: "1", name: "srv", kind: "local", path: "/srv" }]
-          : cmd === "history_list"
+          : cmd === "history_list" || cmd === "recent_files_list"
             ? []
             : undefined,
       ),
@@ -2896,7 +2931,7 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
       Promise.resolve(
         cmd === "bookmarks_list"
           ? [{ id: "2", name: "prod", kind: "remote", path: "/srv/app", alias: "web" }]
-          : cmd === "history_list"
+          : cmd === "history_list" || cmd === "recent_files_list"
             ? []
             : undefined,
       ),
@@ -2928,7 +2963,7 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
       Promise.resolve(
         cmd === "bookmarks_list"
           ? [{ id: "2", name: "prod", kind: "remote", path: "/srv/app", alias: "web" }]
-          : cmd === "history_list"
+          : cmd === "history_list" || cmd === "recent_files_list"
             ? []
             : undefined,
       ),
@@ -2969,7 +3004,7 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
       Promise.resolve(
         cmd === "bookmarks_list"
           ? [{ id: "1", name: "srv", kind: "local", path: "/srv" }]
-          : cmd === "history_list"
+          : cmd === "history_list" || cmd === "recent_files_list"
             ? []
             : undefined,
       ),

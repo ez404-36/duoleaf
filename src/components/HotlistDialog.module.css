@@ -165,6 +165,20 @@
   font-weight: 500;
 }
 
+/*
+ * Бейдж действия для недавних файлов («открыт»/«изменён»): компактная подпись,
+ * не конкурирующая по весу с именем файла. Смещён к концу строки перед путём.
+ */
+.itemAction {
+  margin-left: auto;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
 .itemPath {
   flex: 1;
   min-width: 0;

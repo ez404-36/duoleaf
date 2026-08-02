@@ -9,8 +9,12 @@
 
 pub mod bookmarks;
 pub mod history;
+pub mod recent_files;
 pub mod ssh_host_meta;
 
 pub use bookmarks::{Bookmark, BookmarkError, BookmarkStore, BookmarkTarget};
 pub use history::{HistoryEntry, HistoryError, HistoryStore, HistoryTarget};
+pub use recent_files::{
+    RecentFileAction, RecentFileEntry, RecentFileError, RecentFileStore, RecentFileTarget,
+};
 pub use ssh_host_meta::{AuthMethod, HostMeta, HostMetaStore, MetaError};

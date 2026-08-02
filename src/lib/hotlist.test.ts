@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Bookmark } from "@/types/bookmarks";
 import type { HistoryEntry } from "@/types/history";
+import type { RecentFileEntry } from "@/types/recentFiles";
 import type { MountPoint } from "@/services/fs";
 import type { HotlistCascadeFilter } from "./hotlist";
 import {
@@ -9,7 +10,9 @@ import {
   encodeHostFilter,
   filterBookmarksForHotlist,
   filterHistoryForHotlist,
+  filterRecentFilesForHotlist,
   historyEntryLabel,
+  recentFileLabel,
 } from "./hotlist";
 
 function bookmark(overrides: Partial<Bookmark> = {}): Bookmark {
@@ -18,6 +21,16 @@ function bookmark(overrides: Partial<Bookmark> = {}): Bookmark {
 
 function history(overrides: Partial<HistoryEntry> = {}): HistoryEntry {
   return { kind: "local", path: "/home/user", visitedAt: 1, ...overrides } as HistoryEntry;
+}
+
+function recentFile(overrides: Partial<RecentFileEntry> = {}): RecentFileEntry {
+  return {
+    kind: "local",
+    path: "/home/notes.txt",
+    action: "opened",
+    accessedAt: 1,
+    ...overrides,
+  } as RecentFileEntry;
 }
 
 function disk(overrides: Partial<MountPoint> = {}): MountPoint {
@@ -291,5 +304,115 @@ describe("filterHistoryForHotlist", () => {
     expect(
       filterHistoryForHotlist(items, "", { host: { kind: "local" }, disk: "/", disks }),
     ).toEqual([items[0]]);
+  });
+});
+
+describe("recentFileLabel", () => {
+  it("возвращает basename пути", () => {
+    expect(recentFileLabel(recentFile({ path: "/var/log/app.log" }))).toBe("app.log");
+  });
+
+  it("возвращает сам путь для относительного", () => {
+    expect(recentFileLabel(recentFile({ path: "readme.md" }))).toBe("readme.md");
+  });
+
+  it("возвращает basename для Windows drive-letter пути", () => {
+    expect(recentFileLabel(recentFile({ path: "C:\\Users\\foo\\notes.md" }))).toBe("notes.md");
+  });
+});
+
+describe("filterRecentFilesForHotlist", () => {
+  const items: RecentFileEntry[] = [
+    recentFile({ kind: "local", path: "/home/notes.txt", action: "edited", accessedAt: 2 }),
+    recentFile({ kind: "remote", alias: "web", path: "/srv/cfg.conf", action: "opened", accessedAt: 1 }),
+  ];
+
+  it("без текста и без каскадного фильтра возвращает исходный массив (новая ссылка)", () => {
+    const result = filterRecentFilesForHotlist(items, "", NO_CASCADE);
+    expect(result).toEqual(items);
+    expect(result).not.toBe(items);
+  });
+
+  it("фильтрует по basename пути (регистронезависимо)", () => {
+    expect(filterRecentFilesForHotlist(items, "CFG", NO_CASCADE)).toEqual([items[1]]);
+  });
+
+  it("фильтрует по подстроке полного пути", () => {
+    expect(filterRecentFilesForHotlist(items, "/home", NO_CASCADE)).toEqual([items[0]]);
+  });
+
+  it("сохраняет порядок most-recent-first при сужении", () => {
+    const wide = [
+      recentFile({ path: "/a.txt", accessedAt: 3 }),
+      recentFile({ path: "/ab.txt", accessedAt: 2 }),
+      recentFile({ path: "/b.txt", accessedAt: 1 }),
+    ];
+    expect(
+      filterRecentFilesForHotlist(wide, "a", NO_CASCADE).map((e) => e.path),
+    ).toEqual(["/a.txt", "/ab.txt"]);
+  });
+
+  it("возвращает пустой список при отсутствии совпадений", () => {
+    expect(filterRecentFilesForHotlist(items, "nope", NO_CASCADE)).toEqual([]);
+  });
+
+  it("host: remote с alias сужает только записи этого хоста", () => {
+    expect(
+      filterRecentFilesForHotlist(items, "", {
+        host: { kind: "remote", alias: "web" },
+        disk: "all",
+        disks: [],
+      }),
+    ).toEqual([items[1]]);
+  });
+
+  it("disk сужает local-записи по точке монтирования", () => {
+    const disks = [disk({ path: "/", device: "/dev/sda1" }), disk({ path: "/mnt/data", name: "data", device: "/dev/sdb1" })];
+    const onData = recentFile({ path: "/mnt/data/proj/main.rs", accessedAt: 3 });
+    const list = [...items, onData];
+    expect(
+      filterRecentFilesForHotlist(list, "", { host: "all", disk: "/mnt/data", disks }),
+    ).toEqual([onData]);
+  });
+
+  it("host + disk + текст комбинируются", () => {
+    const disks = [disk({ path: "/", device: "/dev/sda1" })];
+    expect(
+      filterRecentFilesForHotlist(items, "notes", {
+        host: { kind: "local" },
+        disk: "/",
+        disks,
+      }),
+    ).toEqual([items[0]]);
+  });
+});
+
+describe("collectHostFilterOptions — недавние файлы", () => {
+  it("включает local, если есть local-запись недавнего файла", () => {
+    expect(collectHostFilterOptions([], [], [recentFile({ kind: "local" })])).toEqual([
+      { kind: "local" },
+    ]);
+  });
+
+  it("собирает уникальные remote-алиасы из недавних файлов", () => {
+    expect(
+      collectHostFilterOptions([], [], [
+        recentFile({ kind: "remote", alias: "web", path: "/srv/a" }),
+        recentFile({ kind: "remote", alias: "db", path: "/data/b" }),
+      ]),
+    ).toEqual([
+      { kind: "remote", alias: "db" },
+      { kind: "remote", alias: "web" },
+    ]);
+  });
+
+  it("дедуплицирует alias между историей и недавними файлами", () => {
+    expect(
+      collectHostFilterOptions(
+        [],
+        [history({ kind: "remote", alias: "web", path: "/srv" })],
+        [recentFile({ kind: "remote", alias: "web", path: "/srv/app.log" })],
+      ),
+    ).toEqual([{ kind: "remote", alias: "web" }]);
   });
 });
