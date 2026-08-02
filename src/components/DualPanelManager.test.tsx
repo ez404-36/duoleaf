@@ -1115,6 +1115,22 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     );
   });
 
+  it("ПКМ по записи remote-панели не показывает пункт «В корзину» (SFTP не поддерживает trash)", async () => {
+    const deps = makeDeps();
+    render(
+      <DualPanelManager
+        deps={deps}
+        initialPath="/home"
+        leftSource={{ kind: "remote", alias: "web" }}
+      />,
+    );
+    const row = await screen.findAllByTestId("panel-row-a.txt");
+    fireEvent.contextMenu(row[0]!);
+    await screen.findByTestId("context-menu");
+    expect(screen.queryByTestId("context-menu-trash")).not.toBeInTheDocument();
+    expect(screen.getByTestId("context-menu-delete")).toBeInTheDocument();
+  });
+
   it("ПКМ по невыделенной записи заменяет выделение ею", async () => {
     const user = userEvent.setup();
     const deps = makeDeps();

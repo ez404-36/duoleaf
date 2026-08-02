@@ -1766,12 +1766,19 @@ export function DualPanelManager({
             disabled: !canModify,
             onSelect: () => void renameIn(side),
           },
-          {
-            key: "trash",
-            label: t("contextMenu.trash"),
-            disabled: !canModify,
-            onSelect: () => void trashIn(side),
-          },
+          // Корзина не поддерживается для remote-источников (SFTP не имеет
+          // понятия trash) — пункт скрываем полностью, а не дизейблим, чтобы
+          // не создавать ложное ожидание, что операция может стать доступной.
+          ...(panelOf(side).source.kind !== "remote"
+            ? [
+                {
+                  key: "trash",
+                  label: t("contextMenu.trash"),
+                  disabled: !canModify,
+                  onSelect: () => void trashIn(side),
+                },
+              ]
+            : []),
           {
             key: "delete",
             label: t("contextMenu.deletePermanently"),
