@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { baseName, isRoot, joinPath, parentPath, stripTrailingSep, withTrailingSep } from "./fsPath";
+import {
+  ancestorChain,
+  baseName,
+  isRoot,
+  joinPath,
+  parentPath,
+  pathRoot,
+  stripTrailingSep,
+  withTrailingSep,
+} from "./fsPath";
 
 describe("joinPath", () => {
   it("соединяет обычный путь", () => {
@@ -178,5 +187,63 @@ describe("Windows UNC пути", () => {
   it("isRoot определяет корень шары", () => {
     expect(isRoot("\\\\server\\share")).toBe(true);
     expect(isRoot("\\\\server\\share\\dir")).toBe(false);
+  });
+});
+
+describe("pathRoot", () => {
+  it("POSIX-путь → /", () => {
+    expect(pathRoot("/home/egor/dir")).toBe("/");
+    expect(pathRoot("/")).toBe("/");
+  });
+
+  it("Windows drive-letter путь → корень диска", () => {
+    expect(pathRoot("C:\\Users\\egor")).toBe("C:\\");
+    expect(pathRoot("C:\\")).toBe("C:\\");
+  });
+
+  it("Windows UNC путь → корень шары", () => {
+    expect(pathRoot("\\\\server\\share\\dir")).toBe("\\\\server\\share");
+  });
+
+  it("канонизирует НЕканоническую форму drive-letter root (без хвостового \\)", () => {
+    // "C:" — валидный Windows-путь (корень диска), но без хвостового
+    // разделителя. windowsRoot()/isRoot() уже трактуют его как root, поэтому
+    // pathRoot() обязан вернуть каноническую форму "C:\", а не сам "C:" —
+    // иначе rootPath в useFileTree был бы разным для "C:" и "C:\Users",
+    // хотя оба принадлежат одному дереву.
+    expect(pathRoot("C:")).toBe("C:\\");
+  });
+
+  it("канонизирует UNC root с хвостовым разделителем", () => {
+    // "\\server\share\" (с хвостовым \) — тот же root, что и канонический
+    // "\\server\share" (без хвоста); pathRoot() должен схлопнуть их к одной
+    // строке, иначе дерево считало бы это разными корнями.
+    expect(pathRoot("\\\\server\\share\\")).toBe("\\\\server\\share");
+  });
+
+  it("не зацикливается на любой канонической/неканонической форме root", () => {
+    const roots = ["/", "C:", "C:\\", "\\\\server\\share", "\\\\server\\share\\"];
+    for (const r of roots) {
+      expect(() => pathRoot(r)).not.toThrow();
+    }
+  });
+});
+
+describe("ancestorChain", () => {
+  it("возвращает цепочку от ближайшего к корню до пути включительно", () => {
+    expect(ancestorChain("/home/egor/dir")).toEqual(["/home", "/home/egor", "/home/egor/dir"]);
+  });
+
+  it("для верхнего уровня — один элемент", () => {
+    expect(ancestorChain("/home")).toEqual(["/home"]);
+  });
+
+  it("для корня — пустой массив", () => {
+    expect(ancestorChain("/")).toEqual([]);
+  });
+
+  it("работает для Windows-путей", () => {
+    expect(ancestorChain("C:\\Users\\egor")).toEqual(["C:\\Users", "C:\\Users\\egor"]);
+    expect(ancestorChain("C:\\")).toEqual([]);
   });
 });

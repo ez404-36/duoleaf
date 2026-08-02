@@ -125,9 +125,11 @@ export interface FilePanelProps {
    */
   readonly diskUsage?: LoadDiskUsage;
   /**
-   * Загрузчик детей поддиректории для режима «дерево» (привязан к источнику
-   * панели). Если не задан — дерево строится только из корня без ленивой
-   * загрузки поддиректорий (одиночный рендер/тесты).
+   * Загрузчик детей директории для режима «дерево» (привязан к источнику
+   * панели) — используется и для корня ФС источника, и для любой
+   * поддиректории при разворачивании узла (см. `useFileTree`). Если не
+   * задан — дерево не может загрузить даже корень (одиночный рендер/тесты
+   * без него показывают только состояние загрузки).
    */
   readonly loadChildren?: LoadChildren;
 }
@@ -230,10 +232,19 @@ export function FilePanel({
   const dndEnabled = onDropEntries !== undefined;
 
   // Дерево директорий (режим `tree`). Хук вызывается всегда (правила хуков), но
-  // его состояние используется только в режиме дерева. Без `loadChildren`
-  // (одиночный рендер/тесты) дети не грузятся — дерево показывает только корень.
+  // его состояние (и сетевые загрузки — см. параметр enabled) используются
+  // только в режиме дерева. Без `loadChildren` (одиночный рендер/тесты) дети
+  // не грузятся — дерево показывает только состояние загрузки. Строится от
+  // корня ФС источника (не от panel.path — см. useFileTree), текущая
+  // директория подсевается напрямую из уже загруженного panel.entries.
   const emptyLoadChildren = useCallback<LoadChildren>(() => Promise.resolve([]), []);
-  const tree = useFileTree(panel.source, panel.path, loadChildren ?? emptyLoadChildren);
+  const tree = useFileTree(
+    panel.source,
+    panel.path,
+    loadChildren ?? emptyLoadChildren,
+    panel.entries,
+    viewMode === "tree",
+  );
 
   // Ленивый подсчёт числа объектов для видимых директорий (колонка «Размер»).
   const visibleDirNames = cols.includes("size")
@@ -364,6 +375,23 @@ export function FilePanel({
     }
   };
 
+  // Одиночный клик по узлу дерева ВНЕ текущей директории (режим `tree`,
+  // FileTree.onSelectOutside) — переводит панель в директорию, где реально
+  // лежит узел, и выделяет сам узел там (одиночно, без модификаторов — при
+  // навигации в другую директорию panel.navigateTo/loadPath уже безусловно
+  // сбрасывает предыдущее выделение и якорь диапазона, так что там нет
+  // накопленного состояния, с которым можно было бы объединить Ctrl/Shift).
+  // Это гарантирует, что выделение никогда не остаётся «размазанным» по
+  // нескольким директориям: как только начинается новое выделение в другом
+  // пути, все прежние выделенные записи сбрасываются переходом.
+  const onTreeSelectOutside = (targetDir: string, entry: FileEntry): void => {
+    activate();
+    void panel.navigateTo(targetDir).then(() => {
+      panel.setCursor(entry.name);
+      panel.selectOnly(entry.name);
+    });
+  };
+
   // Клик колесом/средней кнопкой (aux-клик): для директории — открывает её в
   // новой вкладке (аналог "открыть в новой вкладке" браузера), не трогая
   // выделение/текущую вкладку. Для файла — no-op (нет отдельной вкладки для
@@ -462,6 +490,14 @@ export function FilePanel({
     }
     e.stopPropagation();
     performDrop(joinPath(panel.path, entry.name), e);
+  };
+
+  // Drop на произвольный узел-директорию дерева (режим `tree`) по её уже
+  // готовому абсолютному пути — в отличие от onDropOnDir не привязан к
+  // panel.path (узел может лежать где угодно в дереве, не только в текущей
+  // директории). allowDrop уже вызван и подтверждён компонентом FileTree.
+  const onDropAtPath = (targetDir: string, e: ReactDragEvent): void => {
+    performDrop(targetDir, e);
   };
 
   const onDropOnBody = (e: ReactDragEvent): void => {
@@ -590,21 +626,19 @@ export function FilePanel({
       {panel.loading && panel.entries.length === 0 ? (
         <div className={styles.loading}>{t("viewer.loading")}</div>
       ) : viewMode === "tree" ? (
-        panel.sortedEntries.length === 0 && panel.error === null ? (
-          <div className={styles.empty}>{t("panel.empty")}</div>
-        ) : (
-          <FileTree
-            rootEntries={panel.sortedEntries}
-            rootPath={panel.path}
-            sort={panel.sort}
-            tree={tree}
-            cursor={panel.cursor}
-            selected={panel.selected}
-            {...(cutNames !== undefined ? { cutNames } : {})}
-            handlers={rowHandlers}
-            idSuffix={idSuffix ?? panel.source.kind}
-          />
-        )
+        <FileTree
+          currentPath={panel.path}
+          sort={panel.sort}
+          tree={tree}
+          cursor={panel.cursor}
+          selected={panel.selected}
+          {...(cutNames !== undefined ? { cutNames } : {})}
+          handlers={rowHandlers}
+          onNavigate={(target) => void panel.navigateTo(target)}
+          onSelectOutside={onTreeSelectOutside}
+          onDropAt={onDropAtPath}
+          idSuffix={idSuffix ?? panel.source.kind}
+        />
       ) : viewMode === "tilesSmall" || viewMode === "tilesLarge" ? (
         panel.sortedEntries.length === 0 && panel.error === null ? (
           <div className={styles.empty}>{t("panel.empty")}</div>

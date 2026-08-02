@@ -718,11 +718,24 @@ describe("FilePanel", () => {
       expect(screen.getByTestId("column-menu-trigger")).toBeInTheDocument();
     });
 
-    it("tree рендерит дерево и скрывает меню колонок", () => {
-      renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />, {
-        viewMode: "tree",
-      });
+    it("tree рендерит дерево и скрывает меню колонок", async () => {
+      // Корень дерева ("/") — не panel.path ("/home") — грузится через
+      // loadChildren; панель подсевает свою собственную директорию ("/home")
+      // из panel.entries напрямую, без похода через loadChildren.
+      const loadChildren = vi.fn((path: string) =>
+        Promise.resolve(path === "/" ? [file("home", "directory")] : []),
+      );
+      renderWithProviders(
+        <FilePanel
+          panel={makeController()}
+          active
+          onActivate={vi.fn()}
+          loadChildren={loadChildren}
+        />,
+        { viewMode: "tree" },
+      );
       expect(screen.getByTestId("panel-tree-local")).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTestId("panel-tree-row-a.txt")).toBeInTheDocument());
       expect(screen.queryByTestId("panel-list-local")).toBeNull();
       expect(screen.queryByTestId("column-menu-trigger")).toBeNull();
     });
@@ -743,11 +756,15 @@ describe("FilePanel", () => {
       expect(screen.getByTestId("panel-tiles-local")).toBeInTheDocument();
     });
 
-    it("переключатель режимов в шапку панели не встроен (он в общем тулбаре)", () => {
+    it("переключатель режимов в шапку панели не встроен (он в общем тулбаре)", async () => {
       renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />, {
         viewMode: "tree",
       });
       expect(screen.queryByTestId("view-mode-toolbar")).toBeNull();
+      // Без loadChildren хук всё равно асинхронно резолвит пустой корень
+      // (emptyLoadChildren) — дожидаемся оседания, чтобы не оставить
+      // setState вне act() после конца теста.
+      await waitFor(() => expect(screen.getByTestId("panel-tree-local")).toBeInTheDocument());
     });
 
     it("cutNames затемняет плитку в режиме tiles", () => {
@@ -764,18 +781,79 @@ describe("FilePanel", () => {
       expect(screen.getByTestId("panel-tile-dir").className).not.toMatch(/cutTile/);
     });
 
-    it("cutNames затемняет корневой узел в режиме tree", () => {
+    it("cutNames затемняет узел текущей директории в режиме tree", async () => {
+      const loadChildren = vi.fn((path: string) =>
+        Promise.resolve(path === "/" ? [file("home", "directory")] : []),
+      );
       renderWithProviders(
         <FilePanel
           panel={makeController()}
           active
           onActivate={vi.fn()}
           cutNames={new Set(["a.txt"])}
+          loadChildren={loadChildren}
         />,
         { viewMode: "tree" },
       );
+      await waitFor(() => expect(screen.getByTestId("panel-tree-row-a.txt")).toBeInTheDocument());
       expect(screen.getByTestId("panel-tree-row-a.txt").className).toMatch(/cutRow/);
       expect(screen.getByTestId("panel-tree-row-dir").className).not.toMatch(/cutRow/);
+    });
+
+    it("клик по узлу дерева вне текущей директории переходит в её РЕАЛЬНУЮ директорию и выделяет узел там одиночным кликом", async () => {
+      const user = userEvent.setup();
+      // panel.path = "/home" (см. makeController). Корень дерева "/" содержит
+      // "home" — сам узел текущей директории панели, но НЕ "в cwd" (его
+      // родитель "/", не currentPath "/home") — клик по нему должен перевести
+      // панель в "/" (где "home" реально лежит) и выделить именно "home" там.
+      const loadChildren = vi.fn((path: string) =>
+        Promise.resolve(path === "/" ? [file("home", "directory")] : []),
+      );
+      const navigateTo = vi.fn(() => Promise.resolve());
+      const setCursor = vi.fn();
+      const selectOnly = vi.fn();
+      renderWithProviders(
+        <FilePanel
+          panel={makeController({ navigateTo, setCursor, selectOnly })}
+          active
+          onActivate={vi.fn()}
+          loadChildren={loadChildren}
+        />,
+        { viewMode: "tree" },
+      );
+      await waitFor(() => expect(screen.getByTestId("panel-tree-row-home")).toBeInTheDocument());
+      await user.click(screen.getByTestId("panel-tree-row-home"));
+      expect(navigateTo).toHaveBeenCalledWith("/");
+      await waitFor(() => expect(setCursor).toHaveBeenCalledWith("home"));
+      expect(selectOnly).toHaveBeenCalledWith("home");
+    });
+
+    it("Ctrl+клик и Shift+клик по узлу вне текущей директории тоже переходят и выделяют одиночно (модификаторы игнорируются)", async () => {
+      const loadChildren = vi.fn((path: string) =>
+        Promise.resolve(path === "/" ? [file("home", "directory")] : []),
+      );
+      const navigateTo = vi.fn(() => Promise.resolve());
+      const selectOnly = vi.fn();
+      const toggleSelected = vi.fn();
+      const selectRange = vi.fn();
+      renderWithProviders(
+        <FilePanel
+          panel={makeController({ navigateTo, selectOnly, toggleSelected, selectRange })}
+          active
+          onActivate={vi.fn()}
+          loadChildren={loadChildren}
+        />,
+        { viewMode: "tree" },
+      );
+      await waitFor(() => expect(screen.getByTestId("panel-tree-row-home")).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId("panel-tree-row-home"), { ctrlKey: true, shiftKey: true });
+      // Модификаторы (Ctrl/Shift) для узлов вне cwd неразличимы — переход
+      // всегда сбрасывает предыдущее выделение, поэтому вызывается тот же
+      // selectOnly, а не toggleSelected/selectRange.
+      expect(navigateTo).toHaveBeenCalledWith("/");
+      await waitFor(() => expect(selectOnly).toHaveBeenCalledWith("home"));
+      expect(toggleSelected).not.toHaveBeenCalled();
+      expect(selectRange).not.toHaveBeenCalled();
     });
   });
 });

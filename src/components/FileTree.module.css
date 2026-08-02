@@ -38,6 +38,21 @@
   opacity: 0.5;
 }
 
+/* Узел, соответствующий текущей директории панели — ориентир «где я нахожусь». */
+.currentDirRow .name {
+  text-decoration: underline;
+  text-decoration-color: var(--color-accent);
+}
+
+.rootState {
+  padding: var(--space-5) var(--space-4);
+  color: var(--color-text-muted);
+}
+
+.rootError {
+  color: var(--color-danger);
+}
+
 .twisty {
   display: inline-flex;
   align-items: center;
