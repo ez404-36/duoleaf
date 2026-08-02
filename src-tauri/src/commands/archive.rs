@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::commands::fs::AppState;
 use crate::core::archive::{self, ArchiveEntry};
+use crate::core::fs_error::CommandError;
 use crate::core::sftp_native::entry::FileKind;
 use crate::core::sftp_native::{transfer, SftpClient};
 
@@ -32,12 +33,13 @@ pub struct ArchiveSource {
 /// Создаёт локальный архив `dest` из локальных источников.
 ///
 /// # Errors
-/// Строка-ошибка при неизвестном формате/сбое I/O.
+/// [`CommandError`] с кодом `archiveUnknownFormat`/`archiveSourceMissing`
+/// или кодом ФС при сбое I/O.
 #[tauri::command]
 pub async fn archive_create_local(
     dest: String,
     sources: Vec<ArchiveSource>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let dest = PathBuf::from(dest);
     let entries: Vec<ArchiveEntry> = sources
         .into_iter()
@@ -48,22 +50,23 @@ pub async fn archive_create_local(
         .collect();
     tokio::task::spawn_blocking(move || archive::create_local(&dest, &entries))
         .await
-        .map_err(|e| format!("сбой задачи архивации: {e}"))?
-        .map_err(|e| e.to_string())
+        .map_err(|e| CommandError::other(format!("сбой задачи архивации: {e}")))?
+        .map_err(CommandError::from_err)
 }
 
 /// Распаковывает локальный архив `src` в директорию `dest_dir`.
 ///
 /// # Errors
-/// Строка-ошибка при неизвестном формате/небезопасной записи/сбое I/O.
+/// [`CommandError`] с кодом `archiveUnknownFormat`/`archiveUnsafeEntry`
+/// или кодом ФС при сбое I/O.
 #[tauri::command]
-pub async fn archive_extract_local(src: String, dest_dir: String) -> Result<(), String> {
+pub async fn archive_extract_local(src: String, dest_dir: String) -> Result<(), CommandError> {
     let src = PathBuf::from(src);
     let dest_dir = PathBuf::from(dest_dir);
     tokio::task::spawn_blocking(move || archive::extract_local(&src, &dest_dir))
         .await
-        .map_err(|e| format!("сбой задачи распаковки: {e}"))?
-        .map_err(|e| e.to_string())
+        .map_err(|e| CommandError::other(format!("сбой задачи распаковки: {e}")))?
+        .map_err(CommandError::from_err)
 }
 
 /// Уникальная временная рабочая директория для remote-архивации.
@@ -84,9 +87,9 @@ async fn download_tree(
     remote: &str,
     local: &Path,
     cancel: &CancellationToken,
-) -> Result<(), String> {
-    let entries = sftp.list_dir(remote).await.map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(local).map_err(|e| e.to_string())?;
+) -> Result<(), CommandError> {
+    let entries = sftp.list_dir(remote).await.map_err(CommandError::from_err)?;
+    std::fs::create_dir_all(local).map_err(CommandError::from_err)?;
     for entry in entries {
         let remote_child = crate::core::local_fs::path::posix_join(remote, &entry.name);
         let local_child = local.join(&entry.name);
@@ -101,7 +104,7 @@ async fn download_tree(
             FileKind::File => {
                 transfer::download(sftp, &remote_child, &local_child, cancel, |_| {})
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(CommandError::from_err)?;
             }
         }
     }
@@ -114,19 +117,19 @@ async fn upload_tree(
     local: &Path,
     remote: &str,
     cancel: &CancellationToken,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     sftp.mkdir(remote).await.ok(); // директория могла уже существовать
-    for entry in std::fs::read_dir(local).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(local).map_err(CommandError::from_err)? {
+        let entry = entry.map_err(CommandError::from_err)?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let remote_child = crate::core::local_fs::path::posix_join(remote, &name);
-        let meta = entry.metadata().map_err(|e| e.to_string())?;
+        let meta = entry.metadata().map_err(CommandError::from_err)?;
         if meta.is_dir() {
             Box::pin(upload_tree(sftp, &entry.path(), &remote_child, cancel)).await?;
         } else {
             transfer::upload(sftp, &entry.path(), &remote_child, None, cancel, |_| {})
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(CommandError::from_err)?;
         }
     }
     Ok(())
@@ -136,19 +139,19 @@ async fn upload_tree(
 /// temp, пакует локально, загружает архив обратно на remote-путь `dest`.
 ///
 /// # Errors
-/// Строка-ошибка при отсутствии сессии/сбое передачи/архивации.
+/// [`CommandError`] при отсутствии сессии/сбое передачи/архивации.
 #[tauri::command]
 pub async fn archive_create_remote(
     state: State<'_, AppState>,
     alias: String,
     dest: String,
     sources: Vec<ArchiveSource>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let session = state
         .manager
         .get(&alias)
         .await
-        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
+        .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     let sftp = session.sftp();
     let cancel = CancellationToken::new();
 
@@ -159,14 +162,14 @@ pub async fn archive_create_remote(
     let mut entries = Vec::new();
     for src in &sources {
         let local_src = workdir.join(&src.name);
-        let stat = sftp.stat(&src.path).await.map_err(|e| e.to_string())?;
+        let stat = sftp.stat(&src.path).await.map_err(CommandError::from_err)?;
         if stat.is_dir() {
             download_tree(sftp, &src.path, &local_src, &cancel).await?;
         } else {
-            std::fs::create_dir_all(&workdir).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(&workdir).map_err(CommandError::from_err)?;
             transfer::download(sftp, &src.path, &local_src, &cancel, |_| {})
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(CommandError::from_err)?;
         }
         entries.push(ArchiveEntry {
             name: src.name.clone(),
@@ -180,13 +183,13 @@ pub async fn archive_create_remote(
     let local_archive_cl = local_archive.clone();
     tokio::task::spawn_blocking(move || archive::create_local(&local_archive_cl, &entries))
         .await
-        .map_err(|e| format!("сбой задачи архивации: {e}"))?
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| CommandError::other(format!("сбой задачи архивации: {e}")))?
+        .map_err(CommandError::from_err)?;
 
     // 3. Загружаем архив на remote.
     transfer::upload(sftp, &local_archive, &dest, None, &cancel, |_| {})
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(CommandError::from_err)?;
 
     drop(cleanup);
     Ok(())
@@ -196,32 +199,32 @@ pub async fn archive_create_remote(
 /// загружает результат в remote-директорию `dest_dir`.
 ///
 /// # Errors
-/// Строка-ошибка при отсутствии сессии/сбое передачи/распаковки.
+/// [`CommandError`] при отсутствии сессии/сбое передачи/распаковки.
 #[tauri::command]
 pub async fn archive_extract_remote(
     state: State<'_, AppState>,
     alias: String,
     src: String,
     dest_dir: String,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let session = state
         .manager
         .get(&alias)
         .await
-        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
+        .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     let sftp = session.sftp();
     let cancel = CancellationToken::new();
 
     let workdir = temp_workdir("extract");
     let cleanup = TempCleanup(workdir.clone());
-    std::fs::create_dir_all(&workdir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&workdir).map_err(CommandError::from_err)?;
 
     // 1. Скачиваем архив.
     let archive_name = posix_basename(&src);
     let local_archive = workdir.join(&archive_name);
     transfer::download(sftp, &src, &local_archive, &cancel, |_| {})
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(CommandError::from_err)?;
 
     // 2. Распаковываем локально.
     let extract_dir = workdir.join("extracted");
@@ -229,8 +232,8 @@ pub async fn archive_extract_remote(
     let local_archive_cl = local_archive.clone();
     tokio::task::spawn_blocking(move || archive::extract_local(&local_archive_cl, &extract_dir_cl))
         .await
-        .map_err(|e| format!("сбой задачи распаковки: {e}"))?
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| CommandError::other(format!("сбой задачи распаковки: {e}")))?
+        .map_err(CommandError::from_err)?;
 
     // 3. Загружаем распакованное дерево в remote-директорию.
     upload_tree(sftp, &extract_dir, &dest_dir, &cancel).await?;
@@ -258,6 +261,7 @@ impl Drop for TempCleanup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::fs_error::FsErrorCode;
 
     #[test]
     fn posix_basename_extracts_last() {
@@ -332,7 +336,10 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(err.contains("формат"));
+        // Код, а не подстрока текста: UI переводит его в понятное сообщение
+        // с именем файла, а не показывает техническую фразу.
+        assert_eq!(err.code, FsErrorCode::ArchiveUnknownFormat);
+        assert_eq!(err.params.get("name").map(String::as_str), Some("bad.rar"));
     }
 
     #[test]

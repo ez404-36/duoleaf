@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 
 use super::{DirLister, ListedEntry};
+use crate::core::fs_error::CommandError;
 use crate::core::local_fs::path::{local_join, posix_join};
 use crate::core::sftp_native::entry::FileKind;
 use crate::core::sftp_native::SftpClient;
@@ -28,27 +29,32 @@ impl DirLister for LocalLister {
             .into_owned()
     }
 
-    async fn list(&self, path: &str) -> Result<Vec<ListedEntry>, String> {
+    async fn list(&self, path: &str) -> Result<Vec<ListedEntry>, CommandError> {
         // Листинг локальной ФС синхронный — выполняем в блокирующем контексте.
         let path = path.to_string();
         let entries = tokio::task::spawn_blocking(move || list_local(&path))
             .await
-            .map_err(|e| format!("сбой задачи листинга: {e}"))??;
+            // Паника/отмена блокирующей задачи — сбой рантайма, а не ФС:
+            // своей категории у него нет, показываем технический текст.
+            .map_err(|e| CommandError::other(format!("сбой задачи листинга: {e}")))??;
         Ok(entries)
     }
 }
 
-fn list_local(path: &str) -> Result<Vec<ListedEntry>, String> {
+fn list_local(path: &str) -> Result<Vec<ListedEntry>, CommandError> {
     let mut out = Vec::new();
-    let read_dir = std::fs::read_dir(path).map_err(|e| e.to_string())?;
+    let read_dir = std::fs::read_dir(path).map_err(CommandError::from_err)?;
     for dir_entry in read_dir {
-        let dir_entry = dir_entry.map_err(|e| e.to_string())?;
+        let dir_entry = dir_entry.map_err(CommandError::from_err)?;
         let name = match dir_entry.file_name().into_string() {
             Ok(name) => name,
             Err(_) => continue, // не-UTF-8 имя пропускаем при поиске
         };
         // symlink_metadata: тип самого симлинка, без следования.
-        let meta = dir_entry.path().symlink_metadata().map_err(|e| e.to_string())?;
+        let meta = dir_entry
+            .path()
+            .symlink_metadata()
+            .map_err(CommandError::from_err)?;
         let ft = meta.file_type();
         out.push(ListedEntry {
             name,
@@ -78,8 +84,12 @@ impl DirLister for SftpLister<'_> {
         posix_join(base, name)
     }
 
-    async fn list(&self, path: &str) -> Result<Vec<ListedEntry>, String> {
-        let entries = self.sftp.list_dir(path).await.map_err(|e| e.to_string())?;
+    async fn list(&self, path: &str) -> Result<Vec<ListedEntry>, CommandError> {
+        let entries = self
+            .sftp
+            .list_dir(path)
+            .await
+            .map_err(CommandError::from_err)?;
         Ok(entries
             .into_iter()
             .map(|e| ListedEntry {
@@ -94,6 +104,7 @@ impl DirLister for SftpLister<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::fs_error::FsErrorCode;
     use std::io::Write;
     use std::path::Path;
 
@@ -164,12 +175,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn local_list_missing_dir_errors() {
+    async fn local_list_missing_dir_errors_with_not_found_code() {
         let lister = LocalLister;
         let err = lister
             .list("/nonexistent/duoleaf/search/xyz")
             .await
             .unwrap_err();
-        assert!(!err.is_empty());
+        // Именно код, а не только непустая строка: UI переводит его в «Путь не
+        // найден» вместо дампа `os error 2`.
+        assert_eq!(err.code, FsErrorCode::NotFound);
+        assert!(!err.message.is_empty(), "диагностика сохранена");
+    }
+
+    // Массовый случай при обходе системных каталогов: отказ по правам обязан
+    // приходить категоризованным, иначе UI печатает `(os error 13)`.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn local_list_permission_denied_code() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let td = TempDir::new("denied");
+        let locked = td.path.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let lister = LocalLister;
+        let result = lister.list(&locked.to_string_lossy()).await;
+
+        // root обходит permission bits (CAP_DAC_OVERRIDE) — листинг успешен,
+        // и это корректное поведение ядра, а не провал теста.
+        if nix::unistd::Uid::effective().is_root() {
+            assert!(result.is_ok(), "root читает директорию без прав доступа");
+        } else {
+            let err = result.unwrap_err();
+            assert_eq!(err.code, FsErrorCode::PermissionDenied);
+        }
+
+        // Возврат прав, иначе TempDir::drop не удалит директорию.
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 }

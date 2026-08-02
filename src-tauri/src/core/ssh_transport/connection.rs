@@ -13,6 +13,7 @@ use russh::keys::PublicKeyBase64;
 
 use super::auth::{AuthConfig, AuthMethodKind};
 use super::known_hosts::{HostKeyDecision, HostKeyVerifier, KnownHostsEntry};
+use crate::core::fs_error::{ErrorParams, FsErrorCode, FsErrorKind};
 
 /// Ошибка подключения/аутентификации.
 #[derive(Debug)]
@@ -34,9 +35,23 @@ impl fmt::Display for ConnectionError {
         match self {
             ConnectionError::Russh(e) => write!(f, "ошибка ssh-транспорта: {e}"),
             ConnectionError::AuthFailed => write!(f, "аутентификация не удалась"),
-            ConnectionError::HostKeyRejected(d) => {
-                write!(f, "host-key отклонён: {d:?}")
+            // Раньше здесь печаталось Debug-представление энума (`Unknown {
+            // fingerprint: "…" }`) — оно утекало прямо в UI. Теперь поля
+            // раскрываются явно; сам текст остаётся техническим (фолбэк
+            // диагностики), а пользователю показывается перевод по коду.
+            ConnectionError::HostKeyRejected(HostKeyDecision::Trusted) => {
+                write!(f, "host-key отклонён политикой")
             }
+            ConnectionError::HostKeyRejected(HostKeyDecision::Unknown { fingerprint }) => {
+                write!(f, "host-key неизвестен, отпечаток {fingerprint}")
+            }
+            ConnectionError::HostKeyRejected(HostKeyDecision::Changed {
+                fingerprint,
+                known_key_type,
+            }) => write!(
+                f,
+                "host-key изменился: новый отпечаток {fingerprint}, ранее известен ключ {known_key_type}"
+            ),
             ConnectionError::Io(e) => write!(f, "ошибка ввода-вывода: {e}"),
             ConnectionError::KeyLoad(msg) => write!(f, "не удалось загрузить ключ: {msg}"),
         }
@@ -44,6 +59,48 @@ impl fmt::Display for ConnectionError {
 }
 
 impl std::error::Error for ConnectionError {}
+
+impl FsErrorKind for ConnectionError {
+    fn fs_error_code(&self) -> FsErrorCode {
+        match self {
+            ConnectionError::AuthFailed => FsErrorCode::SshAuthFailed,
+            // `Trusted` не отклоняется политикой (см. `needs_confirmation`),
+            // поэтому у него нет своей переводимой формулировки — если он всё
+            // же всплывёт, честнее показать технический текст, чем ложное
+            // «ключ неизвестен».
+            ConnectionError::HostKeyRejected(HostKeyDecision::Trusted) => FsErrorCode::Other,
+            ConnectionError::HostKeyRejected(HostKeyDecision::Unknown { .. }) => {
+                FsErrorCode::SshHostKeyUnknown
+            }
+            ConnectionError::HostKeyRejected(HostKeyDecision::Changed { .. }) => {
+                FsErrorCode::SshHostKeyChanged
+            }
+            ConnectionError::KeyLoad(_) => FsErrorCode::SshKeyLoadFailed,
+            ConnectionError::Io(e) => FsErrorCode::from_io(e),
+            // russh::Error — ошибка чужой библиотеки без структурной
+            // категоризации (сеть, версия протокола, таймаут в одном типе):
+            // парсить её текст регулярками было бы хрупко, поэтому
+            // технический текст показывается как есть.
+            ConnectionError::Russh(_) => FsErrorCode::Other,
+        }
+    }
+
+    fn fs_error_params(&self) -> ErrorParams {
+        match self {
+            ConnectionError::HostKeyRejected(HostKeyDecision::Unknown { fingerprint }) => {
+                ErrorParams::from([("fingerprint".to_string(), fingerprint.clone())])
+            }
+            ConnectionError::HostKeyRejected(HostKeyDecision::Changed {
+                fingerprint,
+                known_key_type,
+            }) => ErrorParams::from([
+                ("fingerprint".to_string(), fingerprint.clone()),
+                ("knownKeyType".to_string(), known_key_type.clone()),
+            ]),
+            _ => ErrorParams::new(),
+        }
+    }
+}
 
 impl From<russh::Error> for ConnectionError {
     fn from(e: russh::Error) -> Self {
@@ -358,5 +415,103 @@ mod tests {
         let io: ConnectionError = std::io::Error::other("x").into();
         assert!(io.to_string().contains("ввода-вывода"));
         let _: &dyn std::error::Error = &ConnectionError::AuthFailed;
+    }
+
+    // Регрессия: `Display` печатал `{d:?}` — Debug-представление Rust-энума
+    // (`Unknown { fingerprint: "SHA256:abc" }`) утекало в UI как есть.
+    #[test]
+    fn host_key_rejected_display_is_not_debug_dump() {
+        let unknown = ConnectionError::HostKeyRejected(HostKeyDecision::Unknown {
+            fingerprint: "SHA256:abc".into(),
+        })
+        .to_string();
+        assert!(!unknown.contains("Unknown"), "утечка имени варианта: {unknown}");
+        assert!(!unknown.contains("fingerprint:"), "утечка имени поля: {unknown}");
+        assert!(unknown.contains("SHA256:abc"), "отпечаток сохранён: {unknown}");
+
+        let changed = ConnectionError::HostKeyRejected(HostKeyDecision::Changed {
+            fingerprint: "SHA256:new".into(),
+            known_key_type: "ssh-ed25519".into(),
+        })
+        .to_string();
+        assert!(!changed.contains("Changed"), "утечка имени варианта: {changed}");
+        assert!(!changed.contains("known_key_type"), "утечка имени поля: {changed}");
+        assert!(changed.contains("SHA256:new"));
+        assert!(changed.contains("ssh-ed25519"));
+    }
+
+    #[test]
+    fn error_codes_map_per_variant() {
+        assert_eq!(
+            ConnectionError::AuthFailed.fs_error_code(),
+            FsErrorCode::SshAuthFailed
+        );
+        assert_eq!(
+            ConnectionError::KeyLoad("bad".into()).fs_error_code(),
+            FsErrorCode::SshKeyLoadFailed
+        );
+        assert_eq!(
+            ConnectionError::HostKeyRejected(HostKeyDecision::Unknown {
+                fingerprint: "fp".into()
+            })
+            .fs_error_code(),
+            FsErrorCode::SshHostKeyUnknown
+        );
+        assert_eq!(
+            ConnectionError::HostKeyRejected(HostKeyDecision::Changed {
+                fingerprint: "fp".into(),
+                known_key_type: "ssh-rsa".into()
+            })
+            .fs_error_code(),
+            FsErrorCode::SshHostKeyChanged
+        );
+        // Trusted политикой не отклоняется — своей формулировки нет.
+        assert_eq!(
+            ConnectionError::HostKeyRejected(HostKeyDecision::Trusted).fs_error_code(),
+            FsErrorCode::Other
+        );
+    }
+
+    #[test]
+    fn io_variant_keeps_fs_codes() {
+        let denied: ConnectionError =
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, "x").into();
+        assert_eq!(denied.fs_error_code(), FsErrorCode::PermissionDenied);
+        let missing: ConnectionError =
+            std::io::Error::new(std::io::ErrorKind::NotFound, "x").into();
+        assert_eq!(missing.fs_error_code(), FsErrorCode::NotFound);
+    }
+
+    #[test]
+    fn host_key_params_carry_fingerprint_and_key_type() {
+        let unknown = ConnectionError::HostKeyRejected(HostKeyDecision::Unknown {
+            fingerprint: "SHA256:abc".into(),
+        });
+        assert_eq!(
+            unknown.fs_error_params().get("fingerprint").map(String::as_str),
+            Some("SHA256:abc")
+        );
+
+        let changed = ConnectionError::HostKeyRejected(HostKeyDecision::Changed {
+            fingerprint: "SHA256:new".into(),
+            known_key_type: "ssh-ed25519".into(),
+        });
+        let params = changed.fs_error_params();
+        assert_eq!(params.get("fingerprint").map(String::as_str), Some("SHA256:new"));
+        assert_eq!(
+            params.get("knownKeyType").map(String::as_str),
+            Some("ssh-ed25519")
+        );
+    }
+
+    #[test]
+    fn variants_without_params_report_empty_map() {
+        assert!(ConnectionError::AuthFailed.fs_error_params().is_empty());
+        assert!(ConnectionError::KeyLoad("bad".into())
+            .fs_error_params()
+            .is_empty());
+        assert!(ConnectionError::HostKeyRejected(HostKeyDecision::Trusted)
+            .fs_error_params()
+            .is_empty());
     }
 }

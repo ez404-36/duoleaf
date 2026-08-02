@@ -24,8 +24,13 @@
   cursor: pointer;
 }
 
-.item:hover {
+.item:hover:not(:disabled) {
   background: var(--color-bg-hover);
+}
+
+.item:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .item:focus-visible {

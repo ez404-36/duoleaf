@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import type { LoadDir, PanelController } from "./usePanel";
+import { FsError } from "@/types/fsError";
 import { usePanel } from "./usePanel";
 
 const local: PanelSource = { kind: "local" };
@@ -107,15 +108,28 @@ describe("usePanel", () => {
   it("обрабатывает ошибку загрузки", async () => {
     const load: LoadDir = vi.fn(() => Promise.reject(new Error("нет доступа")));
     const { result } = renderHook(() => usePanel(local, "/home", load));
-    await waitFor(() => expect(result.current.error).toBe("нет доступа"));
+    await waitFor(() => expect(result.current.error?.message).toBe("нет доступа"));
+    // Обычная Error не несёт кода ФС — она уже осмысленна, категория `other`.
+    expect(result.current.error?.code).toBe("other");
     expect(result.current.entries).toEqual([]);
   });
 
-  it("ошибка не-Error приводится к строке", async () => {
+  it("сохраняет код ошибки ФС для перевода в UI", async () => {
+    const load: LoadDir = vi.fn(() =>
+      Promise.reject(new FsError("permissionDenied", "ошибка ввода-вывода: … (os error 13)")),
+    );
+    const { result } = renderHook(() => usePanel(local, "/home", load));
+    await waitFor(() => expect(result.current.error?.code).toBe("permissionDenied"));
+    // Технические детали не теряются — доступны для диагностики.
+    expect(result.current.error?.message).toContain("os error 13");
+  });
+
+  it("ошибка не-Error нормализуется с сохранением текста", async () => {
     // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
     const load: LoadDir = vi.fn(() => Promise.reject("строковый сбой"));
     const { result } = renderHook(() => usePanel(local, "/home", load));
-    await waitFor(() => expect(result.current.error).toBe("строковый сбой"));
+    await waitFor(() => expect(result.current.error?.message).toBe("строковый сбой"));
+    expect(result.current.error?.code).toBe("other");
   });
 
   it("сортировка переключается", async () => {
@@ -631,8 +645,12 @@ describe("usePanel", () => {
     it("без resolveInitialPath использует фиксированный initialPath (прежнее поведение)", async () => {
       const load = makeLoader({ "/home/egor": [file("a")] });
       const { result } = renderHook(() => usePanel(local, "/home/egor", load));
-      await waitFor(() => expect(result.current.path).toBe("/home/egor"));
-      expect(result.current.entries).toHaveLength(1);
+      // Ждём именно ЛИСТИНГ, а не `path`: `path` инициализируется значением
+      // `initialPath` сразу при монтировании, поэтому `waitFor` на нём
+      // проходит на первом же тике — до завершения загрузки. Из-за этого
+      // проверка `entries` гонялась с резолвом промиса `loadDir` (флак).
+      await waitFor(() => expect(result.current.entries).toHaveLength(1));
+      expect(result.current.path).toBe("/home/egor");
     });
 
     it("с resolveInitialPath грузит путь, который он вернул, а не initialPath", async () => {
@@ -687,7 +705,9 @@ describe("usePanel", () => {
       const { result } = renderHook(() =>
         usePanel(remote, "/home/local", load, resolveInitialPath),
       );
-      await waitFor(() => expect(result.current.error).toBe("нет активной сессии для eist_cruiser"));
+      await waitFor(() =>
+        expect(result.current.error?.message).toBe("нет активной сессии для eist_cruiser"),
+      );
       expect(result.current.entries).toEqual([]);
       expect(result.current.loading).toBe(false);
     });

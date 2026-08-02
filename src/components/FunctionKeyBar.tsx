@@ -1,7 +1,7 @@
 import type { JSX, WheelEvent as ReactWheelEvent } from "react";
 import { useSettings } from "@/settings/useSettings";
 import type { PanelAction } from "@/lib/panelShortcuts";
-import { ACTION_LABEL_KEY, requiresTarget } from "@/lib/panelShortcuts";
+import { ACTION_LABEL_KEY, requiresTarget, requiresWritableParent } from "@/lib/panelShortcuts";
 import { formatCombo } from "@/lib/keymap";
 import styles from "./FunctionKeyBar.module.css";
 
@@ -21,6 +21,13 @@ export interface FunctionKeyBarProps {
   readonly activeActions: readonly PanelAction[];
   /** Есть ли цель (выделение/курсор) — гейт для действий, требующих цель. */
   readonly hasTarget: boolean;
+  /**
+   * Разрешают ли права ФС изменять **все** текущие цели активной панели —
+   * гейт для действий, требующих write на родительскую директорию
+   * (`delete`/`trash`/`rename`, см. {@link requiresWritableParent}). Для
+   * remote-источников и не-Unix ФС всегда `true` (см. `lib/writeAccess`).
+   */
+  readonly canModify: boolean;
 }
 
 /**
@@ -51,6 +58,7 @@ export function FunctionKeyBar({
   actions,
   activeActions,
   hasTarget,
+  canModify,
 }: FunctionKeyBarProps): JSX.Element {
   const { t, keymap } = useSettings();
 
@@ -76,7 +84,8 @@ export function FunctionKeyBar({
     <div className={styles.bar} data-testid="function-key-bar" onWheel={handleWheel}>
       {activeActions.map((action) => {
         const needsTarget = requiresTarget(action);
-        const disabled = needsTarget && !hasTarget;
+        const disabled =
+          (needsTarget && !hasTarget) || (requiresWritableParent(action) && !canModify);
         const text = t(ACTION_LABEL_KEY[action]);
         // Badge — из текущей раскладки (первая назначенная комбинация), чтобы
         // строка отражала переназначения хоткеев в настройках.

@@ -8,6 +8,8 @@ import type { PanelSource } from "@/types/panel";
 import type { SortKey, SortState } from "@/lib/fileSort";
 import { filterEntries, filterHidden, sortEntries, toggleSort } from "@/lib/fileSort";
 import { isRoot, joinPath, parentPath } from "@/lib/fsPath";
+import type { FsError } from "@/types/fsError";
+import { toFsError } from "@/types/fsError";
 
 /** Функция загрузки листинга директории (инъекция). */
 export type LoadDir = (source: PanelSource, path: string) => Promise<FileEntry[]>;
@@ -53,7 +55,16 @@ export interface PanelController {
   readonly sort: SortState;
   readonly selected: ReadonlySet<string>;
   readonly loading: boolean;
-  readonly error: string | null;
+  /**
+   * Ошибка последней загрузки листинга или `null`.
+   *
+   * Хранится как {@link FsError}, а не как строка: код ошибки нужен для
+   * перевода в локализованное сообщение при рендере (`fsErrorText`) — иначе
+   * пользователь видел бы технический текст от ОС в её собственной локали.
+   * `.message` (технические детали) остаётся доступным, т.к. `FsError`
+   * наследует `Error`.
+   */
+  readonly error: FsError | null;
   readonly cursor: string | null;
   /** Текущая строка inline-фильтра списка (по подстроке имени). Пустая = без фильтра. */
   readonly filter: string;
@@ -186,7 +197,7 @@ export function usePanel(
   const [sort, setSortState] = useState<SortState>(DEFAULT_SORT);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FsError | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   // Inline-фильтр списка (по подстроке имени). Сбрасывается при смене
   // директории (навигация), но сохраняется при reload (F2) — см. ниже.
@@ -225,7 +236,7 @@ export function usePanel(
         setSelected(new Set());
         anchorRef.current = null;
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(toFsError(e));
         setEntries([]);
       } finally {
         setLoading(false);
@@ -266,7 +277,7 @@ export function usePanel(
         })
         .catch((e: unknown) => {
           if (!cancelled) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(toFsError(e));
             setEntries([]);
             setLoading(false);
           }

@@ -7,7 +7,9 @@ import {
   extractArchive as defaultExtract,
   isSupportedArchiveName,
 } from "@/services/archive";
-import { pluralRu } from "@/lib/pluralRu";
+import { FsError, toFsError } from "@/types/fsError";
+import { fsErrorText } from "@/lib/fsErrorText";
+import { useSettings } from "@/settings/useSettings";
 import styles from "./ArchiveDialog.module.css";
 
 /** Режим диалога: упаковка выбранных записей или распаковка архива. */
@@ -65,11 +67,14 @@ export function ArchiveDialog({
   onClose,
   deps = defaultDeps,
 }: ArchiveDialogProps): JSX.Element {
+  const { t } = useSettings();
   const [archiveName, setArchiveName] = useState(
     mode.kind === "create" ? "archive.zip" : "",
   );
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Ошибка хранится как `FsError` (код + params), а не как готовая строка:
+  // перевод должен следовать смене локали, а не фиксироваться на момент сбоя.
+  const [error, setError] = useState<FsError | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -87,7 +92,13 @@ export function ArchiveDialog({
     try {
       if (mode.kind === "create") {
         if (!isSupportedArchiveName(archiveName)) {
-          throw new Error("Неподдерживаемый формат: используйте .zip, .tar, .tar.gz или .tgz");
+          // Клиентская предпроверка формата отдаёт тот же код, что и backend
+          // (`ArchiveError::UnknownFormat`) — одна причина отказа не должна
+          // иметь двух разных формулировок в зависимости от того, кто её
+          // обнаружил раньше.
+          throw new FsError("archiveUnknownFormat", `неподдерживаемый формат: ${archiveName}`, {
+            name: archiveName,
+          });
         }
         await deps.create(source, join(dir, archiveName), mode.sources);
       } else {
@@ -96,7 +107,7 @@ export function ArchiveDialog({
       onDone();
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(toFsError(e));
     } finally {
       setBusy(false);
     }
@@ -108,32 +119,31 @@ export function ArchiveDialog({
         className={styles.dialog}
         role="dialog"
         aria-modal="true"
-        aria-label={mode.kind === "create" ? "Создать архив" : "Распаковать архив"}
+        aria-label={mode.kind === "create" ? t("archive.createTitle", { count: mode.sources.length }) : t("archive.extractTitle")}
         data-testid="archive-dialog"
         onClick={(e) => e.stopPropagation()}
       >
         {mode.kind === "create" ? (
           <>
             <h2 className={styles.title}>
-              Создать архив ({mode.sources.length}{" "}
-              {pluralRu(mode.sources.length, { one: "объект", few: "объекта", many: "объектов" })})
+              {t("archive.createTitle", { count: mode.sources.length })}
             </h2>
             <label className={styles.field}>
-              <span className={styles.label}>Имя архива</span>
+              <span className={styles.label}>{t("archive.name")}</span>
               <input
                 className={styles.input}
                 type="text"
                 value={archiveName}
-                aria-label="Имя архива"
+                aria-label={t("archive.name")}
                 data-testid="archive-name"
                 onChange={(e) => setArchiveName(e.target.value)}
               />
             </label>
-            <p className={styles.hint}>Форматы: .zip, .tar, .tar.gz, .tgz</p>
+            <p className={styles.hint}>{t("archive.formats")}</p>
           </>
         ) : (
           <>
-            <h2 className={styles.title}>Распаковать архив</h2>
+            <h2 className={styles.title}>{t("archive.extractTitle")}</h2>
             <p className={styles.hint} data-testid="archive-extract-name">
               {mode.archiveName} → {dir}
             </p>
@@ -142,13 +152,13 @@ export function ArchiveDialog({
 
         {source.kind === "remote" && (
           <p className={styles.warning} data-testid="archive-remote-warning">
-            Архивация remote-дерева идёт транзитом через локальную машину и может быть медленной.
+            {t("archive.remoteWarning")}
           </p>
         )}
 
         {error !== null && (
           <p className={styles.error} role="alert">
-            {error}
+            {fsErrorText(error, t)}
           </p>
         )}
 
@@ -160,7 +170,7 @@ export function ArchiveDialog({
             onClick={() => void run()}
             data-testid="archive-run"
           >
-            {mode.kind === "create" ? "Создать" : "Распаковать"}
+            {mode.kind === "create" ? t("archive.create") : t("archive.extract")}
           </button>
           <button
             type="button"
@@ -169,7 +179,7 @@ export function ArchiveDialog({
             onClick={onClose}
             data-testid="archive-close"
           >
-            Отмена
+            {t("action.cancel")}
           </button>
         </div>
       </div>

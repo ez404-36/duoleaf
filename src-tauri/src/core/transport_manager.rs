@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
+use crate::core::fs_error::{one_param, ErrorParams, FsErrorCode, FsErrorKind};
 use crate::core::sftp_native::SftpClient;
 use crate::core::ssh::{default_config_path, InventoryService, SshHost};
 use crate::core::ssh_transport::{
@@ -66,6 +67,28 @@ impl std::fmt::Display for ManagerError {
 }
 
 impl std::error::Error for ManagerError {}
+
+impl FsErrorKind for ManagerError {
+    fn fs_error_code(&self) -> FsErrorCode {
+        match self {
+            ManagerError::HostNotFound(_) => FsErrorCode::SshHostNotFound,
+            ManagerError::NoHome => FsErrorCode::SshNoHome,
+            ManagerError::Connection(e) => e.fs_error_code(),
+            // Строка от russh-sftp при открытии канала: структурного статуса
+            // на этом этапе нет (в отличие от `SftpError::Status` при
+            // операциях), поэтому категоризировать нечем — показываем текст.
+            ManagerError::Sftp(_) => FsErrorCode::Other,
+        }
+    }
+
+    fn fs_error_params(&self) -> ErrorParams {
+        match self {
+            ManagerError::HostNotFound(alias) => one_param("alias", alias.clone()),
+            ManagerError::Connection(e) => e.fs_error_params(),
+            ManagerError::NoHome | ManagerError::Sftp(_) => ErrorParams::new(),
+        }
+    }
+}
 
 impl From<ConnectionError> for ManagerError {
     fn from(e: ConnectionError) -> Self {
@@ -225,6 +248,51 @@ mod tests {
         let conn: ManagerError = ConnectionError::AuthFailed.into();
         assert!(conn.to_string().contains("аутентификация"));
         let _: &dyn std::error::Error = &ManagerError::NoHome;
+    }
+
+    #[test]
+    fn error_codes_map_per_variant() {
+        assert_eq!(
+            ManagerError::HostNotFound("web".into()).fs_error_code(),
+            FsErrorCode::SshHostNotFound
+        );
+        assert_eq!(ManagerError::NoHome.fs_error_code(), FsErrorCode::SshNoHome);
+        // Строка от russh-sftp при открытии канала структуры не имеет.
+        assert_eq!(
+            ManagerError::Sftp("channel closed".into()).fs_error_code(),
+            FsErrorCode::Other
+        );
+    }
+
+    // Обёртка обязана прокидывать код и параметры вложенной ошибки, иначе
+    // TOFU-подтверждение и провал аутентификации схлопнулись бы в `other`.
+    #[test]
+    fn connection_variant_delegates_code_and_params() {
+        let auth: ManagerError = ConnectionError::AuthFailed.into();
+        assert_eq!(auth.fs_error_code(), FsErrorCode::SshAuthFailed);
+
+        let host_key: ManagerError = ConnectionError::HostKeyRejected(
+            crate::core::ssh_transport::HostKeyDecision::Unknown {
+                fingerprint: "SHA256:abc".into(),
+            },
+        )
+        .into();
+        assert_eq!(host_key.fs_error_code(), FsErrorCode::SshHostKeyUnknown);
+        assert_eq!(
+            host_key
+                .fs_error_params()
+                .get("fingerprint")
+                .map(String::as_str),
+            Some("SHA256:abc")
+        );
+    }
+
+    #[test]
+    fn host_not_found_carries_alias_param() {
+        let params = ManagerError::HostNotFound("web".into()).fs_error_params();
+        assert_eq!(params.get("alias").map(String::as_str), Some("web"));
+        assert!(ManagerError::NoHome.fs_error_params().is_empty());
+        assert!(ManagerError::Sftp("x".into()).fs_error_params().is_empty());
     }
 
     #[tokio::test]

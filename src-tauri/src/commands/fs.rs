@@ -3,6 +3,11 @@
 //! Local-команды делегируют в `core::local_fs`/`core::viewer`; remote-команды —
 //! в `TransportManager` (управляемое состояние). Тонкий слой: вся логика и её
 //! тесты — в `core`.
+//!
+//! Ошибки отдаются структурой [`CommandError`] (код + технический текст), а не
+//! голой строкой: код позволяет frontend-у показать переводимое сообщение
+//! («Нет доступа») вместо дампа `io::Error` в локали ОС. Нормализация на
+//! стороне frontend — `invokeFs` в `src/services/fs.ts`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 use crate::core::attrs::AttrChange;
 use crate::core::disk_usage::DiskUsage;
 use crate::core::fileops;
+use crate::core::fs_error::CommandError;
 use crate::core::local_fs;
 use crate::core::local_fs::disks::MountPoint;
 use crate::core::sftp_native::entry::FileEntry;
@@ -53,31 +59,47 @@ impl AppState {
 
 /// Листинг локальной директории.
 #[tauri::command]
-pub fn fs_local_list(path: String) -> Result<Vec<FileEntry>, String> {
-    local_fs::list_dir(&PathBuf::from(path)).map_err(|e| e.to_string())
+pub fn fs_local_list(path: String) -> Result<Vec<FileEntry>, CommandError> {
+    local_fs::list_dir(&PathBuf::from(path)).map_err(CommandError::from_err)
 }
 
 /// Метаданные одной локальной записи без следования по симлинку (для диалога
 /// свойств, открытого не из листинга панели — напр. по результату поиска).
 #[tauri::command]
-pub fn fs_local_lstat(path: String) -> Result<FileEntry, String> {
-    local_fs::lstat(&PathBuf::from(path)).map_err(|e| e.to_string())
+pub fn fs_local_lstat(path: String) -> Result<FileEntry, CommandError> {
+    local_fs::lstat(&PathBuf::from(path)).map_err(CommandError::from_err)
 }
 
 /// Считает количество записей в локальной директории (для колонки «Размер»
 /// у директорий в UI). Вызывается лениво, по требованию для видимой строки —
 /// не при обычном листинге.
 #[tauri::command]
-pub fn fs_local_count_entries(path: String) -> Result<u64, String> {
-    local_fs::count_entries(&PathBuf::from(path)).map_err(|e| e.to_string())
+pub fn fs_local_count_entries(path: String) -> Result<u64, CommandError> {
+    local_fs::count_entries(&PathBuf::from(path)).map_err(CommandError::from_err)
 }
 
 /// Свободное/общее место на локальной ФС, содержащей `path` (показатель в
 /// шапке панели). `Ok(None)` — ФС/платформа не предоставляют статистику
 /// (Windows-деградация); `Err` — реальный сбой (напр. путь не существует).
 #[tauri::command]
-pub fn fs_local_disk_usage(path: String) -> Result<Option<DiskUsage>, String> {
-    local_fs::disk_usage(&PathBuf::from(path)).map_err(|e| e.to_string())
+pub fn fs_local_disk_usage(path: String) -> Result<Option<DiskUsage>, CommandError> {
+    local_fs::disk_usage(&PathBuf::from(path)).map_err(CommandError::from_err)
+}
+
+/// Проверяет право на запись в локальную директорию — для UI-гейтинга кнопок
+/// удаления/переименования (они разрешаются ядром по правам **родительской**
+/// директории, а не самой записи). Sticky-bit не интерпретируется здесь:
+/// наружу отдаются сырые данные, сравнение с uid конкретной записи делает
+/// frontend (`lib/writeAccess.ts`).
+///
+/// На не-Unix (Windows) возвращает permissive-результат — кнопки не гейтятся
+/// (uid/gid/mode неприменимы, см. AGENTS.md). Для remote-источников команда не
+/// вызывается вовсе: SFTP не даёт numeric uid текущего пользователя.
+#[tauri::command]
+pub fn fs_local_check_write_access(
+    path: String,
+) -> Result<local_fs::write_access::DirWriteCheck, CommandError> {
+    local_fs::write_access::check_write_access(&PathBuf::from(path)).map_err(CommandError::from_err)
 }
 
 /// Перечисляет диски/точки монтирования локальной ФС (для селектора дисков
@@ -85,8 +107,8 @@ pub fn fs_local_disk_usage(path: String) -> Result<Option<DiskUsage>, String> {
 /// `/proc/mounts` плюс ещё не смонтированные разделы с ФС, обнаруженные через
 /// UDisks2 (D-Bus); прочие Unix — корень `/`.
 #[tauri::command]
-pub async fn fs_local_disks() -> Result<Vec<MountPoint>, String> {
-    local_fs::disks::list_disks().await.map_err(|e| e.to_string())
+pub async fn fs_local_disks() -> Result<Vec<MountPoint>, CommandError> {
+    local_fs::disks::list_disks().await.map_err(CommandError::from_err)
 }
 
 /// Монтирует ранее обнаруженный, но не смонтированный локальный диск (клик по
@@ -98,8 +120,8 @@ pub async fn fs_local_disks() -> Result<Vec<MountPoint>, String> {
 /// возвращает ошибку — ожидаемый (не крашащий) сбой, UI показывает как
 /// предупреждение (см. AGENTS.md).
 #[tauri::command]
-pub async fn fs_mount_disk(device: String) -> Result<String, String> {
-    local_fs::disks::mount_disk(&device).await.map_err(|e| e.to_string())
+pub async fn fs_mount_disk(device: String) -> Result<String, CommandError> {
+    local_fs::disks::mount_disk(&device).await.map_err(CommandError::from_err)
 }
 
 /// Размонтирует ранее подключённый локальный диск (пункт «Размонтировать»
@@ -110,41 +132,42 @@ pub async fn fs_mount_disk(device: String) -> Result<String, String> {
 /// ожидаемый (не крашащий) сбой, UI показывает как предупреждение (см.
 /// AGENTS.md).
 #[tauri::command]
-pub async fn fs_unmount_disk(device: String) -> Result<(), String> {
-    local_fs::disks::unmount_disk(&device).await.map_err(|e| e.to_string())
+pub async fn fs_unmount_disk(device: String) -> Result<(), CommandError> {
+    local_fs::disks::unmount_disk(&device).await.map_err(CommandError::from_err)
 }
 
 /// Создаёт локальную директорию.
 #[tauri::command]
-pub fn fs_local_mkdir(path: String) -> Result<(), String> {
-    local_fs::mkdir(&PathBuf::from(path)).map_err(|e| e.to_string())
+pub fn fs_local_mkdir(path: String) -> Result<(), CommandError> {
+    local_fs::mkdir(&PathBuf::from(path)).map_err(CommandError::from_err)
 }
 
 /// Создаёт пустой локальный файл.
 #[tauri::command]
-pub fn fs_local_create_file(path: String) -> Result<(), String> {
-    local_fs::create_file(&PathBuf::from(path)).map_err(|e| e.to_string())
+pub fn fs_local_create_file(path: String) -> Result<(), CommandError> {
+    local_fs::create_file(&PathBuf::from(path)).map_err(CommandError::from_err)
 }
 
 /// Атомарно записывает текстовое содержимое в локальный файл (сохранение из
 /// редактора F4). Перезаписывает существующий файл через temp + rename, сохраняя
 /// его права (см. `local_fs::write_text`).
 #[tauri::command]
-pub fn fs_local_write_text(path: String, contents: String) -> Result<(), String> {
-    local_fs::write_text(&PathBuf::from(path), &contents).map_err(|e| e.to_string())
+pub fn fs_local_write_text(path: String, contents: String) -> Result<(), CommandError> {
+    local_fs::write_text(&PathBuf::from(path), &contents).map_err(CommandError::from_err)
 }
 
 /// Переименовывает локальную запись.
 #[tauri::command]
-pub fn fs_local_rename(from: String, to: String) -> Result<(), String> {
-    local_fs::rename(&PathBuf::from(from), &PathBuf::from(to)).map_err(|e| e.to_string())
+pub fn fs_local_rename(from: String, to: String) -> Result<(), CommandError> {
+    local_fs::rename(&PathBuf::from(from), &PathBuf::from(to)).map_err(CommandError::from_err)
 }
 
 /// Удаляет локальную запись с защитой корня/дома.
 #[tauri::command]
-pub fn fs_local_delete(path: String) -> Result<(), String> {
+pub fn fs_local_delete(path: String) -> Result<(), CommandError> {
     let home = local_fs::home_dir();
-    fileops::delete_local_guarded(&PathBuf::from(path), home.as_deref()).map_err(|e| e.to_string())
+    fileops::delete_local_guarded(&PathBuf::from(path), home.as_deref())
+        .map_err(CommandError::from_err)
 }
 
 /// Перемещает локальную запись в системную корзину (с защитой корня/дома).
@@ -153,9 +176,10 @@ pub fn fs_local_delete(path: String) -> Result<(), String> {
 /// freedesktop-совместимого DE) возвращает ошибку — UI должен показать её как
 /// предупреждение и предложить безвозвратное удаление, а не падать.
 #[tauri::command]
-pub fn fs_local_trash(path: String) -> Result<(), String> {
+pub fn fs_local_trash(path: String) -> Result<(), CommandError> {
     let home = local_fs::home_dir();
-    fileops::trash_local_guarded(&PathBuf::from(path), home.as_deref()).map_err(|e| e.to_string())
+    fileops::trash_local_guarded(&PathBuf::from(path), home.as_deref())
+        .map_err(CommandError::from_err)
 }
 
 /// Возвращает домашнюю директорию (стартовый путь панели).
@@ -166,24 +190,24 @@ pub fn fs_home_dir() -> Option<String> {
 
 /// Просмотр локального файла (F3).
 #[tauri::command]
-pub fn fs_local_view(path: String) -> Result<ViewContent, String> {
-    viewer::view_local(&PathBuf::from(path), DEFAULT_VIEW_LIMIT).map_err(|e| e.to_string())
+pub fn fs_local_view(path: String) -> Result<ViewContent, CommandError> {
+    viewer::view_local(&PathBuf::from(path), DEFAULT_VIEW_LIMIT).map_err(CommandError::from_err)
 }
 
 /// Применяет изменение атрибутов к локальному файлу (chmod/chown/utimes).
 ///
 /// На Windows uid/gid/mode деградируют (см. `local_fs::set_attributes`).
 #[tauri::command]
-pub fn fs_local_set_attrs(path: String, change: AttrChange) -> Result<(), String> {
-    local_fs::set_attributes(&PathBuf::from(path), &change).map_err(|e| e.to_string())
+pub fn fs_local_set_attrs(path: String, change: AttrChange) -> Result<(), CommandError> {
+    local_fs::set_attributes(&PathBuf::from(path), &change).map_err(CommandError::from_err)
 }
 
 /// Читает цель локального симлинка (для диалога свойств).
 #[tauri::command]
-pub fn fs_local_read_link(path: String) -> Result<String, String> {
+pub fn fs_local_read_link(path: String) -> Result<String, CommandError> {
     std::fs::read_link(&path)
         .map(|p| p.to_string_lossy().into_owned())
-        .map_err(|e| e.to_string())
+        .map_err(CommandError::from_err)
 }
 
 // ── Remote commands ──────────────────────────────────────────────────────────
@@ -211,7 +235,7 @@ pub async fn fs_remote_list(
     alias: String,
     path: String,
     trust_unknown: bool,
-) -> Result<Vec<FileEntry>, String> {
+) -> Result<Vec<FileEntry>, CommandError> {
     let policy = if trust_unknown {
         trust_all_policy()
     } else {
@@ -222,8 +246,15 @@ pub async fn fs_remote_list(
         .manager
         .connect(&alias, policy, &provider)
         .await
-        .map_err(|e| e.to_string())?;
-    session.sftp().list_dir(&path).await.map_err(|e| e.to_string())
+        // Сбой подключения (хост не найден, аутентификация, host-key) — не
+        // файловая ошибка: кода из набора `FsErrorCode` у неё нет, а её
+        // собственный текст и есть содержательное сообщение для пользователя.
+        .map_err(|e| CommandError::other(e.to_string()))?;
+    session
+        .sftp()
+        .list_dir(&path)
+        .await
+        .map_err(CommandError::from_err)
 }
 
 /// Метаданные одной remote-записи без следования по симлинку (для диалога
@@ -235,13 +266,13 @@ pub async fn fs_remote_lstat(
     state: tauri::State<'_, AppState>,
     alias: String,
     path: String,
-) -> Result<FileEntry, String> {
+) -> Result<FileEntry, CommandError> {
     let session = state
         .manager
         .get(&alias)
         .await
-        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
-    session.sftp().lstat(&path).await.map_err(|e| e.to_string())
+        .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
+    session.sftp().lstat(&path).await.map_err(CommandError::from_err)
 }
 
 /// Домашняя директория remote-пользователя на хосте `alias` (стартовый путь
@@ -257,13 +288,17 @@ pub async fn fs_remote_lstat(
 pub async fn fs_remote_home_dir(
     state: tauri::State<'_, AppState>,
     alias: String,
-) -> Result<String, String> {
+) -> Result<String, CommandError> {
     let session = state
         .manager
         .get(&alias)
         .await
-        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
-    session.sftp().canonicalize(".").await.map_err(|e| e.to_string())
+        .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
+    session
+        .sftp()
+        .canonicalize(".")
+        .await
+        .map_err(CommandError::from_err)
 }
 
 /// Считает количество записей в remote-директории по SFTP (для колонки
@@ -274,13 +309,17 @@ pub async fn fs_remote_count_entries(
     state: tauri::State<'_, AppState>,
     alias: String,
     path: String,
-) -> Result<u64, String> {
+) -> Result<u64, CommandError> {
     let session = state
         .manager
         .get(&alias)
         .await
-        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
-    session.sftp().count_entries(&path).await.map_err(|e| e.to_string())
+        .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
+    session
+        .sftp()
+        .count_entries(&path)
+        .await
+        .map_err(CommandError::from_err)
 }
 
 /// Свободное/общее место на remote-ФС, содержащей `path`, через расширение
@@ -292,13 +331,17 @@ pub async fn fs_remote_disk_usage(
     state: tauri::State<'_, AppState>,
     alias: String,
     path: String,
-) -> Result<Option<DiskUsage>, String> {
+) -> Result<Option<DiskUsage>, CommandError> {
     let session = state
         .manager
         .get(&alias)
         .await
-        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
-    session.sftp().disk_usage(&path).await.map_err(|e| e.to_string())
+        .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
+    session
+        .sftp()
+        .disk_usage(&path)
+        .await
+        .map_err(CommandError::from_err)
 }
 
 /// Создаёт remote-директорию.
@@ -307,13 +350,13 @@ pub async fn fs_remote_mkdir(
     state: tauri::State<'_, AppState>,
     alias: String,
     path: String,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let session = state
         .manager
         .get(&alias)
         .await
-        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
-    session.sftp().mkdir(&path).await.map_err(|e| e.to_string())
+        .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
+    session.sftp().mkdir(&path).await.map_err(CommandError::from_err)
 }
 
 /// Переименовывает remote-запись.
@@ -323,13 +366,17 @@ pub async fn fs_remote_rename(
     alias: String,
     from: String,
     to: String,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let session = state
         .manager
         .get(&alias)
         .await
-        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
-    session.sftp().rename(&from, &to).await.map_err(|e| e.to_string())
+        .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
+    session
+        .sftp()
+        .rename(&from, &to)
+        .await
+        .map_err(CommandError::from_err)
 }
 
 /// Удаляет remote-файл или директорию.
@@ -339,16 +386,24 @@ pub async fn fs_remote_delete(
     alias: String,
     path: String,
     is_dir: bool,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let session = state
         .manager
         .get(&alias)
         .await
-        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
+        .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     if is_dir {
-        session.sftp().remove_dir(&path).await.map_err(|e| e.to_string())
+        session
+            .sftp()
+            .remove_dir(&path)
+            .await
+            .map_err(CommandError::from_err)
     } else {
-        session.sftp().remove_file(&path).await.map_err(|e| e.to_string())
+        session
+            .sftp()
+            .remove_file(&path)
+            .await
+            .map_err(CommandError::from_err)
     }
 }
 
@@ -362,17 +417,17 @@ pub async fn fs_remote_set_attrs(
     alias: String,
     path: String,
     change: AttrChange,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let session = state
         .manager
         .get(&alias)
         .await
-        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
+        .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     session
         .sftp()
         .set_attributes(&path, &change)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(CommandError::from_err)
 }
 
 /// Читает цель remote-симлинка (для диалога свойств).
@@ -381,18 +436,25 @@ pub async fn fs_remote_read_link(
     state: tauri::State<'_, AppState>,
     alias: String,
     path: String,
-) -> Result<String, String> {
+) -> Result<String, CommandError> {
     let session = state
         .manager
         .get(&alias)
         .await
-        .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
-    session.sftp().read_link(&path).await.map_err(|e| e.to_string())
+        .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
+    session
+        .sftp()
+        .read_link(&path)
+        .await
+        .map_err(CommandError::from_err)
 }
 
 /// Отменяет активную передачу по id.
 #[tauri::command]
-pub async fn fs_cancel_transfer(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+pub async fn fs_cancel_transfer(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<(), CommandError> {
     if let Some(token) = state.transfers.lock().await.get(&id) {
         token.cancel();
     }
@@ -401,7 +463,10 @@ pub async fn fs_cancel_transfer(state: tauri::State<'_, AppState>, id: String) -
 
 /// Отключает remote-сессию.
 #[tauri::command]
-pub async fn fs_disconnect(state: tauri::State<'_, AppState>, alias: String) -> Result<bool, String> {
+pub async fn fs_disconnect(
+    state: tauri::State<'_, AppState>,
+    alias: String,
+) -> Result<bool, CommandError> {
     Ok(state.manager.disconnect(&alias).await)
 }
 
@@ -424,7 +489,7 @@ pub async fn fs_copy_entry(
     from: EndpointSpec,
     to: EndpointSpec,
     move_entry: bool,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let cancel = CancellationToken::new();
     let noop = |_: Progress| {};
 
@@ -434,11 +499,11 @@ pub async fn fs_copy_entry(
             if move_entry {
                 fileops::move_local_to_local(&src, &dst, &cancel, noop)
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(CommandError::from_err)?;
             } else {
                 fileops::copy_local_to_local(&src, &dst, &cancel, noop)
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(CommandError::from_err)?;
             }
         }
         (EndpointSpec::Local { path: src }, EndpointSpec::Remote { alias, path: dst }) => {
@@ -446,12 +511,12 @@ pub async fn fs_copy_entry(
                 .manager
                 .get(alias)
                 .await
-                .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
+                .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
             fileops::copy_local_to_remote(session.sftp(), &PathBuf::from(src), dst, None, &cancel, noop)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(CommandError::from_err)?;
             if move_entry {
-                std::fs::remove_file(src).map_err(|e| e.to_string())?;
+                std::fs::remove_file(src).map_err(CommandError::from_err)?;
             }
         }
         (EndpointSpec::Remote { alias, path: src }, EndpointSpec::Local { path: dst }) => {
@@ -459,12 +524,16 @@ pub async fn fs_copy_entry(
                 .manager
                 .get(alias)
                 .await
-                .ok_or_else(|| format!("нет активной сессии для {alias}"))?;
+                .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
             fileops::copy_remote_to_local(session.sftp(), src, &PathBuf::from(dst), &cancel, noop)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(CommandError::from_err)?;
             if move_entry {
-                session.sftp().remove_file(src).await.map_err(|e| e.to_string())?;
+                session
+                    .sftp()
+                    .remove_file(src)
+                    .await
+                    .map_err(CommandError::from_err)?;
             }
         }
         (
@@ -481,12 +550,12 @@ pub async fn fs_copy_entry(
                 .manager
                 .get(src_alias)
                 .await
-                .ok_or_else(|| format!("нет активной сессии для {src_alias}"))?;
+                .ok_or_else(|| CommandError::other(format!("нет активной сессии для {src_alias}")))?;
             let dst_session = state
                 .manager
                 .get(dst_alias)
                 .await
-                .ok_or_else(|| format!("нет активной сессии для {dst_alias}"))?;
+                .ok_or_else(|| CommandError::other(format!("нет активной сессии для {dst_alias}")))?;
             fileops::copy_remote_to_remote(
                 src_session.sftp(),
                 src,
@@ -497,9 +566,13 @@ pub async fn fs_copy_entry(
                 noop,
             )
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(CommandError::from_err)?;
             if move_entry {
-                src_session.sftp().remove_file(src).await.map_err(|e| e.to_string())?;
+                src_session
+                    .sftp()
+                    .remove_file(src)
+                    .await
+                    .map_err(CommandError::from_err)?;
             }
         }
     }
@@ -529,6 +602,7 @@ impl TransferProgressEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::fs_error::FsErrorCode;
     use std::io::Write;
 
     struct TempDir {
@@ -577,7 +651,8 @@ mod tests {
     #[test]
     fn local_lstat_missing_errors() {
         let err = fs_local_lstat("/nonexistent/duoleaf/xyz".into()).unwrap_err();
-        assert!(!err.is_empty());
+        assert_eq!(err.code, FsErrorCode::NotFound);
+        assert!(!err.message.is_empty(), "техдетали сохраняются");
     }
 
     #[test]
@@ -606,22 +681,52 @@ mod tests {
     }
 
     #[test]
-    fn local_write_text_error_maps_to_string() {
+    fn local_write_text_error_maps_to_code() {
         let err =
             fs_local_write_text("/nonexistent/duoleaf/xyz/f.txt".into(), "x".into()).unwrap_err();
-        assert!(!err.is_empty());
+        assert_eq!(err.code, FsErrorCode::NotFound);
     }
 
     #[test]
-    fn local_list_error_maps_to_string() {
+    fn local_list_error_maps_to_code() {
         let err = fs_local_list("/nonexistent/duoleaf/xyz".into()).unwrap_err();
-        assert!(!err.is_empty());
+        assert_eq!(err.code, FsErrorCode::NotFound);
+    }
+
+    /// Реальный сценарий из баг-репорта: листинг директории без права чтения
+    /// (аналог `/root` под обычным пользователем) должен давать код
+    /// `permissionDenied`, а не строку `ошибка ввода-вывода: … (os error 13)`.
+    #[cfg(unix)]
+    #[test]
+    fn local_list_without_read_permission_is_permission_denied() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let td = TempDir::new("no-read");
+        let closed = td.path.join("closed");
+        std::fs::create_dir(&closed).unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let result = fs_local_list(closed.to_string_lossy().into_owned());
+        if nix::unistd::Uid::effective().is_root() {
+            // root обходит permission bits (CAP_DAC_OVERRIDE) — листинг
+            // успешен, и это корректное поведение ядра, а не провал теста.
+            let entries = result.expect("root читает директорию без прав");
+            assert!(entries.is_empty(), "директория пуста");
+        } else {
+            let err = result.expect_err("обычный пользователь не читает mode 000");
+            assert_eq!(err.code, FsErrorCode::PermissionDenied);
+        }
+        // Восстанавливаем права, иначе TempDir::drop не сможет удалить каталог.
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     #[test]
     fn local_delete_guarded_rejects_root() {
         let err = fs_local_delete("/".into()).unwrap_err();
-        assert!(!err.is_empty());
+        // Защита приложения, а не отказ ОС: код `Other`, а осмысленное
+        // сообщение должно дойти до пользователя как есть.
+        assert_eq!(err.code, FsErrorCode::Other);
+        assert!(err.message.contains("удаление корневой"));
     }
 
     #[test]
@@ -633,7 +738,8 @@ mod tests {
         assert!(!f.exists());
 
         let err = fs_local_trash("/".into()).unwrap_err();
-        assert!(!err.is_empty());
+        assert_eq!(err.code, FsErrorCode::Other);
+        assert!(err.message.contains("корзину корневой"));
     }
 
     #[test]
@@ -646,9 +752,9 @@ mod tests {
     }
 
     #[test]
-    fn local_count_entries_error_maps_to_string() {
+    fn local_count_entries_error_maps_to_code() {
         let err = fs_local_count_entries("/nonexistent/duoleaf/xyz".into()).unwrap_err();
-        assert!(!err.is_empty());
+        assert_eq!(err.code, FsErrorCode::NotFound);
     }
 
     #[cfg(unix)]
@@ -664,9 +770,25 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn local_disk_usage_error_maps_to_string() {
+    fn local_disk_usage_error_maps_to_code() {
         let err = fs_local_disk_usage("/nonexistent/duoleaf/xyz".into()).unwrap_err();
-        assert!(!err.is_empty());
+        assert_eq!(err.code, FsErrorCode::NotFound);
+    }
+
+    #[test]
+    fn local_check_write_access_on_writable_dir() {
+        let td = TempDir::new("write-access-cmd");
+        let check = fs_local_check_write_access(td.path.to_string_lossy().into_owned()).unwrap();
+        assert!(check.writable);
+        assert!(!check.sticky);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_check_write_access_error_maps_to_code() {
+        // Несуществующий путь — реальный сбой, а не permissive-деградация.
+        let err = fs_local_check_write_access("/nonexistent/duoleaf/xyz".into()).unwrap_err();
+        assert_eq!(err.code, FsErrorCode::NotFound);
     }
 
     #[cfg(unix)]
@@ -723,7 +845,7 @@ mod tests {
     }
 
     #[test]
-    fn local_set_attrs_error_maps_to_string() {
+    fn local_set_attrs_error_maps_to_code() {
         let err = fs_local_set_attrs(
             "/nonexistent/duoleaf/xyz".into(),
             AttrChange {
@@ -732,7 +854,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert!(!err.is_empty());
+        assert_eq!(err.code, FsErrorCode::NotFound);
     }
 
     #[cfg(unix)]
@@ -750,7 +872,58 @@ mod tests {
 
     #[test]
     fn local_read_link_error() {
-        assert!(fs_local_read_link("/not/a/link/xyz".into()).is_err());
+        let err = fs_local_read_link("/not/a/link/xyz".into()).unwrap_err();
+        assert_eq!(err.code, FsErrorCode::NotFound);
+    }
+
+    /// `fs_local_create_file` использует `create_new` — повтор даёт EEXIST.
+    /// (`fs_local_mkdir` идемпотентен по `create_dir_all` и здесь не подходит.)
+    #[test]
+    fn local_create_file_existing_is_already_exists() {
+        let td = TempDir::new("create-exists");
+        let f = td.path.join("a.txt");
+        fs_local_create_file(f.to_string_lossy().into_owned()).unwrap();
+        let err = fs_local_create_file(f.to_string_lossy().into_owned()).unwrap_err();
+        assert_eq!(err.code, FsErrorCode::AlreadyExists);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_list_through_file_component_is_not_a_directory() {
+        let td = TempDir::new("notdir");
+        let f = td.path.join("f.txt");
+        std::fs::write(&f, b"x").unwrap();
+        let err = fs_local_list(f.join("inner").to_string_lossy().into_owned()).unwrap_err();
+        assert_eq!(err.code, FsErrorCode::NotADirectory);
+    }
+
+    /// Переименование директории поверх НЕПУСТОЙ директории — ENOTEMPTY.
+    #[cfg(unix)]
+    #[test]
+    fn local_rename_onto_non_empty_dir_is_directory_not_empty() {
+        let td = TempDir::new("notempty");
+        let src = td.path.join("src");
+        std::fs::create_dir(&src).unwrap();
+        let dst = td.path.join("dst");
+        std::fs::create_dir(&dst).unwrap();
+        std::fs::write(dst.join("inner"), b"x").unwrap();
+
+        let err = fs_local_rename(
+            src.to_string_lossy().into_owned(),
+            dst.to_string_lossy().into_owned(),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, FsErrorCode::DirectoryNotEmpty);
+    }
+
+    /// Контракт границы Rust↔TS на уровне команды: реджект уходит на frontend
+    /// как JSON `{code, message}` — форма, которую разбирает `invokeFs`.
+    #[test]
+    fn command_error_serializes_for_frontend() {
+        let err = fs_local_list("/nonexistent/duoleaf/xyz".into()).unwrap_err();
+        let json = serde_json::to_value(&err).unwrap();
+        assert_eq!(json["code"], "notFound");
+        assert!(json["message"].as_str().is_some_and(|m| !m.is_empty()));
     }
 
     #[test]

@@ -1,8 +1,13 @@
 /**
  * Обёртка над Tauri-командами SSH-инвентаря.
  * Валидирует данные на границе (см. AGENTS.md — root cause, валидация на входе).
+ *
+ * Реджекты нормализуются в `FsError` общей обёрткой `invokeCommand`: у ошибок
+ * этого домена есть переводимые коды (`sshAliasExists`, `sshHostKeyChanged`, …)
+ * и параметры подстановки (`alias`, `fingerprint`) — их разбирает
+ * `@/lib/fsErrorText`.
  */
-import { invoke } from "@tauri-apps/api/core";
+import { invokeCommand } from "./command";
 import type { HostDraft, Reachability, SshHost } from "@/types/sshHost";
 import { isSshHost } from "@/types/sshHost";
 import type { HostKeyDecision } from "@/types/hostKey";
@@ -10,7 +15,7 @@ import { isHostKeyDecision } from "@/types/hostKey";
 
 /** Возвращает список хостов из `~/.ssh/config`. */
 export async function listHosts(): Promise<SshHost[]> {
-  const raw = await invoke("ssh_list_hosts");
+  const raw = await invokeCommand("ssh_list_hosts");
   if (!Array.isArray(raw) || !raw.every(isSshHost)) {
     throw new Error("ssh_list_hosts вернул данные неожиданного формата");
   }
@@ -19,22 +24,22 @@ export async function listHosts(): Promise<SshHost[]> {
 
 /** Создаёт новый хост. */
 export async function createHost(alias: string, draft: HostDraft): Promise<void> {
-  await invoke("ssh_create_host", { alias, draft });
+  await invokeCommand("ssh_create_host", { alias, draft });
 }
 
 /** Редактирует существующий хост. */
 export async function editHost(alias: string, draft: HostDraft): Promise<void> {
-  await invoke("ssh_edit_host", { alias, draft });
+  await invokeCommand("ssh_edit_host", { alias, draft });
 }
 
 /** Удаляет хост. */
 export async function deleteHost(alias: string): Promise<void> {
-  await invoke("ssh_delete_host", { alias });
+  await invokeCommand("ssh_delete_host", { alias });
 }
 
 /** Переименовывает хост. */
 export async function renameHost(oldAlias: string, newAlias: string): Promise<void> {
-  await invoke("ssh_rename_host", { oldAlias, newAlias });
+  await invokeCommand("ssh_rename_host", { oldAlias, newAlias });
 }
 
 /** Проверяет доступность хоста TCP-подключением. */
@@ -43,7 +48,7 @@ export async function checkReachability(
   port: number,
   timeoutMs?: number,
 ): Promise<Reachability> {
-  const result = await invoke("ssh_check_reachability", { host, port, timeoutMs });
+  const result = await invokeCommand("ssh_check_reachability", { host, port, timeoutMs });
   if (!isReachabilityResult(result)) {
     throw new Error("ssh_check_reachability вернул данные неожиданного формата");
   }
@@ -103,7 +108,7 @@ function isConnectResult(value: unknown): value is ConnectResult {
  * и повторить `connect`.
  */
 export async function connect(alias: string, trustUnknown: boolean): Promise<ConnectResult> {
-  const result = await invoke("ssh_connect", { alias, trustUnknown });
+  const result = await invokeCommand("ssh_connect", { alias, trustUnknown });
   if (!isConnectResult(result)) {
     throw new Error("ssh_connect вернул данные неожиданного формата");
   }
@@ -115,10 +120,10 @@ export async function connect(alias: string, trustUnknown: boolean): Promise<Con
  * ввода пароля в {@link PasswordPrompt}, перед повторным {@link connect}.
  */
 export async function setPassword(alias: string, password: string): Promise<void> {
-  await invoke("ssh_set_password", { alias, password });
+  await invokeCommand("ssh_set_password", { alias, password });
 }
 
 /** Удаляет сохранённый пароль хоста `alias` из keychain. */
 export async function deletePassword(alias: string): Promise<void> {
-  await invoke("ssh_delete_password", { alias });
+  await invokeCommand("ssh_delete_password", { alias });
 }

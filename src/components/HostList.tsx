@@ -3,6 +3,10 @@ import { useCallback, useEffect, useState } from "react";
 import type { Reachability, SshHost } from "@/types/sshHost";
 import { isReachable } from "@/types/sshHost";
 import * as inventory from "@/services/sshInventory";
+import type { FsError } from "@/types/fsError";
+import { toFsError } from "@/types/fsError";
+import { fsErrorText } from "@/lib/fsErrorText";
+import { useSettings } from "@/settings/useSettings";
 import styles from "./HostList.module.css";
 
 /** Состояние reachability-проверки для одного хоста. */
@@ -55,8 +59,12 @@ function statusLabel(
 }
 
 export function HostList({ onSelect, deps = defaultDeps }: HostListProps): JSX.Element {
+  const { t } = useSettings();
   const [hosts, setHosts] = useState<SshHost[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Ошибка чтения инвентаря хранится как `FsError` (код + params), а не как
+  // готовая строка: перевод следует смене локали, а не фиксируется на момент
+  // сбоя (та же схема, что у `usePanel.error`).
+  const [error, setError] = useState<FsError | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [probes, setProbes] = useState<Record<string, ProbeState>>({});
 
@@ -65,7 +73,7 @@ export function HostList({ onSelect, deps = defaultDeps }: HostListProps): JSX.E
     try {
       setHosts(await deps.listHosts());
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(toFsError(e));
       setHosts([]);
     }
   }, [deps]);
@@ -81,16 +89,19 @@ export function HostList({ onSelect, deps = defaultDeps }: HostListProps): JSX.E
         const result = await deps.checkReachability(host.hostname, host.port);
         setProbes((prev) => ({ ...prev, [host.alias]: { kind: "done", result } }));
       } catch (e) {
+        // Сбой самой команды проверки трактуется как недоступность: причина
+        // переводится по коду (`fsErrorText`), а не подставляется техническим
+        // текстом ОС — `reason` попадает в UI наравне с ответом backend.
         setProbes((prev) => ({
           ...prev,
           [host.alias]: {
             kind: "done",
-            result: { status: "unreachable", reason: e instanceof Error ? e.message : String(e) },
+            result: { status: "unreachable", reason: fsErrorText(e, t) },
           },
         }));
       }
     },
-    [deps],
+    [deps, t],
   );
 
   if (hosts === null) {
@@ -104,7 +115,7 @@ export function HostList({ onSelect, deps = defaultDeps }: HostListProps): JSX.E
       </div>
       {error !== null && (
         <div className={styles.error} role="alert">
-          {error}
+          {fsErrorText(error, t)}
         </div>
       )}
       {hosts.length === 0 && error === null ? (

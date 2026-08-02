@@ -4,6 +4,9 @@ import type { PanelSource } from "@/types/panel";
 import { LOCAL_SOURCE } from "@/types/panel";
 import type { SshHost } from "@/types/sshHost";
 import * as sshInventory from "@/services/sshInventory";
+import type { FsError } from "@/types/fsError";
+import { toFsError } from "@/types/fsError";
+import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
 import styles from "./HostSelector.module.css";
 
@@ -43,7 +46,10 @@ export function HostSelector({ source, onSelect, deps = defaultDeps }: HostSelec
   const { t } = useSettings();
   const [open, setOpen] = useState(false);
   const [hosts, setHosts] = useState<SshHost[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Ошибка чтения инвентаря хранится как `FsError` (код + params), а не как
+  // готовая строка: перевод следует смене локали, а не фиксируется на момент
+  // сбоя (та же схема, что у `usePanel.error`).
+  const [error, setError] = useState<FsError | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
   // Ленивая загрузка списка хостов при первом открытии — синхронизация с
@@ -64,7 +70,7 @@ export function HostSelector({ source, onSelect, deps = defaultDeps }: HostSelec
       })
       .catch((e: unknown) => {
         if (!cancelled) {
-          setError(e instanceof Error ? e.message : String(e));
+          setError(toFsError(e));
           setHosts([]);
         }
       });
@@ -123,7 +129,7 @@ export function HostSelector({ source, onSelect, deps = defaultDeps }: HostSelec
         <div className={styles.menu} role="menu" data-testid="host-selector-menu">
           {error !== null && (
             <div className={styles.error} role="alert">
-              {error}
+              {fsErrorText(error, t)}
             </div>
           )}
           <button

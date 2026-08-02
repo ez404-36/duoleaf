@@ -19,6 +19,10 @@ import {
 import { formatDateTimeFull } from "@/lib/dateTime";
 import { formatSize } from "@/lib/fileSort";
 import { pluralRu } from "@/lib/pluralRu";
+import type { FsError } from "@/types/fsError";
+import { toFsError } from "@/types/fsError";
+import type { Translate } from "@/lib/fsErrorText";
+import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
 import styles from "./PropertiesDialog.module.css";
 
@@ -66,11 +70,18 @@ export interface PropertiesDialogProps {
   readonly deps?: PropertiesDialogDeps;
 }
 
-/** Состояние фонового подсчёта размера директории. */
+/**
+ * Состояние фонового подсчёта размера директории.
+ *
+ * Ошибка хранится как {@link FsError} (код + params), а не как готовая строка:
+ * перевод должен следовать смене локали, а не фиксироваться на момент сбоя —
+ * иначе `t` пришлось бы добавлять в зависимости эффекта запуска подсчёта, и
+ * смена языка перезапускала бы обход дерева.
+ */
 type DirSizeState =
   | { readonly status: "counting"; readonly bytes: number; readonly entries: number }
   | { readonly status: "done"; readonly done: DirSizeDoneEvent }
-  | { readonly status: "error"; readonly message: string };
+  | { readonly status: "error"; readonly error: FsError };
 
 /** Опциональное число из строки; пустая строка → undefined; иначе валидное >=0. */
 function parseOptionalNumber(text: string): number | null | undefined {
@@ -93,7 +104,7 @@ export function PropertiesDialog({
   onClose,
   deps = defaultDeps,
 }: PropertiesDialogProps): JSX.Element {
-  const { locale } = useSettings();
+  const { locale, t } = useSettings();
   // mode доступен только если известны права (на Windows-local — null).
   const modeAvailable = entry.permissions !== null;
   const initialMode = entry.permissions ?? 0;
@@ -156,7 +167,9 @@ export function PropertiesDialog({
       })
       .catch((e: unknown) => {
         if (!cancelled) {
-          setDirSize({ status: "error", message: e instanceof Error ? e.message : String(e) });
+          // Отказ обхода (`permissionDenied` на системных каталогах) хранится
+          // структурно и переводится при рендере — не дампом ОС в её локали.
+          setDirSize({ status: "error", error: toFsError(e) });
         }
       });
 
@@ -231,8 +244,9 @@ export function PropertiesDialog({
       await onApply(change);
       onClose();
     } catch (e) {
-      // Ожидаемая ошибка (напр. chown Permission denied) — показываем как предупреждение.
-      setError(e instanceof Error ? e.message : String(e));
+      // Ожидаемая ошибка (напр. chown Permission denied) — показываем как
+      // предупреждение, переведённое по коду, а не дампом ОС в её локали.
+      setError(fsErrorText(e, t));
     } finally {
       setBusy(false);
     }
@@ -259,7 +273,7 @@ export function PropertiesDialog({
         {isDirectory && (
           <div className={styles.section}>
             <p className={styles.sectionTitle}>Размер</p>
-            <DirSizeDisplay state={dirSize} />
+            <DirSizeDisplay state={dirSize} t={t} />
           </div>
         )}
 
@@ -412,6 +426,8 @@ function RoleRow({ role, matrix, onToggle }: RoleRowProps): JSX.Element {
 
 interface DirSizeDisplayProps {
   readonly state: DirSizeState | null;
+  /** Функция перевода — ошибка переводится при рендере, а не при сбое. */
+  readonly t: Translate;
 }
 
 /**
@@ -421,14 +437,14 @@ interface DirSizeDisplayProps {
  * Ошибки листинга отдельных поддиректорий (`done.errors`, напр. Permission
  * denied) не считаются крахом — показываются припиской к итогу.
  */
-function DirSizeDisplay({ state }: DirSizeDisplayProps): JSX.Element | null {
+function DirSizeDisplay({ state, t }: DirSizeDisplayProps): JSX.Element | null {
   if (state === null) {
     return null;
   }
   if (state.status === "error") {
     return (
       <p className={styles.degraded} data-testid="dir-size-error">
-        Не удалось посчитать размер: {state.message}
+        Не удалось посчитать размер: {fsErrorText(state.error, t)}
       </p>
     );
   }

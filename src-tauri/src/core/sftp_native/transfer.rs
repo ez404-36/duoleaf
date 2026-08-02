@@ -9,6 +9,8 @@ use std::fmt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
+use crate::core::fs_error::{FsErrorCode, FsErrorKind};
+
 use super::{SftpClient, SftpError};
 
 /// Размер чанка передачи по умолчанию (32 КиБ — консервативно для SFTP v3).
@@ -61,6 +63,18 @@ impl fmt::Display for TransferError {
 }
 
 impl std::error::Error for TransferError {}
+
+impl FsErrorKind for TransferError {
+    /// Код для UI: делегирует вложенной ошибке; отмена — не файловая ошибка
+    /// (`Other`, её сообщение говорит само за себя).
+    fn fs_error_code(&self) -> FsErrorCode {
+        match self {
+            TransferError::Sftp(e) => e.fs_error_code(),
+            TransferError::Io(e) => FsErrorCode::from_io(e),
+            TransferError::Cancelled => FsErrorCode::Other,
+        }
+    }
+}
 
 impl From<SftpError> for TransferError {
     fn from(e: SftpError) -> Self {

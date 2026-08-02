@@ -242,8 +242,17 @@ export const ru = {
   "search.running": "Поиск… найдено {count}",
   "search.doneBase": "Готово: {count}",
   "search.doneTruncated": " (лимит достигнут)",
-  "search.doneErrors": ", ошибок обхода: {count}",
+  "search.doneErrors":
+    ", {count} {count, plural, one{ошибка} few{ошибки} many{ошибок} other{ошибок}} обхода",
   "search.cancelled": "Отменено. Частично найдено: {count}",
+  "search.errorsToggle": "Показать ошибки обхода",
+  "search.errorsHide": "Скрыть ошибки обхода",
+  "search.dialogLabel": "Поиск файлов",
+  "search.patternLabel": "Шаблон поиска",
+  "search.modeLabel": "Режим сопоставления",
+  "search.depthLabel": "Максимальная глубина",
+  "search.openHit": "Перейти",
+  "search.hitProperties": "Свойства",
 
   // Архивы
   "archive.createTitle":
@@ -255,8 +264,6 @@ export const ru = {
     "Архивация remote-дерева идёт транзитом через локальную машину и может быть медленной.",
   "archive.create": "Создать",
   "archive.extract": "Распаковать",
-  "archive.unsupportedFormat":
-    "Неподдерживаемый формат: используйте .zip, .tar, .tar.gz или .tgz",
 
   // Свойства / права
   "props.title": "Свойства",
@@ -292,6 +299,40 @@ export const ru = {
   "passwordPrompt.connecting": "Подключение…",
   "passwordPrompt.saveError": "Не удалось сохранить пароль: {message}",
   "passwordPrompt.authFailed": "Пароль не подошёл. Попробуйте снова.",
+
+  // Ошибки файловых операций (коды `FsErrorCode` с backend). Ключ `other`
+  // не используется: для него показывается технический текст самой ошибки
+  // (см. `lib/fsErrorText`) — терять диагностическую информацию нельзя.
+  "fsError.permissionDenied": "Нет доступа",
+  "fsError.notFound": "Путь не найден",
+  "fsError.notADirectory": "Это не папка",
+  "fsError.alreadyExists": "Уже существует",
+  "fsError.directoryNotEmpty": "Папка не пуста",
+
+  // Ошибки SSH (подключение, host-key, инвентарь). Плейсхолдеры подставляются
+  // из `params` ошибки (`alias`, `fingerprint`, `knownKeyType`) — без них
+  // сообщение потеряло бы конкретику.
+  "fsError.sshAuthFailed": "Аутентификация не удалась",
+  "fsError.sshHostKeyUnknown": "Ключ хоста неизвестен (отпечаток {fingerprint})",
+  "fsError.sshHostKeyChanged":
+    "Ключ хоста изменился — возможна атака. Новый отпечаток {fingerprint}, ранее был ключ {knownKeyType}",
+  "fsError.sshKeyLoadFailed": "Не удалось загрузить ключ",
+  "fsError.sshHostNotFound": "Хост «{alias}» не найден в инвентаре",
+  "fsError.sshNoHome": "Не удалось определить домашнюю директорию",
+  "fsError.sshInvalidAlias":
+    "Некорректное имя хоста «{alias}»: недопустимы пробелы и символы * ? !",
+  "fsError.sshAliasExists": "Хост «{alias}» уже существует",
+  "fsError.sshAliasNotFound": "Хост «{alias}» не найден",
+
+  // Ошибки архивации
+  "fsError.archiveUnknownFormat":
+    "Нераспознанный формат архива «{name}» — используйте .zip, .tar, .tar.gz или .tgz",
+  "fsError.archiveSourceMissing": "Источник «{path}» не найден",
+  "fsError.archiveUnsafeEntry":
+    "Архив содержит небезопасный путь «{path}» — распаковка отменена",
+
+  // Ошибки поиска
+  "fsError.searchInvalidPattern": "Неверный шаблон поиска",
 
   // Toast
   "toast.dismiss": "Закрыть уведомление",
@@ -504,8 +545,16 @@ export const en: Record<MessageKey, string> = {
   "search.running": "Searching… found {count}",
   "search.doneBase": "Done: {count}",
   "search.doneTruncated": " (limit reached)",
-  "search.doneErrors": ", traversal errors: {count}",
+  "search.doneErrors": ", {count} traversal {count, plural, one{error} other{errors}}",
   "search.cancelled": "Cancelled. Partially found: {count}",
+  "search.errorsToggle": "Show traversal errors",
+  "search.errorsHide": "Hide traversal errors",
+  "search.dialogLabel": "File search",
+  "search.patternLabel": "Search pattern",
+  "search.modeLabel": "Match mode",
+  "search.depthLabel": "Maximum depth",
+  "search.openHit": "Go to",
+  "search.hitProperties": "Properties",
 
   "archive.createTitle":
     "Create archive ({count} {count, plural, one{item} other{items}})",
@@ -516,7 +565,6 @@ export const en: Record<MessageKey, string> = {
     "Archiving a remote tree transits through the local machine and may be slow.",
   "archive.create": "Create",
   "archive.extract": "Extract",
-  "archive.unsupportedFormat": "Unsupported format: use .zip, .tar, .tar.gz or .tgz",
 
   "props.title": "Properties",
   "props.mode": "Permissions (mode)",
@@ -548,6 +596,31 @@ export const en: Record<MessageKey, string> = {
   "passwordPrompt.connecting": "Connecting…",
   "passwordPrompt.saveError": "Failed to save password: {message}",
   "passwordPrompt.authFailed": "Password rejected. Please try again.",
+
+  "fsError.permissionDenied": "Access denied",
+  "fsError.notFound": "Path not found",
+  "fsError.notADirectory": "Not a folder",
+  "fsError.alreadyExists": "Already exists",
+  "fsError.directoryNotEmpty": "Folder is not empty",
+
+  "fsError.sshAuthFailed": "Authentication failed",
+  "fsError.sshHostKeyUnknown": "Host key is unknown (fingerprint {fingerprint})",
+  "fsError.sshHostKeyChanged":
+    "Host key has changed — possible attack. New fingerprint {fingerprint}, previously {knownKeyType}",
+  "fsError.sshKeyLoadFailed": "Failed to load the key",
+  "fsError.sshHostNotFound": "Host “{alias}” is not in the inventory",
+  "fsError.sshNoHome": "Could not determine the home directory",
+  "fsError.sshInvalidAlias": "Invalid host name “{alias}”: spaces and * ? ! are not allowed",
+  "fsError.sshAliasExists": "Host “{alias}” already exists",
+  "fsError.sshAliasNotFound": "Host “{alias}” not found",
+
+  "fsError.archiveUnknownFormat":
+    "Unrecognised archive format “{name}” — use .zip, .tar, .tar.gz or .tgz",
+  "fsError.archiveSourceMissing": "Source “{path}” not found",
+  "fsError.archiveUnsafeEntry":
+    "The archive contains an unsafe path “{path}” — extraction cancelled",
+
+  "fsError.searchInvalidPattern": "Invalid search pattern",
 
   "toast.dismiss": "Dismiss notification",
 };

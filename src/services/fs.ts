@@ -1,14 +1,17 @@
 /**
  * Обёртка над Tauri-командами файловой системы (local + remote).
  * Валидирует данные на границе (см. AGENTS.md).
+ *
+ * Реджекты нормализуются в `FsError` общей обёрткой `invokeCommand`
+ * (`@/services/command`) — та же схема ошибок, что у SSH/архивов/поиска.
  */
-import { invoke } from "@tauri-apps/api/core";
 import type { FileEntry } from "@/types/sftp";
 import { isFileEntry } from "@/types/sftp";
 import type { ViewContent } from "@/types/fsView";
 import { isViewContent } from "@/types/fsView";
 import type { AttrChange } from "@/types/attrs";
 import type { PanelSource } from "@/types/panel";
+import { invokeCommand } from "./command";
 
 function parseEntries(raw: unknown, cmd: string): FileEntry[] {
   if (!Array.isArray(raw) || !raw.every(isFileEntry)) {
@@ -20,10 +23,10 @@ function parseEntries(raw: unknown, cmd: string): FileEntry[] {
 /** Листинг директории для источника панели. */
 export async function listDir(source: PanelSource, path: string): Promise<FileEntry[]> {
   if (source.kind === "local") {
-    return parseEntries(await invoke("fs_local_list", { path }), "fs_local_list");
+    return parseEntries(await invokeCommand("fs_local_list", { path }), "fs_local_list");
   }
   return parseEntries(
-    await invoke("fs_remote_list", { alias: source.alias, path, trustUnknown: true }),
+    await invokeCommand("fs_remote_list", { alias: source.alias, path, trustUnknown: true }),
     "fs_remote_list",
   );
 }
@@ -36,8 +39,8 @@ export async function listDir(source: PanelSource, path: string): Promise<FileEn
 export async function countEntries(source: PanelSource, path: string): Promise<number> {
   const result =
     source.kind === "local"
-      ? await invoke("fs_local_count_entries", { path })
-      : await invoke("fs_remote_count_entries", { alias: source.alias, path });
+      ? await invokeCommand("fs_local_count_entries", { path })
+      : await invokeCommand("fs_remote_count_entries", { alias: source.alias, path });
   if (typeof result !== "number") {
     throw new Error("count_entries вернул данные неожиданного формата");
   }
@@ -47,15 +50,15 @@ export async function countEntries(source: PanelSource, path: string): Promise<n
 /** Создаёт директорию. */
 export async function makeDir(source: PanelSource, path: string): Promise<void> {
   if (source.kind === "local") {
-    await invoke("fs_local_mkdir", { path });
+    await invokeCommand("fs_local_mkdir", { path });
   } else {
-    await invoke("fs_remote_mkdir", { alias: source.alias, path });
+    await invokeCommand("fs_remote_mkdir", { alias: source.alias, path });
   }
 }
 
 /** Создаёт пустой файл (только local в MVP). */
 export async function createFile(path: string): Promise<void> {
-  await invoke("fs_local_create_file", { path });
+  await invokeCommand("fs_local_create_file", { path });
 }
 
 /**
@@ -63,15 +66,15 @@ export async function createFile(path: string): Promise<void> {
  * редактора F4). Только local: remote-запись подключается позже (см. план F4).
  */
 export async function writeTextFile(path: string, contents: string): Promise<void> {
-  await invoke("fs_local_write_text", { path, contents });
+  await invokeCommand("fs_local_write_text", { path, contents });
 }
 
 /** Переименовывает запись. */
 export async function renamePath(source: PanelSource, from: string, to: string): Promise<void> {
   if (source.kind === "local") {
-    await invoke("fs_local_rename", { from, to });
+    await invokeCommand("fs_local_rename", { from, to });
   } else {
-    await invoke("fs_remote_rename", { alias: source.alias, from, to });
+    await invokeCommand("fs_remote_rename", { alias: source.alias, from, to });
   }
 }
 
@@ -82,9 +85,9 @@ export async function deletePath(
   isDir: boolean,
 ): Promise<void> {
   if (source.kind === "local") {
-    await invoke("fs_local_delete", { path });
+    await invokeCommand("fs_local_delete", { path });
   } else {
-    await invoke("fs_remote_delete", { alias: source.alias, path, isDir });
+    await invokeCommand("fs_remote_delete", { alias: source.alias, path, isDir });
   }
 }
 
@@ -95,7 +98,7 @@ export async function deletePath(
  * предложить безвозвратное удаление, а не падать.
  */
 export async function trashPath(path: string): Promise<void> {
-  await invoke("fs_local_trash", { path });
+  await invokeCommand("fs_local_trash", { path });
 }
 
 /** Применяет изменение атрибутов к записи (chmod/chown/utimes). */
@@ -105,9 +108,9 @@ export async function setAttrs(
   change: AttrChange,
 ): Promise<void> {
   if (source.kind === "local") {
-    await invoke("fs_local_set_attrs", { path, change });
+    await invokeCommand("fs_local_set_attrs", { path, change });
   } else {
-    await invoke("fs_remote_set_attrs", { alias: source.alias, path, change });
+    await invokeCommand("fs_remote_set_attrs", { alias: source.alias, path, change });
   }
 }
 
@@ -115,8 +118,8 @@ export async function setAttrs(
 export async function readLink(source: PanelSource, path: string): Promise<string> {
   const result =
     source.kind === "local"
-      ? await invoke("fs_local_read_link", { path })
-      : await invoke("fs_remote_read_link", { alias: source.alias, path });
+      ? await invokeCommand("fs_local_read_link", { path })
+      : await invokeCommand("fs_remote_read_link", { alias: source.alias, path });
   if (typeof result !== "string") {
     throw new Error("read_link вернул данные неожиданного формата");
   }
@@ -131,8 +134,8 @@ export async function readLink(source: PanelSource, path: string): Promise<strin
 export async function statPath(source: PanelSource, path: string): Promise<FileEntry> {
   const result =
     source.kind === "local"
-      ? await invoke("fs_local_lstat", { path })
-      : await invoke("fs_remote_lstat", { alias: source.alias, path });
+      ? await invokeCommand("fs_local_lstat", { path })
+      : await invokeCommand("fs_remote_lstat", { alias: source.alias, path });
   if (!isFileEntry(result)) {
     throw new Error("lstat вернул данные неожиданного формата");
   }
@@ -141,7 +144,7 @@ export async function statPath(source: PanelSource, path: string): Promise<FileE
 
 /** Просмотр локального файла (F3). */
 export async function viewLocalFile(path: string): Promise<ViewContent> {
-  const result = await invoke("fs_local_view", { path });
+  const result = await invokeCommand("fs_local_view", { path });
   if (!isViewContent(result)) {
     throw new Error("fs_local_view вернул данные неожиданного формата");
   }
@@ -175,13 +178,93 @@ function isDiskUsage(value: unknown): value is DiskUsage {
 export async function diskUsage(source: PanelSource, path: string): Promise<DiskUsage | null> {
   const result =
     source.kind === "local"
-      ? await invoke("fs_local_disk_usage", { path })
-      : await invoke("fs_remote_disk_usage", { alias: source.alias, path });
+      ? await invokeCommand("fs_local_disk_usage", { path })
+      : await invokeCommand("fs_remote_disk_usage", { alias: source.alias, path });
   if (result === null) {
     return null;
   }
   if (!isDiskUsage(result)) {
     throw new Error("disk_usage вернул данные неожиданного формата");
+  }
+  return result;
+}
+
+/**
+ * Данные о праве на запись в директорию — зеркало Rust-структуры
+ * `local_fs::write_access::DirWriteCheck`. Нужны для гейтинга кнопок
+ * удаления/переименования: обе операции разрешаются ядром по правам
+ * **родительской** директории, а не самой записи.
+ *
+ * Sticky-bit backend не интерпретирует (`access(2)` его не проверяет — это
+ * отдельная логика внутри `unlink()`/`rename()`): сравнение с uid конкретной
+ * записи делает {@link "@/lib/writeAccess".canModifyEntry}, у которого uid из
+ * листинга уже есть.
+ */
+export interface DirWriteCheck {
+  /** `access(dir, W_OK)`: учитывает группы, POSIX ACL, read-only mount. */
+  readonly writable: boolean;
+  /** Sticky-бит директории (`/tmp`-подобные): чужие записи трогать нельзя. */
+  readonly sticky: boolean;
+  /** uid владельца директории; `null` — Windows-деградация или remote. */
+  readonly dirUid: number | null;
+  /** Эффективный uid текущего процесса; `null` — Windows-деградация/remote. */
+  readonly currentUid: number | null;
+  /** root обходит sticky-ограничение. */
+  readonly isRoot: boolean;
+}
+
+/**
+ * Permissive-результат «ничего не знаем — ничего не блокируем». Отдаётся для
+ * remote-источников (SFTP не даёт numeric uid аутентифицированного
+ * пользователя — гейтить нечем) и зеркалит `PERMISSIVE_WRITE_CHECK` из
+ * Rust-ветки не-Unix. Гейтинг — UX-подсказка, а не граница безопасности:
+ * реальное принуждение прав остаётся за ОС/сервером при самой операции.
+ */
+export const PERMISSIVE_WRITE_CHECK: DirWriteCheck = {
+  writable: true,
+  sticky: false,
+  dirUid: null,
+  currentUid: null,
+  isRoot: false,
+};
+
+/** Type guard: провалидированный {@link DirWriteCheck} из invoke (граница). */
+function isDirWriteCheck(value: unknown): value is DirWriteCheck {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.writable === "boolean" &&
+    typeof v.sticky === "boolean" &&
+    (typeof v.dirUid === "number" || v.dirUid === null) &&
+    (typeof v.currentUid === "number" || v.currentUid === null) &&
+    typeof v.isRoot === "boolean"
+  );
+}
+
+/**
+ * Право на запись в директорию `path` источника панели.
+ *
+ * Для remote-источников поход на backend не делается вовсе: SFTP не сообщает
+ * numeric uid текущего пользователя (remote exec запрещён архитектурой), так
+ * что гейтить нечем — возвращаем {@link PERMISSIVE_WRITE_CHECK}, а ошибку
+ * покажет сам сервер при операции (toast).
+ *
+ * Неожиданная форма ответа — бросаем (валидация на границе, как в
+ * {@link listDir}); реальный сбой команды (путь исчез) тоже пробрасывается,
+ * решение деградировать принимает вызывающий (`useDirWriteCheck`).
+ */
+export async function checkWriteAccess(
+  source: PanelSource,
+  path: string,
+): Promise<DirWriteCheck> {
+  if (source.kind !== "local") {
+    return PERMISSIVE_WRITE_CHECK;
+  }
+  const result = await invokeCommand("fs_local_check_write_access", { path });
+  if (!isDirWriteCheck(result)) {
+    throw new Error("fs_local_check_write_access вернул данные неожиданного формата");
   }
   return result;
 }
@@ -221,7 +304,7 @@ function isMountPoint(value: unknown): value is MountPoint {
  * границе (как в {@link listDir}).
  */
 export async function localDisks(): Promise<MountPoint[]> {
-  const result = await invoke("fs_local_disks");
+  const result = await invokeCommand("fs_local_disks");
   if (!Array.isArray(result) || !result.every(isMountPoint)) {
     throw new Error("fs_local_disks вернул данные неожиданного формата");
   }
@@ -239,7 +322,7 @@ export async function localDisks(): Promise<MountPoint[]> {
  * AGENTS.md).
  */
 export async function mountDisk(device: string): Promise<string> {
-  const result = await invoke("fs_mount_disk", { device });
+  const result = await invokeCommand("fs_mount_disk", { device });
   if (typeof result !== "string") {
     throw new Error("fs_mount_disk вернул данные неожиданного формата");
   }
@@ -256,12 +339,12 @@ export async function mountDisk(device: string): Promise<string> {
  * должен показать это как toast-предупреждение, не как крах (см. AGENTS.md).
  */
 export async function unmountDisk(device: string): Promise<void> {
-  await invoke("fs_unmount_disk", { device });
+  await invokeCommand("fs_unmount_disk", { device });
 }
 
 /** Домашняя директория (стартовый путь панели). */
 export async function homeDir(): Promise<string | null> {
-  const result = await invoke("fs_home_dir");
+  const result = await invokeCommand("fs_home_dir");
   return typeof result === "string" ? result : null;
 }
 
@@ -271,7 +354,7 @@ export async function homeDir(): Promise<string | null> {
  * (вызывается после успешного `sshInventory.connect`).
  */
 export async function remoteHomeDir(alias: string): Promise<string> {
-  const result = await invoke("fs_remote_home_dir", { alias });
+  const result = await invokeCommand("fs_remote_home_dir", { alias });
   if (typeof result !== "string") {
     throw new Error("fs_remote_home_dir вернул данные неожиданного формата");
   }
@@ -296,5 +379,5 @@ export async function copyEntry(
   to: EndpointSpec,
   move: boolean,
 ): Promise<void> {
-  await invoke("fs_copy_entry", { from, to, moveEntry: move });
+  await invokeCommand("fs_copy_entry", { from, to, moveEntry: move });
 }

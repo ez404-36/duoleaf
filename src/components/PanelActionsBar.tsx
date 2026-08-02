@@ -35,6 +35,16 @@ export interface PanelActions {
   readonly onSearch: () => void;
   /** Есть ли цель (выделение/курсор) — гейт для copy/rename/delete. */
   readonly hasTarget: boolean;
+  /**
+   * Разрешают ли права ФС изменять **все** текущие цели: удаление и
+   * переименование требуют write на родительскую директорию (плюс корректную
+   * sticky-bit семантику). `false` дизейблит rename/delete дополнительно к
+   * `hasTarget`; copy этим не гейтится — он не пишет в исходную директорию.
+   *
+   * Для remote-источников и не-Unix ФС всегда `true` (гейтить нечем —
+   * см. `lib/writeAccess`).
+   */
+  readonly canModify: boolean;
 }
 
 export interface PanelActionsBarProps {
@@ -47,7 +57,8 @@ export interface PanelActionsBarProps {
  * панель — действует «из этой панели». Кнопка «Переместить» не дублируется
  * тулбаром (совпадает по назначению с «Копировать» на уровне UI — перемещение
  * доступно через F6/контекстное меню); back/forward и copy/rename/delete
- * отключены без соответствующей истории/цели. Иконки — SVG-файлы
+ * отключены без соответствующей истории/цели, а rename/delete — дополнительно
+ * без права записи в родительскую директорию (`canModify`). Иконки — SVG-файлы
  * (`currentColor`), тексты — i18n. Каждая кнопка снабжена кастомным тултипом
  * ({@link Tooltip}) с тем же текстом, что и `aria-label` (нативный `title`
  * запрещён UI-конвенциями).
@@ -66,6 +77,7 @@ export function PanelActionsBar({ actions }: PanelActionsBarProps): JSX.Element 
     onDelete,
     onSearch,
     hasTarget,
+    canModify,
   } = actions;
 
   return (
@@ -163,7 +175,7 @@ export function PanelActionsBar({ actions }: PanelActionsBarProps): JSX.Element 
           className={styles.button}
           aria-label={t("actions.rename")}
           data-testid="action-rename"
-          disabled={!hasTarget}
+          disabled={!hasTarget || !canModify}
           onClick={(e) => {
             e.stopPropagation();
             onRename();
@@ -178,7 +190,7 @@ export function PanelActionsBar({ actions }: PanelActionsBarProps): JSX.Element 
           className={styles.button}
           aria-label={t("actions.delete")}
           data-testid="action-delete"
-          disabled={!hasTarget}
+          disabled={!hasTarget || !canModify}
           onClick={(e) => {
             e.stopPropagation();
             onDelete();

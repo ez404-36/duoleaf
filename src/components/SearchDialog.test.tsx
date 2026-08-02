@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { PanelSource } from "@/types/panel";
-import type { SearchDoneEvent, SearchHit, SearchQuery } from "@/types/search";
+import type { SearchDirError, SearchDoneEvent, SearchHit, SearchQuery } from "@/types/search";
+import type { FsErrorPayload } from "@/types/fsError";
+import { FsError } from "@/types/fsError";
 import type { SearchHandle, SearchHandlers } from "@/services/search";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import type { SearchDialogDeps } from "./SearchDialog";
 import { SearchDialog } from "./SearchDialog";
 
@@ -12,6 +15,18 @@ const remote: PanelSource = { kind: "remote", alias: "web" };
 
 function hit(name: string, isDir = false): SearchHit {
   return { path: `/root/${name}`, name, isDir };
+}
+
+/** Ошибка обхода директории с реалистичным структурным `reason`. */
+function dirError(path: string, reason?: Partial<FsErrorPayload>): SearchDirError {
+  return {
+    path,
+    reason: {
+      code: "permissionDenied",
+      message: "ошибка ввода-вывода: Отказано в доступе (os error 13)",
+      ...reason,
+    },
+  };
 }
 
 /** Строит deps, захватывающие handlers для ручной эмуляции стрима. */
@@ -60,7 +75,7 @@ function makeDeps(overrides?: Partial<SearchDialogDeps>): {
 describe("SearchDialog", () => {
   it("рендерит корень и предупреждение только для remote", () => {
     const { deps } = makeDeps();
-    const { rerender } = render(
+    const { rerender } = renderWithProviders(
       <SearchDialog
         source={local}
         root="/home"
@@ -89,7 +104,7 @@ describe("SearchDialog", () => {
   it("запускает поиск с введённым шаблоном и опциями", async () => {
     const user = userEvent.setup();
     const h = makeDeps();
-    render(
+    renderWithProviders(
       <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
     );
     await user.type(screen.getByTestId("search-pattern"), "*.rs");
@@ -107,7 +122,7 @@ describe("SearchDialog", () => {
   it("режим поиска по умолчанию — glob, переключение на regex меняет query.mode", async () => {
     const user = userEvent.setup();
     const h = makeDeps();
-    render(
+    renderWithProviders(
       <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
     );
     expect(screen.getByTestId("search-mode-glob")).toBeChecked();
@@ -124,7 +139,7 @@ describe("SearchDialog", () => {
   it("стримит результаты батчами и показывает статус", async () => {
     const user = userEvent.setup();
     const h = makeDeps();
-    render(
+    renderWithProviders(
       <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
     );
     await user.click(screen.getByTestId("search-run"));
@@ -143,7 +158,7 @@ describe("SearchDialog", () => {
     const user = userEvent.setup();
     const onOpenHit = vi.fn();
     const h = makeDeps();
-    render(
+    renderWithProviders(
       <SearchDialog source={local} root="/home" onOpenHit={onOpenHit} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
     );
     await user.click(screen.getByTestId("search-run"));
@@ -159,7 +174,7 @@ describe("SearchDialog", () => {
     const user = userEvent.setup();
     const onOpenHit = vi.fn();
     const h = makeDeps();
-    render(
+    renderWithProviders(
       <SearchDialog source={local} root="/home" onOpenHit={onOpenHit} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
     );
     await user.click(screen.getByTestId("search-run"));
@@ -173,7 +188,7 @@ describe("SearchDialog", () => {
     const onOpenHit = vi.fn();
     const onShowProperties = vi.fn();
     const h = makeDeps();
-    render(
+    renderWithProviders(
       <SearchDialog
         source={local}
         root="/home"
@@ -201,7 +216,7 @@ describe("SearchDialog", () => {
   it("пункт «Свойства» контекстного меню вызывает onShowProperties", async () => {
     const onShowProperties = vi.fn();
     const h = makeDeps();
-    render(
+    renderWithProviders(
       <SearchDialog
         source={local}
         root="/home"
@@ -225,7 +240,7 @@ describe("SearchDialog", () => {
   it("кнопка отмены активна во время поиска и вызывает cancel", async () => {
     const user = userEvent.setup();
     const h = makeDeps();
-    render(
+    renderWithProviders(
       <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
     );
     expect(screen.getByTestId("search-cancel")).toBeDisabled();
@@ -238,7 +253,7 @@ describe("SearchDialog", () => {
   it("показывает статус отмены при cancelled-завершении", async () => {
     const user = userEvent.setup();
     const h = makeDeps();
-    render(
+    renderWithProviders(
       <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
     );
     await user.click(screen.getByTestId("search-run"));
@@ -253,7 +268,7 @@ describe("SearchDialog", () => {
     const deps: SearchDialogDeps = {
       startSearch: vi.fn(() => Promise.reject(new Error("нет доступа"))),
     };
-    render(
+    renderWithProviders(
       <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={deps} />,
     );
     await user.click(screen.getByTestId("search-run"));
@@ -264,7 +279,7 @@ describe("SearchDialog", () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     const { deps } = makeDeps();
-    render(
+    renderWithProviders(
       <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={onClose} deps={deps} />,
     );
     await user.keyboard("{Escape}");
@@ -275,17 +290,17 @@ describe("SearchDialog", () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     const { deps } = makeDeps();
-    render(
+    renderWithProviders(
       <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={onClose} deps={deps} />,
     );
     await user.click(screen.getByTestId("search-close"));
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("показывает сводку truncated и ошибки обхода", async () => {
+  it("показывает сводку truncated и число ошибок обхода", async () => {
     const user = userEvent.setup();
     const h = makeDeps();
-    render(
+    renderWithProviders(
       <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
     );
     await user.click(screen.getByTestId("search-run"));
@@ -293,10 +308,196 @@ describe("SearchDialog", () => {
     h.emitDone({
       matched: 1000,
       truncated: true,
-      errors: [{ path: "/locked", reason: "Permission denied" }],
+      errors: [dirError("/locked")],
     });
     const status = await screen.findByTestId("search-status");
     expect(status).toHaveTextContent("лимит достигнут");
-    expect(status).toHaveTextContent("ошибок обхода: 1");
+    // Русская плюрализация: 1 → «ошибка», а не «ошибок».
+    expect(status).toHaveTextContent("1 ошибка обхода");
+  });
+
+  it("плюрализует число ошибок обхода по правилам русского языка", async () => {
+    const user = userEvent.setup();
+    const h = makeDeps();
+    renderWithProviders(
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
+    );
+    await user.click(screen.getByTestId("search-run"));
+    await waitFor(() => expect(h.deps.startSearch).toHaveBeenCalled());
+    h.emitDone({
+      errors: [dirError("/a"), dirError("/b"), dirError("/c")],
+    });
+    expect(await screen.findByTestId("search-status")).toHaveTextContent("3 ошибки обхода");
+  });
+
+  it("переводит число ошибок обхода в английской локали", async () => {
+    const user = userEvent.setup();
+    const h = makeDeps();
+    renderWithProviders(
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
+      { locale: "en" },
+    );
+    await user.click(screen.getByTestId("search-run"));
+    await waitFor(() => expect(h.deps.startSearch).toHaveBeenCalled());
+    h.emitDone({ errors: [dirError("/a"), dirError("/b")] });
+    expect(await screen.findByTestId("search-status")).toHaveTextContent("2 traversal errors");
+  });
+
+  it("блок ошибок обхода отсутствует, когда ошибок нет", async () => {
+    const user = userEvent.setup();
+    const h = makeDeps();
+    renderWithProviders(
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
+    );
+    await user.click(screen.getByTestId("search-run"));
+    await waitFor(() => expect(h.deps.startSearch).toHaveBeenCalled());
+    h.emitDone({ matched: 2, errors: [] });
+    await screen.findByTestId("search-status");
+    expect(screen.queryByTestId("search-errors-toggle")).not.toBeInTheDocument();
+  });
+
+  it("раскрывает список ошибок обхода с переводом причины, а не дампом ОС", async () => {
+    const user = userEvent.setup();
+    const h = makeDeps();
+    renderWithProviders(
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
+    );
+    await user.click(screen.getByTestId("search-run"));
+    await waitFor(() => expect(h.deps.startSearch).toHaveBeenCalled());
+    h.emitDone({
+      errors: [
+        dirError("/locked", {
+          code: "permissionDenied",
+          message: "ошибка ввода-вывода: Отказано в доступе (os error 13)",
+        }),
+      ],
+    });
+
+    // Список свёрнут по умолчанию: при обходе системных деревьев ошибок сотни.
+    await screen.findByTestId("search-errors-toggle");
+    expect(screen.queryByTestId("search-errors-list")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("search-errors-toggle"));
+    const list = await screen.findByTestId("search-errors-list");
+    expect(list).toHaveTextContent("/locked");
+    // Регрессия: показывается перевод кода, а не текст ОС.
+    expect(list).toHaveTextContent("Нет доступа");
+    expect(list).not.toHaveTextContent("os error 13");
+  });
+
+  it("сворачивает список ошибок повторным нажатием", async () => {
+    const user = userEvent.setup();
+    const h = makeDeps();
+    renderWithProviders(
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
+    );
+    await user.click(screen.getByTestId("search-run"));
+    await waitFor(() => expect(h.deps.startSearch).toHaveBeenCalled());
+    h.emitDone({ errors: [dirError("/locked")] });
+
+    const toggle = await screen.findByTestId("search-errors-toggle");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("search-errors-list")).not.toBeInTheDocument();
+  });
+
+  it("причина с кодом other показывается техническим текстом (диагностика не теряется)", async () => {
+    const user = userEvent.setup();
+    const h = makeDeps();
+    renderWithProviders(
+      <SearchDialog source={local} root="/home" onOpenHit={vi.fn()} onShowProperties={vi.fn()} onClose={vi.fn()} deps={h.deps} />,
+    );
+    await user.click(screen.getByTestId("search-run"));
+    await waitFor(() => expect(h.deps.startSearch).toHaveBeenCalled());
+    h.emitDone({
+      errors: [
+        dirError("/weird", { code: "other", message: "сбой задачи листинга: panic" }),
+      ],
+    });
+    await user.click(await screen.findByTestId("search-errors-toggle"));
+    expect(await screen.findByTestId("search-errors-list")).toHaveTextContent(
+      "сбой задачи листинга: panic",
+    );
+  });
+
+  it("ошибка запуска показывается переводом кода с подстановкой параметра", async () => {
+    const user = userEvent.setup();
+    const startSearch = vi.fn(() =>
+      Promise.reject(
+        new FsError("sshHostNotFound", "хост не найден в инвентаре: web", { alias: "web" }),
+      ),
+    );
+    renderWithProviders(
+      <SearchDialog
+        source={remote}
+        root="/srv"
+        onOpenHit={vi.fn()}
+        onShowProperties={vi.fn()}
+        onClose={vi.fn()}
+        deps={{ startSearch }}
+      />,
+    );
+    await user.click(screen.getByTestId("search-run"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Хост «web» не найден в инвентаре");
+    expect(alert).not.toHaveTextContent("{alias}");
+  });
+
+  it("ошибка запуска в английской локали тоже осмысленна", async () => {
+    const user = userEvent.setup();
+    const startSearch = vi.fn(() =>
+      Promise.reject(new FsError("searchInvalidPattern", "regex parse error: unclosed group")),
+    );
+    renderWithProviders(
+      <SearchDialog
+        source={local}
+        root="/home"
+        onOpenHit={vi.fn()}
+        onShowProperties={vi.fn()}
+        onClose={vi.fn()}
+        deps={{ startSearch }}
+      />,
+      { locale: "en" },
+    );
+    await user.click(screen.getByTestId("search-run"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Invalid search pattern");
+    // Защита от «ключ отсутствует в словаре и translate вернул сам ключ».
+    expect(alert.textContent).not.toMatch(/^fsError\./);
+  });
+
+  it("реджект не-Error значением нормализуется и не даёт [object Object]", async () => {
+    const user = userEvent.setup();
+    // Tauri реджектит ЗНАЧЕНИЕМ, а не Error — реальный случай, если запуск
+    // пойдёт мимо `invokeCommand`. Реджект задаётся через `mockRejectedValue`
+    // (а не `Promise.reject` литералом), чтобы не спорить с правилом
+    // `prefer-promise-reject-errors`: проверяется поведение диалога, а не стиль.
+    const startSearch: SearchDialogDeps["startSearch"] = vi
+      .fn()
+      .mockRejectedValue({
+        code: "sshHostNotFound",
+        params: { alias: "db" },
+        message: "хост не найден в инвентаре: db",
+      });
+    renderWithProviders(
+      <SearchDialog
+        source={remote}
+        root="/srv"
+        onOpenHit={vi.fn()}
+        onShowProperties={vi.fn()}
+        onClose={vi.fn()}
+        deps={{ startSearch }}
+      />,
+    );
+    await user.click(screen.getByTestId("search-run"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Хост «db» не найден в инвентаре");
+    expect(alert).not.toHaveTextContent("[object Object]");
   });
 });

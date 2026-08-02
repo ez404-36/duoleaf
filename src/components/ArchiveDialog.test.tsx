@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { PanelSource } from "@/types/panel";
+import { FsError } from "@/types/fsError";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import type { ArchiveDialogDeps, ArchiveMode } from "./ArchiveDialog";
 import { ArchiveDialog } from "./ArchiveDialog";
 
@@ -36,7 +38,7 @@ describe("ArchiveDialog — создание", () => {
     const deps = makeDeps();
     const onDone = vi.fn();
     const onClose = vi.fn();
-    render(
+    renderWithProviders(
       <ArchiveDialog
         source={local}
         dir="/home"
@@ -57,10 +59,14 @@ describe("ArchiveDialog — создание", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("отклоняет неподдерживаемый формат имени", async () => {
+  // Клиентская предпроверка формата обязана давать ту же формулировку, что и
+  // backend (`archiveUnknownFormat`), с подстановкой имени файла — иначе одна
+  // причина отказа выглядела бы по-разному в зависимости от того, кто её
+  // обнаружил раньше.
+  it("отклоняет неподдерживаемый формат сообщением по коду с именем файла", async () => {
     const user = userEvent.setup();
     const deps = makeDeps();
-    render(
+    renderWithProviders(
       <ArchiveDialog
         source={local}
         dir="/home"
@@ -74,12 +80,36 @@ describe("ArchiveDialog — создание", () => {
     await user.clear(input);
     await user.type(input, "backup.rar");
     await user.click(screen.getByTestId("archive-run"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Неподдерживаемый формат");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Нераспознанный формат архива");
+    expect(alert).toHaveTextContent("backup.rar");
     expect(deps.create).not.toHaveBeenCalled();
   });
 
+  it("переводит ту же ошибку формата на выбранную локаль", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ArchiveDialog
+        source={local}
+        dir="/home"
+        mode={createMode}
+        onDone={vi.fn()}
+        onClose={vi.fn()}
+        deps={makeDeps()}
+      />,
+      { locale: "en" },
+    );
+    const input = screen.getByTestId("archive-name");
+    await user.clear(input);
+    await user.type(input, "backup.rar");
+    await user.click(screen.getByTestId("archive-run"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Unrecognised archive format");
+    expect(alert).toHaveTextContent("backup.rar");
+  });
+
   it("показывает число выбранных объектов", () => {
-    render(
+    renderWithProviders(
       <ArchiveDialog
         source={local}
         dir="/home"
@@ -98,7 +128,7 @@ describe("ArchiveDialog — распаковка", () => {
     const user = userEvent.setup();
     const deps = makeDeps();
     const onDone = vi.fn();
-    render(
+    renderWithProviders(
       <ArchiveDialog
         source={local}
         dir="/home/out"
@@ -115,10 +145,14 @@ describe("ArchiveDialog — распаковка", () => {
     expect(onDone).toHaveBeenCalled();
   });
 
-  it("показывает ошибку распаковки", async () => {
+  // Код `other` (обёртка над `zip::result::ZipError`) переводимой категории не
+  // имеет — показывается технический текст, иначе диагностика теряется.
+  it("показывает технический текст ошибки распаковки для кода other", async () => {
     const user = userEvent.setup();
-    const deps = makeDeps({ extract: vi.fn(() => Promise.reject(new Error("битый архив"))) });
-    render(
+    const deps = makeDeps({
+      extract: vi.fn(() => Promise.reject(new FsError("other", "ошибка архива: битый архив"))),
+    });
+    renderWithProviders(
       <ArchiveDialog
         source={local}
         dir="/home/out"
@@ -131,11 +165,73 @@ describe("ArchiveDialog — распаковка", () => {
     await user.click(screen.getByTestId("archive-run"));
     expect(await screen.findByRole("alert")).toHaveTextContent("битый архив");
   });
+
+  // Zip-Slip: путь атаки приходит в `params` и обязан дойти до пользователя —
+  // без него сообщение не подсказывает, какой архив опасен.
+  it("переводит небезопасный путь в архиве по коду с подстановкой пути", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      extract: vi.fn(() =>
+        Promise.reject(
+          new FsError("archiveUnsafeEntry", "небезопасный путь в архиве: ../../etc/shadow", {
+            path: "../../etc/shadow",
+          }),
+        ),
+      ),
+    });
+    renderWithProviders(
+      <ArchiveDialog
+        source={local}
+        dir="/home/out"
+        mode={extractMode}
+        onDone={vi.fn()}
+        onClose={vi.fn()}
+        deps={deps}
+      />,
+    );
+    await user.click(screen.getByTestId("archive-run"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("небезопасный путь");
+    expect(alert).toHaveTextContent("../../etc/shadow");
+  });
+
+  // Регрессия моста совместимости: Tauri реджектит ЗНАЧЕНИЕМ, а не Error.
+  // Без нормализации структура превратилась бы в "[object Object]".
+  it("нормализует сырой payload реджекта, а не печатает [object Object]", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      extract: vi.fn(() =>
+        // Реджект НЕ-Error значением — точное воспроизведение поведения Tauri;
+        // подмена на `new Error(...)` обессмыслила бы регрессионную проверку.
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        Promise.reject({
+          code: "permissionDenied",
+          params: {},
+          message: "ошибка ввода-вывода: Отказано в доступе (os error 13)",
+        }),
+      ),
+    });
+    renderWithProviders(
+      <ArchiveDialog
+        source={local}
+        dir="/home/out"
+        mode={extractMode}
+        onDone={vi.fn()}
+        onClose={vi.fn()}
+        deps={deps}
+      />,
+    );
+    await user.click(screen.getByTestId("archive-run"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Нет доступа");
+    expect(alert).not.toHaveTextContent("[object Object]");
+    expect(alert).not.toHaveTextContent("os error 13");
+  });
 });
 
 describe("ArchiveDialog — общее", () => {
   it("предупреждение показывается только для remote", () => {
-    const { rerender } = render(
+    const { rerender } = renderWithProviders(
       <ArchiveDialog
         source={local}
         dir="/home"
@@ -162,7 +258,7 @@ describe("ArchiveDialog — общее", () => {
   it("Escape и кнопка отмены закрывают диалог", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
-    render(
+    renderWithProviders(
       <ArchiveDialog
         source={local}
         dir="/home"

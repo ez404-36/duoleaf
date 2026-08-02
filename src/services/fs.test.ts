@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
+import { FsError } from "@/types/fsError";
 import {
+  PERMISSIVE_WRITE_CHECK,
+  checkWriteAccess,
   copyEntry,
   countEntries,
   createFile,
@@ -134,6 +137,89 @@ describe("diskUsage", () => {
   it("пробрасывает ошибку backend (напр. нет активной сессии)", async () => {
     invokeMock.mockRejectedValueOnce(new Error("нет активной сессии для web"));
     await expect(diskUsage(remote, "/x")).rejects.toThrow("нет активной сессии");
+  });
+});
+
+describe("checkWriteAccess", () => {
+  const check = {
+    writable: true,
+    sticky: false,
+    dirUid: 1000,
+    currentUid: 1000,
+    isRoot: false,
+  };
+
+  it("local вызывает fs_local_check_write_access и возвращает объект", async () => {
+    invokeMock.mockResolvedValueOnce(check);
+    await expect(checkWriteAccess(local, "/home")).resolves.toEqual(check);
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_check_write_access", { path: "/home" });
+  });
+
+  it("remote не ходит на backend и отдаёт permissive-результат", async () => {
+    // SFTP не даёт numeric uid текущего пользователя — гейтить нечем.
+    await expect(checkWriteAccess(remote, "/srv")).resolves.toEqual(PERMISSIVE_WRITE_CHECK);
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("permissive-константа никого не блокирует", () => {
+    expect(PERMISSIVE_WRITE_CHECK).toEqual({
+      writable: true,
+      sticky: false,
+      dirUid: null,
+      currentUid: null,
+      isRoot: false,
+    });
+  });
+
+  it("допускает null-uid (Windows-деградация)", async () => {
+    const windowsCheck = {
+      writable: true,
+      sticky: false,
+      dirUid: null,
+      currentUid: null,
+      isRoot: false,
+    };
+    invokeMock.mockResolvedValueOnce(windowsCheck);
+    await expect(checkWriteAccess(local, "C:\\")).resolves.toEqual(windowsCheck);
+  });
+
+  it("отдаёт writable: false как есть", async () => {
+    const readOnly = { ...check, writable: false };
+    invokeMock.mockResolvedValueOnce(readOnly);
+    await expect(checkWriteAccess(local, "/ro")).resolves.toEqual(readOnly);
+  });
+
+  it("бросает при неожиданной форме результата", async () => {
+    invokeMock.mockResolvedValueOnce({ writable: "yes", sticky: false, dirUid: 1, currentUid: 1, isRoot: false });
+    await expect(checkWriteAccess(local, "/x")).rejects.toThrow("неожиданного формата");
+  });
+
+  it("бросает при отсутствии поля", async () => {
+    invokeMock.mockResolvedValueOnce({ writable: true, sticky: false, dirUid: 1, currentUid: 1 });
+    await expect(checkWriteAccess(local, "/x")).rejects.toThrow("неожиданного формата");
+  });
+
+  it("бросает при snake_case-ключах (регресс границы Rust↔TS)", async () => {
+    // Если бы в Rust забыли `rename_all = "camelCase"` — тест это поймает,
+    // а не молча деградирует в permissive.
+    invokeMock.mockResolvedValueOnce({
+      writable: true,
+      sticky: false,
+      dir_uid: 1000,
+      current_uid: 1000,
+      is_root: false,
+    });
+    await expect(checkWriteAccess(local, "/x")).rejects.toThrow("неожиданного формата");
+  });
+
+  it("бросает при null вместо объекта", async () => {
+    invokeMock.mockResolvedValueOnce(null);
+    await expect(checkWriteAccess(local, "/x")).rejects.toThrow("неожиданного формата");
+  });
+
+  it("пробрасывает ошибку backend (путь не существует)", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("ошибка ввода-вывода"));
+    await expect(checkWriteAccess(local, "/nope")).rejects.toThrow("ошибка ввода-вывода");
   });
 });
 
@@ -406,5 +492,96 @@ describe("endpointOf & copyEntry", () => {
       to: { kind: "local", path: "/b" },
       moveEntry: true,
     });
+  });
+});
+
+/**
+ * Нормализация реджекта Tauri на границе (`invokeCommand`).
+ *
+ * Tauri отклоняет команду ЗНАЧЕНИЕМ, а не `Error`-объектом. Backend отдаёт
+ * структуру `{ code, message }` — без нормализации `String(e)` дал бы
+ * "[object Object]" и молча сломал бы все существующие обработчики, читающие
+ * `e instanceof Error ? e.message : String(e)`.
+ */
+describe("нормализация ошибок команд fs_* (invokeCommand)", () => {
+  /** Воспроизводит нормализацию, которую делают существующие потребители. */
+  function legacyMessageOf(e: unknown): string {
+    return e instanceof Error ? e.message : String(e);
+  }
+
+  it("структурный реджект превращается в FsError с кодом", async () => {
+    invokeMock.mockRejectedValueOnce({
+      code: "permissionDenied",
+      message: "ошибка ввода-вывода: Отказано в доступе (os error 13)",
+    });
+    const error = await listDir(local, "/root").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(FsError);
+    expect((error as FsError).code).toBe("permissionDenied");
+    expect((error as FsError).message).toContain("os error 13");
+  });
+
+  it("FsError остаётся instanceof Error с рабочим .message (совместимость)", async () => {
+    // Регрессия: старые обработчики не должны получить "[object Object]".
+    invokeMock.mockRejectedValueOnce({ code: "notFound", message: "нет такого файла" });
+    const error = await statPath(local, "/nope").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(legacyMessageOf(error)).toBe("нет такого файла");
+    expect(legacyMessageOf(error)).not.toBe("[object Object]");
+  });
+
+  it("строковый реджект получает код other и сохраняет текст", async () => {
+    invokeMock.mockRejectedValueOnce("нет активной сессии для web");
+    const error = await listDir(remote, "/srv").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(FsError);
+    expect((error as FsError).code).toBe("other");
+    expect((error as FsError).message).toBe("нет активной сессии для web");
+  });
+
+  it("объект неожиданной формы не теряет тип FsError", async () => {
+    invokeMock.mockRejectedValueOnce({ unexpected: true });
+    const error = await makeDir(local, "/x").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(FsError);
+    expect((error as FsError).code).toBe("other");
+  });
+
+  it("неизвестный код с backend не принимается за валидный payload", async () => {
+    // Рассинхрон версий backend/frontend: код не из union-а — деградируем в
+    // `other`, но текст сохраняем (диагностика важнее строгости).
+    invokeMock.mockRejectedValueOnce({ code: "diskOnFire", message: "boom" });
+    const error = await deletePath(local, "/x", false).catch((e: unknown) => e);
+    expect((error as FsError).code).toBe("other");
+    expect((error as FsError).message).toBe("[object Object]");
+  });
+
+  it("нормализация применяется ко всем командам fs_* — не только к листингу", async () => {
+    const payload = { code: "permissionDenied", message: "denied" };
+    const calls: Array<() => Promise<unknown>> = [
+      () => listDir(local, "/x"),
+      () => countEntries(local, "/x"),
+      () => makeDir(local, "/x"),
+      () => createFile("/x"),
+      () => writeTextFile("/x", "t"),
+      () => renamePath(local, "/a", "/b"),
+      () => deletePath(local, "/x", false),
+      () => trashPath("/x"),
+      () => setAttrs(local, "/x", { mode: 0o644 }),
+      () => readLink(local, "/x"),
+      () => statPath(local, "/x"),
+      () => viewLocalFile("/x"),
+      () => diskUsage(local, "/x"),
+      () => checkWriteAccess(local, "/x"),
+      () => localDisks(),
+      () => mountDisk("/dev/sda1"),
+      () => unmountDisk("/dev/sda1"),
+      () => homeDir(),
+      () => remoteHomeDir("web"),
+      () => copyEntry({ kind: "local", path: "/a" }, { kind: "local", path: "/b" }, false),
+    ];
+    for (const call of calls) {
+      invokeMock.mockRejectedValueOnce(payload);
+      const error = await call().catch((e: unknown) => e);
+      expect(error, `команда #${String(calls.indexOf(call))}`).toBeInstanceOf(FsError);
+      expect((error as FsError).code).toBe("permissionDenied");
+    }
   });
 });

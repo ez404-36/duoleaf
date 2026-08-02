@@ -5,6 +5,7 @@ import type { FileEntry } from "@/types/sftp";
 import type { DirSizeDoneEvent, DirSizeProgressEvent } from "@/types/dirSize";
 import type { DirSizeHandle, DirSizeHandlers } from "@/services/dirSize";
 import { renderWithProviders } from "@/test/renderWithProviders";
+import { FsError } from "@/types/fsError";
 import type { PropertiesDialogDeps } from "./PropertiesDialog";
 import { PropertiesDialog } from "./PropertiesDialog";
 
@@ -200,6 +201,31 @@ describe("PropertiesDialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Permission denied");
   });
 
+  // Ожидаемая ошибка (chown на remote) обязана показываться переведённой, а не
+  // дампом `os error 13` в локали ОС — это её единственный путь до UI.
+  it("переводит структурную ошибку применения атрибутов по коду", async () => {
+    const user = userEvent.setup();
+    const onApply = vi.fn(() =>
+      Promise.reject(
+        new FsError("permissionDenied", "ошибка ввода-вывода: Отказано в доступе (os error 13)"),
+      ),
+    );
+    renderWithProviders(
+      <PropertiesDialog
+        entry={entry()}
+        source={{ kind: "local" }}
+        path="/f"
+        onApply={onApply}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByTestId("perm-group-write"));
+    await user.click(screen.getByTestId("apply-button"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Нет доступа");
+    expect(alert).not.toHaveTextContent("os error 13");
+  });
+
   it("Windows-деградация: mode скрыт при null-правах", () => {
     renderWithProviders(
       <PropertiesDialog
@@ -370,6 +396,52 @@ describe("PropertiesDialog", () => {
         />,
       );
       expect(await screen.findByTestId("dir-size-error")).toHaveTextContent("нет сессии");
+    });
+
+    // Отказ обхода по правам обязан переводиться по коду, а не печататься
+    // дампом ОС в её локали (`(os error 13)`).
+    it("переводит структурную ошибку подсчёта по коду", async () => {
+      const deps: PropertiesDialogDeps = {
+        startDirSize: vi.fn(() =>
+          Promise.reject(
+            new FsError(
+              "permissionDenied",
+              "ошибка ввода-вывода: Отказано в доступе (os error 13)",
+            ),
+          ),
+        ),
+      };
+      renderWithProviders(
+        <PropertiesDialog
+          entry={entry({ kind: "directory", size: null })}
+          source={{ kind: "local" }}
+          path="/dir"
+          onApply={vi.fn()}
+          onClose={vi.fn()}
+          deps={deps}
+        />,
+      );
+      const error = await screen.findByTestId("dir-size-error");
+      expect(error).toHaveTextContent("Нет доступа");
+      expect(error).not.toHaveTextContent("os error 13");
+    });
+
+    it("переводит ту же ошибку подсчёта на выбранную локаль", async () => {
+      const deps: PropertiesDialogDeps = {
+        startDirSize: vi.fn(() => Promise.reject(new FsError("permissionDenied", "os error 13"))),
+      };
+      renderWithProviders(
+        <PropertiesDialog
+          entry={entry({ kind: "directory", size: null })}
+          source={{ kind: "local" }}
+          path="/dir"
+          onApply={vi.fn()}
+          onClose={vi.fn()}
+          deps={deps}
+        />,
+        { locale: "en" },
+      );
+      expect(await screen.findByTestId("dir-size-error")).toHaveTextContent("Access denied");
     });
 
     it("отменяет подсчёт при закрытии диалога (размонтировании)", async () => {

@@ -11,6 +11,7 @@ import type { PanelController } from "@/hooks/usePanel";
 import type { DragEntry, DragPayload } from "@/lib/dragPayload";
 import { DRAG_MIME, decodeDragPayload, encodeDragPayload } from "@/lib/dragPayload";
 import { isRoot, joinPath } from "@/lib/fsPath";
+import { fsErrorText } from "@/lib/fsErrorText";
 import { usePanelColumns } from "@/hooks/usePanelColumns";
 import { useColumnResize } from "@/hooks/useColumnResize";
 import type { ColumnKey } from "@/lib/columns";
@@ -619,7 +620,7 @@ export function FilePanel({
 
       {panel.error !== null && (
         <div className={styles.error} role="alert">
-          {panel.error}
+          {fsErrorText(panel.error, t)}
         </div>
       )}
 

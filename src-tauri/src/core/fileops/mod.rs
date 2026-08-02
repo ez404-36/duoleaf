@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use tokio_util::sync::CancellationToken;
 
+use crate::core::fs_error::{FsErrorCode, FsErrorKind};
 use crate::core::local_fs;
 use crate::core::sftp_native::transfer::{self, Progress, TransferError};
 use crate::core::sftp_native::{SftpClient, SftpError};
@@ -30,6 +31,10 @@ pub enum FileOpError {
     Io(std::io::Error),
     /// Ошибка перемещения в системную корзину/trash.
     Trash(trash::Error),
+    /// Операция отклонена защитой приложения (корневая/домашняя директория) —
+    /// не отказ ОС в правах: сообщение объясняет причину и показывается как
+    /// есть, поэтому вариант отделён от [`FileOpError::Io`].
+    Guarded(String),
 }
 
 impl fmt::Display for FileOpError {
@@ -40,11 +45,26 @@ impl fmt::Display for FileOpError {
             FileOpError::Sftp(e) => write!(f, "{e}"),
             FileOpError::Io(e) => write!(f, "ошибка ввода-вывода: {e}"),
             FileOpError::Trash(e) => write!(f, "ошибка корзины: {e}"),
+            FileOpError::Guarded(msg) => write!(f, "{msg}"),
         }
     }
 }
 
 impl std::error::Error for FileOpError {}
+
+impl FsErrorKind for FileOpError {
+    /// Код для UI: делегирует вложенной ошибке. Корзина и защита приложения
+    /// своей категории не имеют — их текст и есть сообщение (`Other`).
+    fn fs_error_code(&self) -> FsErrorCode {
+        match self {
+            FileOpError::Transfer(e) => e.fs_error_code(),
+            FileOpError::Local(e) => e.fs_error_code(),
+            FileOpError::Sftp(e) => e.fs_error_code(),
+            FileOpError::Io(e) => FsErrorCode::from_io(e),
+            FileOpError::Trash(_) | FileOpError::Guarded(_) => FsErrorCode::Other,
+        }
+    }
+}
 
 impl From<TransferError> for FileOpError {
     fn from(e: TransferError) -> Self {
@@ -180,15 +200,14 @@ pub async fn move_local_to_local(
 /// (защита `is_root_or_home_delete_target`).
 ///
 /// # Errors
-/// [`FileOpError::Local`] при сбое; отказывает при защищённой цели.
+/// [`FileOpError::Local`] при сбое; [`FileOpError::Guarded`] при защищённой цели.
 pub fn delete_local_guarded(path: &Path, home: Option<&Path>) -> Result<(), FileOpError> {
     let path_str = path.to_string_lossy();
     let home_str = home.map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
     if crate::core::validation::is_root_or_home_delete_target(&path_str, &home_str) {
-        return Err(FileOpError::Io(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            "удаление корневой/домашней директории запрещено",
-        )));
+        return Err(FileOpError::Guarded(
+            "удаление корневой/домашней директории запрещено".into(),
+        ));
     }
     local_fs::remove(path)?;
     Ok(())
@@ -205,16 +224,15 @@ pub fn delete_local_guarded(path: &Path, home: Option<&Path>) -> Result<(), File
 /// предложить безвозвратное удаление, а не падать.
 ///
 /// # Errors
-/// [`FileOpError::Io`] при защищённой цели; [`FileOpError::Trash`] при сбое
-/// перемещения в корзину.
+/// [`FileOpError::Guarded`] при защищённой цели; [`FileOpError::Trash`] при
+/// сбое перемещения в корзину.
 pub fn trash_local_guarded(path: &Path, home: Option<&Path>) -> Result<(), FileOpError> {
     let path_str = path.to_string_lossy();
     let home_str = home.map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
     if crate::core::validation::is_root_or_home_delete_target(&path_str, &home_str) {
-        return Err(FileOpError::Io(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            "перемещение в корзину корневой/домашней директории запрещено",
-        )));
+        return Err(FileOpError::Guarded(
+            "перемещение в корзину корневой/домашней директории запрещено".into(),
+        ));
     }
     trash::delete(path)?;
     Ok(())
@@ -311,14 +329,18 @@ mod tests {
     #[test]
     fn delete_guarded_rejects_root() {
         let err = delete_local_guarded(Path::new("/"), None).unwrap_err();
-        assert!(matches!(err, FileOpError::Io(_)));
+        assert!(matches!(err, FileOpError::Guarded(_)));
+        // Причина отказа — наша защита, а не отказ ОС в правах: сообщение
+        // должно дойти до пользователя как есть (код `Other`).
+        assert_eq!(err.fs_error_code(), FsErrorCode::Other);
+        assert!(err.to_string().contains("удаление корневой"));
     }
 
     #[test]
     fn delete_guarded_rejects_home() {
         let home = Path::new("/home/user");
         let err = delete_local_guarded(home, Some(home)).unwrap_err();
-        assert!(matches!(err, FileOpError::Io(_)));
+        assert!(matches!(err, FileOpError::Guarded(_)));
     }
 
     #[test]
@@ -333,14 +355,16 @@ mod tests {
     #[test]
     fn trash_guarded_rejects_root() {
         let err = trash_local_guarded(Path::new("/"), None).unwrap_err();
-        assert!(matches!(err, FileOpError::Io(_)));
+        assert!(matches!(err, FileOpError::Guarded(_)));
+        assert_eq!(err.fs_error_code(), FsErrorCode::Other);
+        assert!(err.to_string().contains("корзину корневой"));
     }
 
     #[test]
     fn trash_guarded_rejects_home() {
         let home = Path::new("/home/user");
         let err = trash_local_guarded(home, Some(home)).unwrap_err();
-        assert!(matches!(err, FileOpError::Io(_)));
+        assert!(matches!(err, FileOpError::Guarded(_)));
     }
 
     #[test]
@@ -392,6 +416,37 @@ mod tests {
         assert!(io.to_string().contains("ввода-вывода"));
         let trash_err: FileOpError = trash::Error::TargetedRoot.into();
         assert!(trash_err.to_string().contains("корзины"));
+        assert_eq!(
+            FileOpError::Guarded("нельзя".into()).to_string(),
+            "нельзя",
+            "Guarded показывает своё сообщение без технического префикса"
+        );
         let _: &dyn std::error::Error = &FileOpError::Transfer(TransferError::Cancelled);
+    }
+
+    #[test]
+    fn error_code_delegates_to_inner_error() {
+        let local: FileOpError =
+            local_fs::LocalFsError::Io(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                .into();
+        assert_eq!(local.fs_error_code(), FsErrorCode::PermissionDenied);
+
+        let io: FileOpError = std::io::Error::from(std::io::ErrorKind::NotFound).into();
+        assert_eq!(io.fs_error_code(), FsErrorCode::NotFound);
+
+        let transfer: FileOpError =
+            TransferError::Io(std::io::Error::from(std::io::ErrorKind::AlreadyExists)).into();
+        assert_eq!(transfer.fs_error_code(), FsErrorCode::AlreadyExists);
+
+        let sftp: FileOpError = SftpError::Protocol("p".into()).into();
+        assert_eq!(sftp.fs_error_code(), FsErrorCode::Other);
+
+        let trash_err: FileOpError = trash::Error::TargetedRoot.into();
+        assert_eq!(trash_err.fs_error_code(), FsErrorCode::Other);
+
+        assert_eq!(
+            FileOpError::Transfer(TransferError::Cancelled).fs_error_code(),
+            FsErrorCode::Other
+        );
     }
 }

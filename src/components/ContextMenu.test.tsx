@@ -79,4 +79,49 @@ describe("ContextMenu", () => {
     fireEvent.click(screen.getByTestId("context-menu"));
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  describe("недоступные пункты (disabled)", () => {
+    it("по умолчанию пункты активны и не помечены aria-disabled", () => {
+      render(<ContextMenu x={0} y={0} items={items()} onClose={vi.fn()} />);
+      expect(screen.getByTestId("context-menu-rename")).toBeEnabled();
+      expect(screen.getByTestId("context-menu-rename")).toHaveAttribute("aria-disabled", "false");
+    });
+
+    it("disabled-пункт задизейблен и помечен aria-disabled", () => {
+      const list = items([{ disabled: true }]);
+      render(<ContextMenu x={0} y={0} items={list} onClose={vi.fn()} />);
+      expect(screen.getByTestId("context-menu-rename")).toBeDisabled();
+      expect(screen.getByTestId("context-menu-rename")).toHaveAttribute("aria-disabled", "true");
+      // Соседние пункты не затронуты.
+      expect(screen.getByTestId("context-menu-trash")).toBeEnabled();
+    });
+
+    it("клик по disabled-пункту не вызывает onSelect и не закрывает меню", async () => {
+      const user = userEvent.setup();
+      const onClose = vi.fn();
+      const list = items([{ disabled: true }]);
+      render(<ContextMenu x={0} y={0} items={list} onClose={onClose} />);
+      await user.click(screen.getByTestId("context-menu-rename"));
+      expect(list[0]!.onSelect).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("disabled: false ведёт себя как активный пункт", async () => {
+      const user = userEvent.setup();
+      const onClose = vi.fn();
+      const list = items([{ disabled: false }]);
+      render(<ContextMenu x={0} y={0} items={list} onClose={onClose} />);
+      await user.click(screen.getByTestId("context-menu-rename"));
+      expect(list[0]!.onSelect).toHaveBeenCalledTimes(1);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("disabled сочетается с danger (оба признака сохраняются)", () => {
+      const list = items([{}, {}, { disabled: true }]);
+      render(<ContextMenu x={0} y={0} items={list} onClose={vi.fn()} />);
+      const item = screen.getByTestId("context-menu-delete");
+      expect(item).toBeDisabled();
+      expect(item.className).toMatch(/danger/);
+    });
+  });
 });

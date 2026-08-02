@@ -2,6 +2,7 @@ import type { JSX } from "react";
 import { useCallback, useEffect, useState } from "react";
 import type { Bookmark, BookmarkTarget } from "@/types/bookmarks";
 import * as bookmarksService from "@/services/bookmarks";
+import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
 import { useToast } from "@/toast/useToast";
 import BookmarkAddIcon from "@/assets/icons/bookmark-add.svg?react";
@@ -63,9 +64,9 @@ export function BookmarksBar({
     try {
       setBookmarks(await deps.list());
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(fsErrorText(e, t));
     }
-  }, [deps]);
+  }, [deps, t]);
 
   // Одноразовая загрузка закладок при монтировании — синхронизация с внешним
   // хранилищем (backend), допустимое использование эффекта для data fetching.
@@ -89,7 +90,7 @@ export function BookmarksBar({
       }
       await reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(fsErrorText(e, t));
     }
   }, [deps, currentTarget, reload, bookmarks, show, t]);
 
@@ -100,10 +101,10 @@ export function BookmarksBar({
         await deps.remove(id);
         await reload();
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(fsErrorText(e, t));
       }
     },
-    [deps, reload],
+    [deps, reload, t],
   );
 
   return (

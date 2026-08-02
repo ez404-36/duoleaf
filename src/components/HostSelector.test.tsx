@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/test/renderWithProviders";
+import { FsError } from "@/types/fsError";
 import type { SshHost } from "@/types/sshHost";
 import type { HostSelectorDeps } from "./HostSelector";
 import { HostSelector } from "./HostSelector";
@@ -113,6 +114,59 @@ describe("HostSelector", () => {
     );
     await user.click(screen.getByTestId("host-selector-trigger"));
     expect(await screen.findByRole("alert")).toHaveTextContent("нет доступа");
+  });
+
+  // Отказ по правам на `~/.ssh/config` показывается переведённым, а не дампом
+  // ОС в её локали (`(os error 13)`).
+  it("переводит структурную ошибку инвентаря по коду", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <HostSelector
+        source={{ kind: "local" }}
+        onSelect={vi.fn()}
+        deps={makeDeps({
+          listHosts: vi.fn(() =>
+            Promise.reject(
+              new FsError(
+                "permissionDenied",
+                "ошибка ввода-вывода: Отказано в доступе (os error 13)",
+              ),
+            ),
+          ),
+        })}
+      />,
+    );
+    await user.click(screen.getByTestId("host-selector-trigger"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Нет доступа");
+    expect(alert).not.toHaveTextContent("os error 13");
+  });
+
+  // Регрессия моста совместимости: Tauri реджектит ЗНАЧЕНИЕМ, а не Error.
+  it("нормализует сырой payload реджекта, а не печатает [object Object]", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <HostSelector
+        source={{ kind: "local" }}
+        onSelect={vi.fn()}
+        deps={makeDeps({
+          listHosts: vi.fn(() =>
+            // Реджект НЕ-Error значением — точное воспроизведение поведения
+            // Tauri; подмена на `new Error(...)` обессмыслила бы проверку.
+            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+            Promise.reject({
+              code: "sshNoHome",
+              params: {},
+              message: "не удалось определить домашнюю директорию",
+            }),
+          ),
+        })}
+      />,
+    );
+    await user.click(screen.getByTestId("host-selector-trigger"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Не удалось определить домашнюю директорию");
+    expect(alert).not.toHaveTextContent("[object Object]");
   });
 
   it("Escape закрывает меню", async () => {

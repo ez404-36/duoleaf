@@ -166,6 +166,29 @@ describe("makeDefaultPanelDeps", () => {
     expect(invokeMock).toHaveBeenCalledWith("fs_local_count_entries", { path: "/home" });
   });
 
+  it("checkWriteAccess делегирует в fs_local_check_write_access", async () => {
+    const check = { writable: false, sticky: true, dirUid: 0, currentUid: 1000, isRoot: false };
+    invokeMock.mockResolvedValueOnce(check);
+    const deps = makeDefaultPanelDeps();
+    expect(deps.checkWriteAccess).toBeDefined();
+    await expect(deps.checkWriteAccess!(local, "/tmp")).resolves.toEqual(check);
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_check_write_access", { path: "/tmp" });
+  });
+
+  it("checkWriteAccess для remote не ходит на backend (permissive)", async () => {
+    const deps = makeDefaultPanelDeps();
+    await expect(
+      deps.checkWriteAccess!({ kind: "remote", alias: "web" }, "/srv"),
+    ).resolves.toEqual({
+      writable: true,
+      sticky: false,
+      dirUid: null,
+      currentUid: null,
+      isRoot: false,
+    });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
   it("connect делегирует в ssh_connect", async () => {
     invokeMock.mockResolvedValueOnce({
       connected: true,
@@ -200,4 +223,5 @@ describe("makeDefaultPanelDeps", () => {
     await expect(deps.remoteHomeDir!("eist_cruiser")).resolves.toBe("/home/e.zenkin");
     expect(invokeMock).toHaveBeenCalledWith("fs_remote_home_dir", { alias: "eist_cruiser" });
   });
+
 });

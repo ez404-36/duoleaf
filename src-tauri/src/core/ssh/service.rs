@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use super::config::SshConfigDocument;
 use super::edit::{self, HostDraft, HostEditError};
 use super::inventory::{hosts_from_document, SshHost};
+use crate::core::fs_error::{ErrorParams, FsErrorCode, FsErrorKind};
 
 /// Ошибка сервиса инвентаря.
 #[derive(Debug)]
@@ -29,6 +30,25 @@ impl fmt::Display for InventoryError {
 }
 
 impl std::error::Error for InventoryError {}
+
+impl FsErrorKind for InventoryError {
+    fn fs_error_code(&self) -> FsErrorCode {
+        match self {
+            // Ошибки ввода-вывода над `~/.ssh/config` — обычные файловые:
+            // переиспользуем коды ФС, а не заводим SSH-дубликаты
+            // («Нет доступа» звучит одинаково верно для любого файла).
+            InventoryError::Io(e) => FsErrorCode::from_io(e),
+            InventoryError::Edit(e) => e.fs_error_code(),
+        }
+    }
+
+    fn fs_error_params(&self) -> ErrorParams {
+        match self {
+            InventoryError::Io(_) => ErrorParams::new(),
+            InventoryError::Edit(e) => e.fs_error_params(),
+        }
+    }
+}
 
 impl From<std::io::Error> for InventoryError {
     fn from(e: std::io::Error) -> Self {
@@ -313,5 +333,46 @@ mod tests {
         let edit_err: InventoryError = HostEditError::AliasNotFound("x".into()).into();
         assert!(edit_err.to_string().contains("не найден"));
         let _: &dyn std::error::Error = &edit_err;
+    }
+
+    // Ошибки чтения/записи `~/.ssh/config` — обычные файловые: переиспользуем
+    // коды ФС, а не заводим отдельные SSH-варианты для того же смысла.
+    #[test]
+    fn io_variant_reuses_fs_codes() {
+        let denied: InventoryError =
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, "x").into();
+        assert_eq!(denied.fs_error_code(), FsErrorCode::PermissionDenied);
+        assert!(denied.fs_error_params().is_empty());
+
+        let missing: InventoryError =
+            std::io::Error::new(std::io::ErrorKind::NotFound, "x").into();
+        assert_eq!(missing.fs_error_code(), FsErrorCode::NotFound);
+    }
+
+    // Обёртка обязана прокидывать код и alias вложенной HostEditError.
+    #[test]
+    fn edit_variant_delegates_code_and_params() {
+        let err: InventoryError = HostEditError::AliasExists("web".into()).into();
+        assert_eq!(err.fs_error_code(), FsErrorCode::SshAliasExists);
+        assert_eq!(
+            err.fs_error_params().get("alias").map(String::as_str),
+            Some("web")
+        );
+    }
+
+    // Сквозной путь домена: сервис → CommandError с кодом и параметром.
+    #[test]
+    fn create_duplicate_host_surfaces_alias_exists_command_error() {
+        let tc = TempConfig::new("dup-code");
+        tc.service.create_host("web", &HostDraft::default()).unwrap();
+
+        let err = crate::core::fs_error::CommandError::from_err(
+            tc.service
+                .create_host("web", &HostDraft::default())
+                .unwrap_err(),
+        );
+        assert_eq!(err.code, FsErrorCode::SshAliasExists);
+        assert_eq!(err.params.get("alias").map(String::as_str), Some("web"));
+        assert!(err.message.contains("web"), "диагностика сохранена");
     }
 }

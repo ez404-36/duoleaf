@@ -2,8 +2,8 @@
  * Сервис поиска: запускает `search_start`, слушает события стриминга
  * (`search://hit` / `search://done`) и предоставляет отмену (Фаза 5, задача 12).
  */
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { invokeCommand } from "./command";
 import type { PanelSource } from "@/types/panel";
 import type { SearchDoneEvent, SearchHit, SearchQuery } from "@/types/search";
 import { isSearchDoneEvent, isSearchHitEvent } from "@/types/search";
@@ -66,16 +66,18 @@ export async function startSearch(
   });
 
   try {
-    await invoke("search_start", { id, source: searchSource(source), query });
+    await invokeCommand("search_start", { id, source: searchSource(source), query });
   } catch (e) {
     unlistenHit();
     unlistenDone();
-    throw e instanceof Error ? e : new Error(String(e));
+    // `invokeCommand` уже нормализовал реджект в `FsError` (несёт код и
+    // params) — повторная обёртка в `new Error(String(e))` стёрла бы их.
+    throw e;
   }
 
   return {
     cancel: async () => {
-      await invoke("search_cancel", { id });
+      await invokeCommand("search_cancel", { id });
     },
   };
 }

@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { PanelSource } from "@/types/panel";
 import type { SearchQuery } from "@/types/search";
+import { FsError } from "@/types/fsError";
 import { startSearch } from "./search";
 
 const invokeMock = vi.mocked(invoke);
@@ -137,5 +138,105 @@ describe("startSearch", () => {
     ).rejects.toThrow("нет сессии");
     expect(l.unlistenHit).toHaveBeenCalled();
     expect(l.unlistenDone).toHaveBeenCalled();
+  });
+});
+
+describe("структурные ошибки поиска", () => {
+  it("невалидный шаблон отдаёт код searchInvalidPattern, а не голую строку", async () => {
+    const l = wireListeners();
+    invokeMock.mockRejectedValueOnce({
+      code: "searchInvalidPattern",
+      params: {},
+      message: "неверный шаблон поиска: regex parse error: unclosed group",
+    });
+
+    const error = (await startSearch(local, query, {
+      onHits: vi.fn(),
+      onDone: vi.fn(),
+    }).catch((e: unknown) => e)) as FsError;
+
+    expect(error).toBeInstanceOf(FsError);
+    expect(error.code).toBe("searchInvalidPattern");
+    // Деталь regex-крейта — единственная подсказка, что не так с шаблоном.
+    expect(error.message).toContain("unclosed group");
+    // Подписки снимаются даже при структурной ошибке.
+    expect(l.unlistenHit).toHaveBeenCalled();
+    expect(l.unlistenDone).toHaveBeenCalled();
+  });
+
+  // Регрессия: раньше catch оборачивал реджект в `new Error(String(e))`,
+  // что стирало код и params структурной ошибки.
+  it("код и params ошибки подключения не теряются при обёртке", async () => {
+    wireListeners();
+    invokeMock.mockRejectedValueOnce({
+      code: "sshHostNotFound",
+      params: { alias: "web" },
+      message: "хост не найден в инвентаре: web",
+    });
+
+    const error = (await startSearch(
+      { kind: "remote", alias: "web" },
+      query,
+      { onHits: vi.fn(), onDone: vi.fn() },
+    ).catch((e: unknown) => e)) as FsError;
+
+    expect(error.code).toBe("sshHostNotFound");
+    expect(error.params).toEqual({ alias: "web" });
+  });
+
+  it("done-событие со структурными причинами обхода доезжает до обработчика", async () => {
+    const l = wireListeners();
+    let capturedId = "";
+    invokeMock.mockImplementation((_cmd, args) => {
+      capturedId = (args as { id: string }).id;
+      return Promise.resolve(undefined);
+    });
+    const onDone = vi.fn();
+    await startSearch(local, query, { onHits: vi.fn(), onDone });
+
+    const done = {
+      id: capturedId,
+      matched: 1,
+      truncated: false,
+      cancelled: false,
+      errors: [
+        {
+          path: "/locked",
+          reason: {
+            code: "permissionDenied",
+            params: {},
+            message: "ошибка ввода-вывода: Отказано в доступе (os error 13)",
+          },
+        },
+      ],
+    };
+    l.done?.({ payload: done });
+
+    expect(onDone).toHaveBeenCalledWith(done);
+  });
+
+  // Валидация на границе: битая форма `reason` не должна доехать до рендера
+  // и упасть там как `undefined.code`.
+  it("done-событие с невалидной причиной обхода игнорируется", async () => {
+    const l = wireListeners();
+    let capturedId = "";
+    invokeMock.mockImplementation((_cmd, args) => {
+      capturedId = (args as { id: string }).id;
+      return Promise.resolve(undefined);
+    });
+    const onDone = vi.fn();
+    await startSearch(local, query, { onHits: vi.fn(), onDone });
+
+    l.done?.({
+      payload: {
+        id: capturedId,
+        matched: 0,
+        truncated: false,
+        cancelled: false,
+        errors: [{ path: "/locked", reason: "Permission denied" }],
+      },
+    });
+
+    expect(onDone).not.toHaveBeenCalled();
   });
 });

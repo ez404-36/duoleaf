@@ -21,6 +21,8 @@ use tokio_util::sync::CancellationToken;
 
 use matcher::NameMatcher;
 
+use crate::core::fs_error::{CommandError, FsErrorCode, FsErrorKind};
+
 /// Режим сопоставления имени с шаблоном поиска.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -81,10 +83,9 @@ pub struct ListedEntry {
 /// Ошибка поиска.
 #[derive(Debug)]
 pub enum SearchError {
-    /// Поиск отменён пользователем.
+    /// Поиск отменён пользователем. Не ошибка для UI — сообщается отдельным
+    /// флагом `cancelled`, поэтому переводимого кода у варианта нет.
     Cancelled,
-    /// Ошибка листинга директории (сообщение адаптера).
-    Lister(String),
     /// Шаблон поиска не скомпилировался (невалидный regex).
     InvalidPattern(String),
 }
@@ -93,13 +94,23 @@ impl fmt::Display for SearchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SearchError::Cancelled => write!(f, "поиск отменён"),
-            SearchError::Lister(msg) => write!(f, "ошибка обхода: {msg}"),
             SearchError::InvalidPattern(msg) => write!(f, "неверный шаблон поиска: {msg}"),
         }
     }
 }
 
 impl std::error::Error for SearchError {}
+
+impl FsErrorKind for SearchError {
+    fn fs_error_code(&self) -> FsErrorCode {
+        match self {
+            SearchError::InvalidPattern(_) => FsErrorCode::SearchInvalidPattern,
+            // Отмена обрабатывается веткой `cancelled: true` и до перевода не
+            // доходит; код `Other` — честный фолбэк, а не маскировка.
+            SearchError::Cancelled => FsErrorCode::Other,
+        }
+    }
+}
 
 /// Абстрактный листер директорий для обхода (local/remote).
 #[async_trait]
@@ -110,9 +121,13 @@ pub trait DirLister: Send + Sync {
     /// Возвращает записи директории (без `.`/`..`). Ошибки листинга отдельных
     /// поддиректорий не должны прерывать весь поиск (обрабатываются вызывающим).
     ///
+    /// Ошибка структурная ([`CommandError`]), а не строка: при обходе системных
+    /// каталогов `Permission denied` возникает массово, и UI должен показать
+    /// «Нет доступа», а не дамп `os error 13` в локали ОС.
+    ///
     /// # Errors
-    /// Строка-ошибка при сбое листинга.
-    async fn list(&self, path: &str) -> Result<Vec<ListedEntry>, String>;
+    /// [`CommandError`] с кодом ФС при сбое листинга директории.
+    async fn list(&self, path: &str) -> Result<Vec<ListedEntry>, CommandError>;
 }
 
 /// Результат завершённого обхода.
@@ -122,8 +137,8 @@ pub struct SearchOutcome {
     pub matched: usize,
     /// Достигнут ли лимит результатов (обход остановлен досрочно).
     pub truncated: bool,
-    /// Директории, которые не удалось прочитать (путь + причина).
-    pub errors: Vec<(String, String)>,
+    /// Директории, которые не удалось прочитать (путь + структурная причина).
+    pub errors: Vec<(String, CommandError)>,
 }
 
 /// Выполняет рекурсивный поиск (BFS) с батчевым стримингом результатов.
@@ -158,7 +173,7 @@ where
     let mut batch: Vec<SearchHit> = Vec::with_capacity(batch_size);
     let mut matched = 0usize;
     let mut truncated = false;
-    let mut errors: Vec<(String, String)> = Vec::new();
+    let mut errors: Vec<(String, CommandError)> = Vec::new();
 
     'outer: while let Some((dir, depth)) = queue.pop_front() {
         if cancel.is_cancelled() {
@@ -230,7 +245,7 @@ mod tests {
     /// ошибку листинга.
     struct MemLister {
         dirs: HashMap<String, Vec<ListedEntry>>,
-        errors: HashMap<String, String>,
+        errors: HashMap<String, CommandError>,
     }
 
     impl MemLister {
@@ -263,8 +278,9 @@ mod tests {
             self
         }
 
-        fn fail(mut self, path: &str, msg: &str) -> Self {
-            self.errors.insert(path.to_string(), msg.to_string());
+        fn fail(mut self, path: &str, code: FsErrorCode, msg: &str) -> Self {
+            self.errors
+                .insert(path.to_string(), CommandError::new(code, msg));
             self
         }
     }
@@ -279,9 +295,9 @@ mod tests {
             }
         }
 
-        async fn list(&self, path: &str) -> Result<Vec<ListedEntry>, String> {
-            if let Some(msg) = self.errors.get(path) {
-                return Err(msg.clone());
+        async fn list(&self, path: &str) -> Result<Vec<ListedEntry>, CommandError> {
+            if let Some(err) = self.errors.get(path) {
+                return Err(err.clone());
             }
             Ok(self.dirs.get(path).cloned().unwrap_or_default())
         }
@@ -433,7 +449,11 @@ mod tests {
     async fn lister_error_does_not_abort_search() {
         let lister = MemLister::new()
             .dir("/", &[("ok.txt", false), ("locked", true)])
-            .fail("/locked", "Permission denied");
+            .fail(
+                "/locked",
+                FsErrorCode::PermissionDenied,
+                "ошибка ввода-вывода: Отказано в доступе (os error 13)",
+            );
         let (hits, on_batch) = collect();
         let cancel = CancellationToken::new();
 
@@ -444,7 +464,41 @@ mod tests {
         assert_eq!(hits.lock().unwrap().len(), 1);
         assert_eq!(outcome.errors.len(), 1);
         assert_eq!(outcome.errors[0].0, "/locked");
-        assert!(outcome.errors[0].1.contains("Permission denied"));
+        // Ошибка обхода несёт код, а не только строку: UI покажет «Нет
+        // доступа», а не дамп `os error 13` в локали ОС.
+        assert_eq!(outcome.errors[0].1.code, FsErrorCode::PermissionDenied);
+        assert!(
+            outcome.errors[0].1.message.contains("os error 13"),
+            "техническая деталь сохранена для диагностики"
+        );
+    }
+
+    #[tokio::test]
+    async fn lister_errors_keep_distinct_codes_per_directory() {
+        // Разные причины отказа не схлопываются в одну категорию.
+        let lister = MemLister::new()
+            .dir("/", &[("locked", true), ("gone", true)])
+            .fail("/locked", FsErrorCode::PermissionDenied, "denied")
+            .fail("/gone", FsErrorCode::NotFound, "no such file");
+        let cancel = CancellationToken::new();
+
+        let outcome = search(&lister, &query("/", "*.txt"), 10, &cancel, |_| {})
+            .await
+            .unwrap();
+
+        let mut codes: Vec<(String, FsErrorCode)> = outcome
+            .errors
+            .iter()
+            .map(|(path, e)| (path.clone(), e.code))
+            .collect();
+        codes.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            codes,
+            vec![
+                ("/gone".to_string(), FsErrorCode::NotFound),
+                ("/locked".to_string(), FsErrorCode::PermissionDenied),
+            ]
+        );
     }
 
     #[tokio::test]
@@ -480,11 +534,30 @@ mod tests {
     #[test]
     fn error_display_and_std_error() {
         assert!(SearchError::Cancelled.to_string().contains("отменён"));
-        assert!(SearchError::Lister("x".into()).to_string().contains("обхода"));
         assert!(SearchError::InvalidPattern("x".into())
             .to_string()
             .contains("шаблон"));
         let _: &dyn std::error::Error = &SearchError::Cancelled;
+    }
+
+    #[test]
+    fn error_codes_map_per_variant() {
+        assert_eq!(
+            SearchError::InvalidPattern("(".into()).fs_error_code(),
+            FsErrorCode::SearchInvalidPattern
+        );
+        assert_eq!(SearchError::Cancelled.fs_error_code(), FsErrorCode::Other);
+    }
+
+    #[test]
+    fn invalid_pattern_keeps_regex_detail_in_message() {
+        // Текст regex-крейта («unclosed group») — единственная подсказка, что
+        // именно не так с шаблоном: он обязан дойти до диагностики.
+        let err = CommandError::from_err(SearchError::InvalidPattern(
+            "regex parse error: unclosed group".into(),
+        ));
+        assert_eq!(err.code, FsErrorCode::SearchInvalidPattern);
+        assert!(err.message.contains("unclosed group"));
     }
 
     #[test]

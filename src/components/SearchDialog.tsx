@@ -4,6 +4,10 @@ import type { PanelSource } from "@/types/panel";
 import type { SearchDoneEvent, SearchHit, SearchMatchMode, SearchQuery } from "@/types/search";
 import type { SearchHandle, SearchHandlers } from "@/services/search";
 import { startSearch as defaultStartSearch } from "@/services/search";
+import type { FsError } from "@/types/fsError";
+import { toFsError } from "@/types/fsError";
+import { fsErrorPayloadText, fsErrorText } from "@/lib/fsErrorText";
+import { useSettings } from "@/settings/useSettings";
 import { ContextMenu } from "./ContextMenu";
 import styles from "./SearchDialog.module.css";
 
@@ -51,6 +55,7 @@ export function SearchDialog({
   onClose,
   deps = defaultDeps,
 }: SearchDialogProps): JSX.Element {
+  const { t } = useSettings();
   const [pattern, setPattern] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [mode, setMode] = useState<SearchMatchMode>("glob");
@@ -58,8 +63,13 @@ export function SearchDialog({
   const [status, setStatus] = useState<Status>("idle");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [summary, setSummary] = useState<SearchDoneEvent | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Ошибка запуска поиска хранится как `FsError` (код + params), а не как
+  // готовая строка: перевод должен следовать смене локали, а не фиксироваться
+  // на момент сбоя. Нормализация при записи, а не `unknown` в состоянии —
+  // иначе реджект значением `null` был бы неотличим от «ошибки нет».
+  const [error, setError] = useState<FsError | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [errorsExpanded, setErrorsExpanded] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
     readonly x: number;
     readonly y: number;
@@ -83,6 +93,7 @@ export function SearchDialog({
     setError(null);
     setHits([]);
     setSummary(null);
+    setErrorsExpanded(false);
     setStatus("running");
     const query: SearchQuery = {
       root,
@@ -102,7 +113,7 @@ export function SearchDialog({
         },
       });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(toFsError(e));
       setStatus("idle");
     }
   }, [deps, source, root, pattern, caseSensitive, mode, maxDepth]);
@@ -119,11 +130,11 @@ export function SearchDialog({
         className={styles.dialog}
         role="dialog"
         aria-modal="true"
-        aria-label="Поиск файлов"
+        aria-label={t("search.dialogLabel")}
         data-testid="search-dialog"
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 className={styles.title}>Поиск в {root}</h2>
+        <h2 className={styles.title}>{t("search.title", { root })}</h2>
 
         <form
           className={styles.form}
@@ -136,14 +147,12 @@ export function SearchDialog({
             className={styles.input}
             type="text"
             value={pattern}
-            placeholder={
-              mode === "regex" ? "Regex (напр. ^lib.*\\.rs$)" : "Шаблон (напр. *.rs или часть имени)"
-            }
-            aria-label="Шаблон поиска"
+            placeholder={mode === "regex" ? t("search.patternRegex") : t("search.pattern")}
+            aria-label={t("search.patternLabel")}
             data-testid="search-pattern"
             onChange={(e) => setPattern(e.target.value)}
           />
-          <div className={styles.modeGroup} role="radiogroup" aria-label="Режим сопоставления">
+          <div className={styles.modeGroup} role="radiogroup" aria-label={t("search.modeLabel")}>
             <label className={styles.option}>
               <input
                 type="radio"
@@ -152,7 +161,7 @@ export function SearchDialog({
                 data-testid="search-mode-glob"
                 onChange={() => setMode("glob")}
               />
-              Glob
+              {t("search.mode.glob")}
             </label>
             <label className={styles.option}>
               <input
@@ -162,7 +171,7 @@ export function SearchDialog({
                 data-testid="search-mode-regex"
                 onChange={() => setMode("regex")}
               />
-              Regex
+              {t("search.mode.regex")}
             </label>
           </div>
           <label className={styles.option}>
@@ -172,16 +181,16 @@ export function SearchDialog({
               data-testid="search-case"
               onChange={(e) => setCaseSensitive(e.target.checked)}
             />
-            Учитывать регистр
+            {t("search.caseSensitive")}
           </label>
           <label className={styles.option}>
-            Глубина
+            {t("search.depth")}
             <input
               className={styles.depth}
               type="number"
               min={0}
               value={maxDepth}
-              aria-label="Максимальная глубина"
+              aria-label={t("search.depthLabel")}
               data-testid="search-depth"
               onChange={(e) => setMaxDepth(Math.max(0, Number(e.target.value) || 0))}
             />
@@ -193,7 +202,7 @@ export function SearchDialog({
               disabled={status === "running"}
               data-testid="search-run"
             >
-              Искать
+              {t("search.run")}
             </button>
             <button
               type="button"
@@ -202,7 +211,7 @@ export function SearchDialog({
               onClick={() => void cancel()}
               data-testid="search-cancel"
             >
-              Отмена
+              {t("search.cancel")}
             </button>
             <button
               type="button"
@@ -210,26 +219,26 @@ export function SearchDialog({
               onClick={onClose}
               data-testid="search-close"
             >
-              Закрыть
+              {t("action.close")}
             </button>
           </div>
         </form>
 
         {source.kind === "remote" && (
           <p className={styles.warning} data-testid="search-remote-warning">
-            Поиск по SFTP на больших деревьях может быть медленным.
+            {t("search.remoteWarning")}
           </p>
         )}
 
         {error !== null && (
           <p className={styles.error} role="alert">
-            {error}
+            {fsErrorText(error, t)}
           </p>
         )}
 
         <div className={styles.results} data-testid="search-results">
           {hits.length === 0 && status !== "running" && summary === null ? (
-            <p className={styles.empty}>Результатов нет.</p>
+            <p className={styles.empty}>{t("search.empty")}</p>
           ) : (
             <ul className={styles.list}>
               {hits.map((hit) => (
@@ -264,12 +273,12 @@ export function SearchDialog({
             items={[
               {
                 key: "open",
-                label: "Перейти",
+                label: t("search.openHit"),
                 onSelect: () => onOpenHit(contextMenu.hit),
               },
               {
                 key: "properties",
-                label: "Свойства",
+                label: t("search.hitProperties"),
                 onSelect: () => onShowProperties(contextMenu.hit),
               },
             ]}
@@ -277,16 +286,51 @@ export function SearchDialog({
           />
         )}
 
+        {/*
+          Список ошибок обхода: раньше показывалось только их количество, а
+          сама причина (`reason`) не выводилась вовсе — пользователь видел
+          «ошибок обхода: 214» и не мог узнать, какие каталоги пропущены и
+          почему. Список скрыт по умолчанию (при обходе системных деревьев их
+          сотни), но доступен по кнопке.
+        */}
+        {status === "done" && summary !== null && summary.errors.length > 0 && (
+          <div className={styles.errorsBlock}>
+            <button
+              type="button"
+              className={styles.errorsToggle}
+              aria-expanded={errorsExpanded}
+              data-testid="search-errors-toggle"
+              onClick={() => setErrorsExpanded((prev) => !prev)}
+            >
+              {errorsExpanded ? t("search.errorsHide") : t("search.errorsToggle")}
+            </button>
+            {errorsExpanded && (
+              <ul className={styles.errorsList} data-testid="search-errors-list">
+                {summary.errors.map((dirError) => (
+                  <li key={dirError.path} className={styles.errorsItem}>
+                    <span className={styles.errorsPath}>{dirError.path}</span>
+                    <span className={styles.errorsReason}>
+                      {fsErrorPayloadText(dirError.reason, t)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         <footer className={styles.status} data-testid="search-status">
-          {status === "running" && <span>Поиск… найдено {hits.length}</span>}
+          {status === "running" && <span>{t("search.running", { count: hits.length })}</span>}
           {status === "done" && summary !== null && (
             <span>
-              Готово: {summary.matched}
-              {summary.truncated ? " (лимит достигнут)" : ""}
-              {summary.errors.length > 0 ? `, ошибок обхода: ${summary.errors.length}` : ""}
+              {t("search.doneBase", { count: summary.matched })}
+              {summary.truncated ? t("search.doneTruncated") : ""}
+              {summary.errors.length > 0
+                ? t("search.doneErrors", { count: summary.errors.length })
+                : ""}
             </span>
           )}
-          {status === "cancelled" && <span>Отменено. Частично найдено: {hits.length}</span>}
+          {status === "cancelled" && <span>{t("search.cancelled", { count: hits.length })}</span>}
         </footer>
       </div>
     </div>

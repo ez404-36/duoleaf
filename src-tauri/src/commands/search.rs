@@ -12,6 +12,7 @@ use tauri::{Emitter, State};
 use tokio_util::sync::CancellationToken;
 
 use crate::commands::fs::{keychain_password_provider_pub, AppState};
+use crate::core::fs_error::CommandError;
 use crate::core::search::listers::{LocalLister, SftpLister};
 use crate::core::search::{search as run_search, SearchHit, SearchQuery};
 use crate::core::ssh_transport::{reject_unknown_policy, trust_all_policy};
@@ -62,20 +63,25 @@ pub struct SearchDoneEvent {
 }
 
 /// Ошибка обхода отдельной директории.
+///
+/// `reason` — структурная [`CommandError`], а не строка: `Permission denied`
+/// при обходе системных каталогов возникает массово, и UI должен показать
+/// переведённое «Нет доступа», а не дамп `os error 13` в локали ОС.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchDirError {
     /// Путь директории.
     pub path: String,
-    /// Причина ошибки.
-    pub reason: String,
+    /// Причина ошибки (код для перевода + технические детали).
+    pub reason: CommandError,
 }
 
 /// Запускает рекурсивный поиск, стримя результаты через события до завершения
 /// или отмены. Возвращается после завершения обхода (события эмитятся по ходу).
 ///
 /// # Errors
-/// Строка-ошибка при сбое подключения к remote-источнику.
+/// [`CommandError`] при сбое подключения к remote-источнику или невалидном
+/// шаблоне поиска.
 #[tauri::command]
 pub async fn search_start(
     app: tauri::AppHandle,
@@ -83,7 +89,7 @@ pub async fn search_start(
     id: String,
     source: SearchSource,
     query: SearchQuery,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let cancel = CancellationToken::new();
     state
         .searches
@@ -110,7 +116,7 @@ pub async fn search_start(
                 .manager
                 .connect(&alias, policy, &provider)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(CommandError::from_err)?;
             let lister = SftpLister::new(session.sftp());
             run_and_emit(&app, &id, &lister, &query, &cancel).await
         }
@@ -128,7 +134,7 @@ async fn run_and_emit<L>(
     lister: &L,
     query: &SearchQuery,
     cancel: &CancellationToken,
-) -> Result<(), String>
+) -> Result<(), CommandError>
 where
     L: crate::core::search::DirLister + ?Sized,
 {
@@ -166,16 +172,19 @@ where
             cancelled: true,
             errors: Vec::new(),
         },
-        Err(e) => return Err(e.to_string()),
+        Err(e) => return Err(CommandError::from_err(e)),
     };
 
-    app.emit("search://done", done).map_err(|e| e.to_string())?;
+    // Сбой эмита события — ошибка канала Tauri (окно закрыто), а не домена:
+    // своей переводимой категории у неё нет.
+    app.emit("search://done", done)
+        .map_err(|e| CommandError::other(e.to_string()))?;
     Ok(())
 }
 
 /// Отменяет активный поиск по id.
 #[tauri::command]
-pub async fn search_cancel(state: State<'_, AppState>, id: String) -> Result<(), String> {
+pub async fn search_cancel(state: State<'_, AppState>, id: String) -> Result<(), CommandError> {
     if let Some(token) = state.searches.lock().await.get(&id) {
         token.cancel();
     }
@@ -210,14 +219,35 @@ mod tests {
             cancelled: false,
             errors: vec![SearchDirError {
                 path: "/locked".into(),
-                reason: "Permission denied".into(),
+                reason: CommandError::new(
+                    crate::core::fs_error::FsErrorCode::PermissionDenied,
+                    "ошибка ввода-вывода: Отказано в доступе (os error 13)",
+                ),
             }],
         };
         let json = serde_json::to_string(&ev).unwrap();
         assert!(json.contains(r#""matched":3"#));
         assert!(json.contains(r#""truncated":true"#));
         assert!(json.contains(r#""cancelled":false"#));
-        assert!(json.contains(r#""reason":"Permission denied""#));
+        // Причина приходит структурой с кодом — frontend переводит его сам,
+        // а не показывает строку в локали ОС.
+        assert!(json.contains(r#""code":"permissionDenied""#));
+        assert!(json.contains(r#""params":{}"#));
+        assert!(json.contains("os error 13"), "диагностика сохранена");
+    }
+
+    #[test]
+    fn dir_error_reason_keeps_params_for_translation() {
+        let ev = SearchDirError {
+            path: "/srv".into(),
+            reason: CommandError::with_params(
+                crate::core::fs_error::FsErrorCode::SshHostNotFound,
+                crate::core::fs_error::one_param("alias", "web"),
+                "хост не найден в инвентаре: web",
+            ),
+        };
+        let json = serde_json::to_string(&ev).unwrap();
+        assert!(json.contains(r#""params":{"alias":"web"}"#));
     }
 
     #[test]

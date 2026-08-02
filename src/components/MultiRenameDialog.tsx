@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { MultiRenameCaseMode, MultiRenameRule, RenamePair } from "@/lib/multiRename";
 import { DEFAULT_MULTI_RENAME_RULE, buildRenamePlan, planSafeExecutionOrder } from "@/lib/multiRename";
+import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
 import { Select } from "./Select";
 import styles from "./MultiRenameDialog.module.css";
@@ -84,11 +85,13 @@ export function MultiRenameDialog({
       await onRename(planSafeExecutionOrder(pairs));
       onClose();
     } catch (e) {
-      setErrors([e instanceof Error ? e.message : String(e)]);
+      // Отказ переименования (`permissionDenied`, `alreadyExists`) переводится
+      // по коду, а не показывается дампом ОС в её локали.
+      setErrors([fsErrorText(e, t)]);
     } finally {
       setBusy(false);
     }
-  }, [onRename, changedItems, onClose]);
+  }, [onRename, changedItems, onClose, t]);
 
   return (
     <div className={styles.overlay} role="presentation" onClick={onClose}>

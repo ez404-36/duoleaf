@@ -6,6 +6,7 @@
 
 pub mod disks;
 pub mod path;
+pub mod write_access;
 
 use std::fs;
 use std::io;
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::core::disk_usage::DiskUsage;
+use crate::core::fs_error::{FsErrorCode, FsErrorKind};
 use crate::core::sftp_native::entry::{is_dot_entry, FileEntry, FileKind};
 
 /// Ошибка локальной файловой операции.
@@ -42,6 +44,18 @@ impl std::fmt::Display for LocalFsError {
 }
 
 impl std::error::Error for LocalFsError {}
+
+impl FsErrorKind for LocalFsError {
+    /// Код для UI: I/O — по [`io::ErrorKind`]; остальные варианты своей
+    /// категории не имеют — их технический текст и есть содержательное
+    /// сообщение (`Other`).
+    fn fs_error_code(&self) -> FsErrorCode {
+        match self {
+            LocalFsError::Io(e) => FsErrorCode::from_io(e),
+            LocalFsError::NonUtf8Name | LocalFsError::Dbus(_) => FsErrorCode::Other,
+        }
+    }
+}
 
 impl From<io::Error> for LocalFsError {
     fn from(e: io::Error) -> Self {

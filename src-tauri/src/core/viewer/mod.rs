@@ -9,6 +9,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::core::fs_error::{FsErrorCode, FsErrorKind};
+
 /// Лимит размера просмотра по умолчанию (8 МиБ).
 pub const DEFAULT_VIEW_LIMIT: u64 = 8 * 1024 * 1024;
 
@@ -42,6 +44,14 @@ impl std::fmt::Display for ViewerError {
 }
 
 impl std::error::Error for ViewerError {}
+
+impl FsErrorKind for ViewerError {
+    fn fs_error_code(&self) -> FsErrorCode {
+        match self {
+            ViewerError::Io(e) => FsErrorCode::from_io(e),
+        }
+    }
+}
 
 impl From<std::io::Error> for ViewerError {
     fn from(e: std::io::Error) -> Self {

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { MountPoint } from "@/services/fs";
 import * as fs from "@/services/fs";
 import { findDiskForPath } from "@/lib/diskRoot";
+import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
 import { ContextMenu } from "./ContextMenu";
 import type { ContextMenuItem } from "./ContextMenu";
@@ -161,7 +162,7 @@ export function DiskSelector({
         loadDisks();
       })
       .catch((e: unknown) => {
-        onError?.(e instanceof Error ? e.message : String(e));
+        onError?.(fsErrorText(e, t));
       })
       .finally(() => {
         setPendingDevice((current) => (current === device ? null : current));
@@ -186,7 +187,7 @@ export function DiskSelector({
         loadDisks();
       })
       .catch((e: unknown) => {
-        onError?.(e instanceof Error ? e.message : String(e));
+        onError?.(fsErrorText(e, t));
       })
       .finally(() => {
         setPendingDevice((current) => (current === device ? null : current));

@@ -11,15 +11,23 @@ import type { LoadDir, PanelController } from "@/hooks/usePanel";
 import { usePanel } from "@/hooks/usePanel";
 import { usePanelTabs } from "@/hooks/usePanelTabs";
 import { useLocalDisks } from "@/hooks/useLocalDisks";
-import { actionForEvent, isEditableTarget, requiresTarget } from "@/lib/panelShortcuts";
+import { useDirWriteCheck } from "@/hooks/useDirWriteCheck";
+import {
+  actionForEvent,
+  isEditableTarget,
+  requiresTarget,
+  requiresWritableParent,
+} from "@/lib/panelShortcuts";
+import { canModifyEntries } from "@/lib/writeAccess";
 import { columnsForTileGrid } from "@/lib/gridColumns";
 import { joinPath, parentPath } from "@/lib/fsPath";
+import { fsErrorText } from "@/lib/fsErrorText";
 import type { DragPayload } from "@/lib/dragPayload";
 import { isSameLocation } from "@/lib/dragPayload";
 import { useSettings } from "@/settings/useSettings";
 import type { SearchHit } from "@/types/search";
 import type { ArchiveSource } from "@/services/archive";
-import type { DiskUsage, MountPoint } from "@/services/fs";
+import type { DirWriteCheck, DiskUsage, MountPoint } from "@/services/fs";
 import type { ConnectResult } from "@/services/sshInventory";
 import type { HostKeyDecision } from "@/types/hostKey";
 import { FilePanel } from "./FilePanel";
@@ -147,6 +155,15 @@ export interface DualPanelDeps {
    * — тогда показатель тоже скрыт. Вызывается лениво при смене пути/источника.
    */
   readonly diskUsage?: (source: PanelSource, path: string) => Promise<DiskUsage | null>;
+  /**
+   * Проверяет право на запись в директорию источника — гейт кнопок
+   * удаления/переименования/корзины (эти операции разрешаются ядром по правам
+   * **родительской** директории). Необязателен: если не задан, гейтинг не
+   * применяется вовсе (permissive-деградация — кнопки ведут себя как раньше).
+   * Вызывается лениво при смене пути/источника; ошибка деградирует в «права
+   * неизвестны», т.е. тоже permissive (см. `hooks/useDirWriteCheck`).
+   */
+  readonly checkWriteAccess?: (source: PanelSource, path: string) => Promise<DirWriteCheck>;
   /**
    * Перечисляет диски/точки монтирования локальной ФС для селектора дисков
    * ({@link DiskSelector}) над путём {@link FilePanel}. Необязателен: если не
@@ -417,11 +434,11 @@ export function DualPanelManager({
           path,
           source,
           content: null,
-          error: e instanceof Error ? e.message : String(e),
+          error: fsErrorText(e, t),
         });
       }
     },
-    [deps, activePanel],
+    [deps, activePanel, t],
   );
 
   // Цель операции для конкретной панели: выделенные записи, иначе запись под
@@ -450,13 +467,32 @@ export function DualPanelManager({
     [left, right],
   );
 
+  // Права на запись в текущую директорию каждой панели — гейт кнопок
+  // удаления/переименования/корзины. `null` (нет загрузчика, идёт загрузка,
+  // ошибка) означает «неизвестно» → permissive, см. `lib/writeAccess`.
+  const leftWriteCheck = useDirWriteCheck(deps.checkWriteAccess, leftSource, left.path);
+  const rightWriteCheck = useDirWriteCheck(deps.checkWriteAccess, rightSource, right.path);
+  const writeCheckOf = useCallback(
+    (side: PanelId): DirWriteCheck | null => (side === "left" ? leftWriteCheck : rightWriteCheck),
+    [leftWriteCheck, rightWriteCheck],
+  );
+  // Разрешают ли права изменять ВСЕ цели панели (одна недоступная цель
+  // блокирует всю групповую операцию — безопаснее частичного сбоя).
+  const canModifyIn = useCallback(
+    (side: PanelId): boolean =>
+      canModifyEntries(writeCheckOf(side), targetsOfPanel(panelOf(side))),
+    [writeCheckOf, targetsOfPanel, panelOf],
+  );
+
   // Сообщает об ошибке операции через onError (обычно toast). Ошибки операций
-  // не должны ронять UI — перехватываются и репортятся единообразно.
+  // не должны ронять UI — перехватываются и репортятся единообразно. Ошибки
+  // ФС (`FsError`) переводятся по коду, а не показываются техническим текстом
+  // от ОС/сервера (см. `lib/fsErrorText`).
   const reportError = useCallback(
     (e: unknown) => {
-      onError?.(e instanceof Error ? e.message : String(e));
+      onError?.(fsErrorText(e, t));
     },
-    [onError],
+    [onError, t],
   );
 
   // Не-ошибочное уведомление (успех/предупреждение/инфо). Использует `notify`,
@@ -712,8 +748,10 @@ export function DualPanelManager({
           setPendingHostKey({ side, alias, decision: result.hostKeyDecision });
         }
       } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        setPendingPassword({ side, alias, busy: false, error: message });
+        // Сбой сохранения пароля / повторного подключения переводится по коду
+        // (`sshAuthFailed`, `sshHostNotFound`, ошибки ФС), а не показывается
+        // техническим текстом от ОС/чужой библиотеки.
+        setPendingPassword({ side, alias, busy: false, error: fsErrorText(e, t) });
       }
     },
     [pendingPassword, deps, setSourceOf, t],
@@ -869,7 +907,7 @@ export function DualPanelManager({
         }
         await panel.reload();
       } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
+        const message = fsErrorText(e, t);
         reportError(new Error(t("panel.trash.unsupported", { message })));
       }
     },
@@ -952,7 +990,7 @@ export function DualPanelManager({
             joinPath(panel.path, pair.to),
           );
         } catch (e) {
-          const message = e instanceof Error ? e.message : String(e);
+          const message = fsErrorText(e, t);
           failures.push(t("multiRename.errorFor", { name: pair.from, message }));
           break;
         }
@@ -1085,6 +1123,11 @@ export function DualPanelManager({
     [deps],
   );
 
+  // Копирует полный путь записи (панель + имя) в системный буфер обмена —
+  // пункт контекстного меню «Копировать полный путь». Ошибка записи в буфер
+  // (напр. нет разрешения ОС) репортится тем же каналом, что и файловые
+  // операции; успех показывает success-toast (см. editor.saved).
+
   const runProperties = useCallback(async () => {
     const entries = targetsOf();
     const entry = entries[0];
@@ -1151,6 +1194,15 @@ export function DualPanelManager({
         return;
       }
       if (requiresTarget(action) && targetsOf().length === 0) {
+        return;
+      }
+      // Тот же гейт по правам, что у кнопок тулбара/F-bar/контекстного меню:
+      // клавиша и кнопка — одно действие (`runDelete`/`runTrash`/`runRename`),
+      // поэтому F8 не должен выполнять то, что кнопка показывает недоступным.
+      // Проверка идёт по АКТИВНОЙ панели — шорткаты всегда работают над ней.
+      if (requiresWritableParent(action) && !canModifyIn(activeId)) {
+        // preventDefault не вызываем: действие не наше — пусть клавиша ведёт
+        // себя как непривязанная, а не «съедается» молча.
         return;
       }
       e.preventDefault();
@@ -1270,6 +1322,7 @@ export function DualPanelManager({
     activeId,
     viewMode,
     keymap,
+    canModifyIn,
   ]);
 
   // Действия тулбара для панели `side`. Клик по кнопке делает панель активной
@@ -1317,9 +1370,10 @@ export function DualPanelManager({
           setSearchOpen(true);
         },
         hasTarget: targetsOfPanel(panel).length > 0,
+        canModify: canModifyIn(side),
       };
     },
-    [mkdirIn, copyOrMoveFrom, deleteIn, renameIn, targetsOfPanel, panelOf],
+    [mkdirIn, copyOrMoveFrom, deleteIn, renameIn, targetsOfPanel, panelOf, canModifyIn],
   );
 
   const leftActions = actionsFor("left");
@@ -1356,6 +1410,8 @@ export function DualPanelManager({
     clipPaste: () => void runClipPaste(),
   };
   const functionKeyBarHasTarget = targetsOf().length > 0;
+  // Гейт delete/trash/rename в F-bar — по правам активной панели.
+  const functionKeyBarCanModify = canModifyIn(activeId);
 
   // Сводка активной панели для статус-бара (в стиле Total Commander):
   // выделено/всего файлов и папок, размер выделенных/всех файлов. Чистое
@@ -1434,58 +1490,71 @@ export function DualPanelManager({
   // операции (renameIn/trashIn/deleteIn) сработают именно над ней.
   const contextMenuItemsFor = useCallback(
     (side: PanelId) =>
-      (entry: FileEntry): ContextMenuItem[] => [
-        {
-          key: "clipCopy",
-          label: t("contextMenu.copy"),
-          onSelect: () => clipboardCopyFrom(side, "copy"),
-        },
-        {
-          key: "clipCut",
-          label: t("contextMenu.cut"),
-          onSelect: () => clipboardCopyFrom(side, "cut"),
-        },
-        // «Вставить» доступна только при непустом буфере (в директорию панели).
-        ...(clipboard !== null
-          ? [
-              {
-                key: "clipPaste",
-                label: t("contextMenu.paste"),
-                onSelect: () => void pasteInto(side),
-              },
-            ]
-          : []),
-        {
-          key: "rename",
-          label: t("contextMenu.rename"),
-          onSelect: () => void renameIn(side),
-        },
-        {
-          key: "trash",
-          label: t("contextMenu.trash"),
-          onSelect: () => void trashIn(side),
-        },
-        {
-          key: "delete",
-          label: t("contextMenu.deletePermanently"),
-          danger: true,
-          onSelect: () => void deleteIn(side),
-        },
-        {
-          key: "properties",
-          label: t("contextMenu.properties"),
-          onSelect: () => void openPropertiesFor(panelOf(side), entry),
-        },
-        {
-          key: "multiRename",
-          label: t("contextMenu.multiRename"),
-          // ПКМ уже выставил выделение (см. FilePanel.onRowContextMenu) —
-          // targetsOfPanel вернёт его (или саму запись под курсором).
-          onSelect: () => openMultiRenameFor(panelOf(side), targetsOfPanel(panelOf(side))),
-        },
-      ],
+      (entry: FileEntry): ContextMenuItem[] => {
+        // Права родительской директории общие для всех целей меню — считаем
+        // один раз на построение меню, а не на каждый пункт.
+        const canModify = canModifyIn(side);
+        return [
+          {
+            key: "clipCopy",
+            label: t("contextMenu.copy"),
+            onSelect: () => clipboardCopyFrom(side, "copy"),
+          },
+          {
+            key: "clipCut",
+            label: t("contextMenu.cut"),
+            onSelect: () => clipboardCopyFrom(side, "cut"),
+          },
+          // «Вставить» доступна только при непустом буфере (в директорию панели).
+          ...(clipboard !== null
+            ? [
+                {
+                  key: "clipPaste",
+                  label: t("contextMenu.paste"),
+                  onSelect: () => void pasteInto(side),
+                },
+              ]
+            : []),
+          // rename/trash/delete требуют write на родительскую директорию —
+          // дизейблятся, если прав нет хотя бы для одной цели.
+          {
+            key: "rename",
+            label: t("contextMenu.rename"),
+            disabled: !canModify,
+            onSelect: () => void renameIn(side),
+          },
+          {
+            key: "trash",
+            label: t("contextMenu.trash"),
+            disabled: !canModify,
+            onSelect: () => void trashIn(side),
+          },
+          {
+            key: "delete",
+            label: t("contextMenu.deletePermanently"),
+            danger: true,
+            disabled: !canModify,
+            onSelect: () => void deleteIn(side),
+          },
+          {
+            key: "properties",
+            label: t("contextMenu.properties"),
+            onSelect: () => void openPropertiesFor(panelOf(side), entry),
+          },
+          {
+            key: "multiRename",
+            label: t("contextMenu.multiRename"),
+            // ПКМ уже выставил выделение (см. FilePanel.onRowContextMenu) —
+            // targetsOfPanel вернёт его (или саму запись под курсором).
+            // Не гейтится правами: диалог открывается всегда, ошибки
+            // конкретных переименований обрабатывает он сам.
+            onSelect: () => openMultiRenameFor(panelOf(side), targetsOfPanel(panelOf(side))),
+          },
+        ];
+      },
     [
       t,
+      deps,
       clipboard,
       clipboardCopyFrom,
       pasteInto,
@@ -1496,6 +1565,7 @@ export function DualPanelManager({
       openMultiRenameFor,
       targetsOfPanel,
       panelOf,
+      canModifyIn,
     ],
   );
 
@@ -1665,6 +1735,7 @@ export function DualPanelManager({
             actions={functionKeyActions}
             activeActions={functionKeyBarActions}
             hasTarget={functionKeyBarHasTarget}
+            canModify={functionKeyBarCanModify}
           />
         )}
       </div>

@@ -4,6 +4,7 @@ import type { RowHandlers } from "@/lib/panelRowHandlers";
 import type { SortState } from "@/lib/fileSort";
 import { filterHidden, sortEntries } from "@/lib/fileSort";
 import { joinPath, parentPath } from "@/lib/fsPath";
+import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
 import type { FileTreeController } from "@/hooks/useFileTree";
 import { FileTypeIcon } from "./fileIcon";
@@ -184,7 +185,7 @@ export function FileTree({
         data-testid={`panel-tree-${idSuffix}`}
         onClick={onEmptyClick}
       >
-        {rootState.error}
+        {fsErrorText(rootState.error, t)}
       </div>
     );
   }
@@ -285,7 +286,7 @@ export function FileTree({
             {state?.loading === true && <span className={styles.hint}>…</span>}
             {state?.error != null && (
               <span className={styles.error} role="alert">
-                {state.error}
+                {fsErrorText(state.error, t)}
               </span>
             )}
           </li>

@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import type { LoadChildren } from "./useFileTree";
+import { FsError } from "@/types/fsError";
 import { useFileTree } from "./useFileTree";
 
 const local: PanelSource = { kind: "local" };
@@ -113,8 +114,27 @@ describe("useFileTree", () => {
     const load: LoadChildren = vi.fn(() => Promise.reject(new Error("denied")));
     const { result } = renderHook(() => useFileTree(local, "/home", load, NO_ENTRIES, true));
     act(() => result.current.toggle("/home/dir"));
-    await waitFor(() => expect(result.current.nodeState("/home/dir")?.error).toBe("denied"));
+    await waitFor(() =>
+      expect(result.current.nodeState("/home/dir")?.error?.message).toBe("denied"),
+    );
     expect(result.current.nodeState("/home/dir")?.loading).toBe(false);
+    // Обычная Error не несёт кода ФС — категория `other`.
+    expect(result.current.nodeState("/home/dir")?.error?.code).toBe("other");
+  });
+
+  it("код ошибки ФС сохраняется в состоянии узла (для перевода в UI)", async () => {
+    // Регрессия бага: разворачивание /root показывало «ошибка ввода-вывода:
+    // Отказано в доступе (os error 13)» вместо переводимого «Нет доступа».
+    const load: LoadChildren = vi.fn(() =>
+      Promise.reject(new FsError("permissionDenied", "ошибка ввода-вывода: … (os error 13)")),
+    );
+    const { result } = renderHook(() => useFileTree(local, "/home", load, NO_ENTRIES, true));
+    act(() => result.current.toggle("/home/root"));
+    await waitFor(() =>
+      expect(result.current.nodeState("/home/root")?.error?.code).toBe("permissionDenied"),
+    );
+    // Технические детали не теряются.
+    expect(result.current.nodeState("/home/root")?.error?.message).toContain("os error 13");
   });
 
   it("навигация внутри того же корня НЕ схлопывает уже развёрнутые ветви", async () => {

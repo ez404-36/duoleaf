@@ -1,5 +1,6 @@
 import type { JSX } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
 import styles from "./FileEditor.module.css";
 
@@ -61,12 +62,14 @@ export function FileEditor({
       await onSave(draft);
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      // Отказ записи (`permissionDenied`, `notFound`) переводится по коду, а
+      // не показывается дампом ОС в её локали.
+      setError(fsErrorText(e, t));
       return false;
     } finally {
       setSaving(false);
     }
-  }, [onSave, draft]);
+  }, [onSave, draft, t]);
 
   // Закрытие с гардом: при несохранённых изменениях спрашиваем «Сохранить перед
   // закрытием?». «Да» — сохранить и (при успехе) закрыть; «Нет» — закрыть без

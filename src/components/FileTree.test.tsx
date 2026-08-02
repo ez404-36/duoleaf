@@ -5,6 +5,7 @@ import type { FileEntry, FileKind } from "@/types/sftp";
 import type { RowHandlers } from "@/lib/panelRowHandlers";
 import type { SortState } from "@/lib/fileSort";
 import type { FileTreeController, TreeNodeState } from "@/hooks/useFileTree";
+import { FsError } from "@/types/fsError";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { FileTree } from "./FileTree";
 
@@ -535,5 +536,112 @@ describe("FileTree — Windows-пути (drive-letter и UNC)", () => {
       Object.assign(new Event("drop", { bubbles: true, cancelable: true }), { dataTransfer }),
     );
     expect(onDropAt).toHaveBeenCalledWith(`${UNC_BACKUP_ROOT}\\2024`, expect.anything());
+  });
+
+  // Регрессия бага: при разворачивании /root пользователь видел строку
+  // «ошибка ввода-вывода: Отказано в доступе (os error 13)» — дамп io::Error
+  // в локали ОС, минующий i18n. Показывается переводимый текст по коду.
+  it("ошибка корня дерева показывается переводом по коду, а не текстом ОС", () => {
+    const tree = makeTree("/home", {
+      nodeState: (p) =>
+        p === "/home"
+          ? {
+              loading: false,
+              error: new FsError(
+                "permissionDenied",
+                "ошибка ввода-вывода: Отказано в доступе (os error 13)",
+              ),
+              children: null,
+            }
+          : undefined,
+    });
+    renderWithProviders(
+      <FileTree
+        currentPath="/home"
+        sort={SORT}
+        tree={tree}
+        cursor={null}
+        selected={new Set()}
+        handlers={makeHandlers()}
+        onNavigate={vi.fn()}
+        onSelectOutside={vi.fn()}
+        onDropAt={vi.fn()}
+        idSuffix="left"
+      />,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Нет доступа");
+    expect(alert).not.toHaveTextContent("os error 13");
+  });
+
+  it("ошибка узла показывается переводом по коду", () => {
+    const tree = makeTree("/home", {
+      isExpanded: (p) => p === "/home/root",
+      nodeState: (p) => {
+        if (p === "/home") {
+          return { loading: false, error: null, children: [entry("root", "directory")] };
+        }
+        if (p === "/home/root") {
+          return {
+            loading: false,
+            error: new FsError("permissionDenied", "ошибка ввода-вывода: … (os error 13)"),
+            children: null,
+          };
+        }
+        return undefined;
+      },
+    });
+    renderWithProviders(
+      <FileTree
+        currentPath="/home"
+        sort={SORT}
+        tree={tree}
+        cursor={null}
+        selected={new Set()}
+        handlers={makeHandlers()}
+        onNavigate={vi.fn()}
+        onSelectOutside={vi.fn()}
+        onDropAt={vi.fn()}
+        idSuffix="left"
+      />,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Нет доступа");
+    expect(alert).not.toHaveTextContent("os error 13");
+  });
+
+  it("ошибка узла с кодом other показывается техническим текстом", () => {
+    // Категории нет — диагностику терять нельзя.
+    const tree = makeTree("/home", {
+      isExpanded: (p) => p === "/home/dir",
+      nodeState: (p) => {
+        if (p === "/home") {
+          return { loading: false, error: null, children: [entry("dir", "directory")] };
+        }
+        if (p === "/home/dir") {
+          return {
+            loading: false,
+            error: new FsError("other", "нет активной сессии для web"),
+            children: null,
+          };
+        }
+        return undefined;
+      },
+    });
+    renderWithProviders(
+      <FileTree
+        currentPath="/home"
+        sort={SORT}
+        tree={tree}
+        cursor={null}
+        selected={new Set()}
+        handlers={makeHandlers()}
+        onNavigate={vi.fn()}
+        onSelectOutside={vi.fn()}
+        onDropAt={vi.fn()}
+        idSuffix="left"
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("нет активной сессии для web");
   });
 });

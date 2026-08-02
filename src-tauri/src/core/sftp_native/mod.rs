@@ -11,9 +11,10 @@ pub mod transfer;
 use std::fmt;
 
 use russh_sftp::client::SftpSession;
-use russh_sftp::protocol::{FileAttributes, OpenFlags};
+use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
 
 use crate::core::disk_usage::DiskUsage;
+use crate::core::fs_error::{FsErrorCode, FsErrorKind};
 use crate::core::ssh_transport::SshConnection;
 
 pub use entry::{is_dot_entry, FileEntry, FileKind};
@@ -22,7 +23,15 @@ pub use transfer::{Progress, TransferError};
 /// Ошибка SFTP-операции.
 #[derive(Debug)]
 pub enum SftpError {
-    /// Ошибка нижележащего SFTP-протокола.
+    /// Сервер вернул пакет `SSH_FXP_STATUS` с кодом ошибки протокола.
+    ///
+    /// Статус сохраняется структурно (а не только в тексте): по нему
+    /// выводится [`FsErrorCode`] для UI — иначе «нет доступа» и «путь не
+    /// найден» пришлось бы различать разбором строки от сервера (её текст
+    /// произволен и зависит от реализации sshd).
+    Status { code: StatusCode, message: String },
+    /// Ошибка нижележащего SFTP-протокола без статус-пакета (таймаут,
+    /// неожиданный пакет, локальный I/O канала).
     Protocol(String),
     /// Ошибка открытия SFTP-подсистемы поверх SSH.
     Channel(String),
@@ -31,7 +40,9 @@ pub enum SftpError {
 impl fmt::Display for SftpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SftpError::Protocol(msg) => write!(f, "ошибка SFTP: {msg}"),
+            SftpError::Status { message, .. } | SftpError::Protocol(message) => {
+                write!(f, "ошибка SFTP: {message}")
+            }
             SftpError::Channel(msg) => write!(f, "ошибка SFTP-канала: {msg}"),
         }
     }
@@ -39,9 +50,33 @@ impl fmt::Display for SftpError {
 
 impl std::error::Error for SftpError {}
 
+impl FsErrorKind for SftpError {
+    /// Код для UI по статус-коду SFTP-протокола (RFC draft-ietf-secsh-filexfer):
+    /// `SSH_FX_PERMISSION_DENIED` (3) и `SSH_FX_NO_SUCH_FILE` (2) — единственные
+    /// статусы с прямым пользовательским смыслом; остальные (`Failure`,
+    /// `BadMessage`, `OpUnsupported`, …) слишком общие, чтобы переводить их
+    /// в отдельную категорию — уходят в `Other` с техническим текстом.
+    fn fs_error_code(&self) -> FsErrorCode {
+        match self {
+            SftpError::Status { code, .. } => match code {
+                StatusCode::PermissionDenied => FsErrorCode::PermissionDenied,
+                StatusCode::NoSuchFile => FsErrorCode::NotFound,
+                _ => FsErrorCode::Other,
+            },
+            SftpError::Protocol(_) | SftpError::Channel(_) => FsErrorCode::Other,
+        }
+    }
+}
+
 impl From<russh_sftp::client::error::Error> for SftpError {
     fn from(e: russh_sftp::client::error::Error) -> Self {
-        SftpError::Protocol(e.to_string())
+        match &e {
+            russh_sftp::client::error::Error::Status(status) => SftpError::Status {
+                code: status.status_code,
+                message: e.to_string(),
+            },
+            _ => SftpError::Protocol(e.to_string()),
+        }
     }
 }
 
@@ -276,6 +311,71 @@ mod tests {
         assert!(SftpError::Channel("y".into())
             .to_string()
             .contains("канал"));
+        assert!(SftpError::Status {
+            code: StatusCode::Failure,
+            message: "z".into(),
+        }
+        .to_string()
+        .contains('z'));
         let _: &dyn std::error::Error = &SftpError::Protocol("x".into());
+    }
+
+    /// Строит клиентскую ошибку `russh-sftp` из статус-пакета сервера.
+    fn status_error(code: StatusCode) -> russh_sftp::client::error::Error {
+        russh_sftp::protocol::Status {
+            id: 1,
+            status_code: code,
+            error_message: "server text".into(),
+            language_tag: "en".into(),
+        }
+        .into()
+    }
+
+    #[test]
+    fn status_packet_keeps_protocol_code() {
+        let err: SftpError = status_error(StatusCode::PermissionDenied).into();
+        match err {
+            SftpError::Status { code, ref message } => {
+                assert_eq!(code, StatusCode::PermissionDenied);
+                assert!(message.contains("server text"), "текст сервера сохраняется");
+            }
+            other => panic!("ожидался Status-вариант, получен {other:?}"),
+        }
+    }
+
+    #[test]
+    fn permission_denied_status_maps_to_code() {
+        let err: SftpError = status_error(StatusCode::PermissionDenied).into();
+        assert_eq!(err.fs_error_code(), FsErrorCode::PermissionDenied);
+    }
+
+    #[test]
+    fn no_such_file_status_maps_to_not_found() {
+        let err: SftpError = status_error(StatusCode::NoSuchFile).into();
+        assert_eq!(err.fs_error_code(), FsErrorCode::NotFound);
+    }
+
+    #[test]
+    fn generic_statuses_map_to_other() {
+        for code in [
+            StatusCode::Failure,
+            StatusCode::BadMessage,
+            StatusCode::OpUnsupported,
+            StatusCode::ConnectionLost,
+        ] {
+            let err: SftpError = status_error(code).into();
+            assert_eq!(err.fs_error_code(), FsErrorCode::Other, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn non_status_errors_map_to_other() {
+        let err: SftpError = russh_sftp::client::error::Error::Timeout.into();
+        assert!(matches!(err, SftpError::Protocol(_)));
+        assert_eq!(err.fs_error_code(), FsErrorCode::Other);
+        assert_eq!(
+            SftpError::Channel("нет канала".into()).fs_error_code(),
+            FsErrorCode::Other
+        );
     }
 }

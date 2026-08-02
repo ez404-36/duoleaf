@@ -18,6 +18,7 @@ function makeActions(over?: Partial<PanelActions>): PanelActions {
     onDelete: vi.fn(),
     onSearch: vi.fn(),
     hasTarget: true,
+    canModify: true,
     ...over,
   };
 }
@@ -51,6 +52,40 @@ describe("PanelActionsBar", () => {
     expect(screen.getByTestId("action-copy")).toBeDisabled();
     expect(screen.getByTestId("action-rename")).toBeDisabled();
     expect(screen.getByTestId("action-delete")).toBeDisabled();
+  });
+
+  it("без права записи rename/delete отключены, copy и прочие — нет", () => {
+    // Копирование не пишет в исходную директорию, поэтому правами на неё не
+    // гейтится; mkdir/search/back/forward к целям вообще не относятся.
+    renderWithProviders(
+      <PanelActionsBar actions={makeActions({ hasTarget: true, canModify: false })} />,
+    );
+    expect(screen.getByTestId("action-rename")).toBeDisabled();
+    expect(screen.getByTestId("action-delete")).toBeDisabled();
+    expect(screen.getByTestId("action-copy")).toBeEnabled();
+    expect(screen.getByTestId("action-mkdir")).toBeEnabled();
+    expect(screen.getByTestId("action-search")).toBeEnabled();
+    expect(screen.getByTestId("action-reload")).toBeEnabled();
+    expect(screen.getByTestId("action-back")).toBeEnabled();
+    expect(screen.getByTestId("action-forward")).toBeEnabled();
+  });
+
+  it("без права записи клик по rename/delete не вызывает действие", async () => {
+    const user = userEvent.setup();
+    const actions = makeActions({ canModify: false });
+    renderWithProviders(<PanelActionsBar actions={actions} />);
+    await user.click(screen.getByTestId("action-rename"));
+    await user.click(screen.getByTestId("action-delete"));
+    expect(actions.onRename).not.toHaveBeenCalled();
+    expect(actions.onDelete).not.toHaveBeenCalled();
+  });
+
+  it("canModify=true с целью оставляет rename/delete активными", () => {
+    renderWithProviders(
+      <PanelActionsBar actions={makeActions({ hasTarget: true, canModify: true })} />,
+    );
+    expect(screen.getByTestId("action-rename")).toBeEnabled();
+    expect(screen.getByTestId("action-delete")).toBeEnabled();
   });
 
   it("без Move-кнопки в тулбаре (перемещение — через F6/контекстное меню)", () => {

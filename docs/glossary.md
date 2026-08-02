@@ -70,6 +70,33 @@
 - **Симлинк (symlink)** — символическая ссылка; операции `readlink` / `symlink`.
 - **remote↔remote транзит** — копирование между двумя удалёнными хостами через локальную
   машину без записи на диск (нет прямого SFTP relay).
+- **Код ошибки (FsErrorCode)** — машинночитаемая категория сбоя Tauri-команды, пересекающая
+  границу Rust↔TS. Единый набор на все домены: ФС (`permissionDenied` | `notFound` |
+  `notADirectory` | `alreadyExists` | `directoryNotEmpty`), SSH (`sshAuthFailed` |
+  `sshHostKeyUnknown` | `sshHostKeyChanged` | `sshKeyLoadFailed` | `sshHostNotFound` |
+  `sshNoHome` | `sshInvalidAlias` | `sshAliasExists` | `sshAliasNotFound`), архивы
+  (`archiveUnknownFormat` | `archiveSourceMissing` | `archiveUnsafeEntry`), поиск
+  (`searchInvalidPattern`), плюс `other`. Файловые коды выводятся из `io::ErrorKind`
+  (local; `EACCES` и `EPERM` оба → `permissionDenied`) или из SFTP-статуса (remote; `3` →
+  `permissionDenied`, `2` → `notFound`) — см. `core::fs_error`; ошибки ввода-вывода **любого**
+  домена переиспользуют их, а не дублируют. Нужен, чтобы UI показывал переводимое сообщение
+  («Нет доступа», «Ключ хоста изменился»), а не дамп `io::Error` в локали ОС либо
+  Debug-представление Rust-энума мимо i18n. Префикс `Fs` исторический — схема родилась на
+  файловых операциях и была расширена на остальные домены.
+- **Параметры ошибки (ErrorParams / FsErrorParams)** — карта строковых значений
+  (`{ "alias": "web" }`), которые i18n подставляет в плейсхолдеры шаблона перевода
+  («Хост «{alias}» уже существует»). Без них переведённое сообщение теряет конкретику. На
+  backend — `BTreeMap<String, String>` (детерминированный порядок ключей → стабильный JSON).
+- **CommandError** — структурированная ошибка Tauri-команды: `{ code, params, message }`, где
+  `code` — [код ошибки](#файловые-операции-и-метаданные), `params` — параметры подстановки,
+  `message` — технические детали (диагностика; показывается пользователю только при коде
+  `other`). Отдаётся командами всех доменов. Зеркало на frontend — `FsErrorPayload`/`FsError`
+  (`src/types/fsError.ts`); `params` опционально в контракте (поле добавлено позже).
+- **FsError** — класс ошибки на frontend (`extends Error` + поля `code`/`params`), в который
+  `invokeCommand` (`src/services/command.ts`) нормализует любой реджект Tauri-команды.
+  Наследование от `Error` сохраняет рабочий `.message` для существующих обработчиков; перевод
+  по коду с подстановкой параметров — `fsErrorText` (для payload-а события — `fsErrorPayloadText`,
+  `src/lib/fsErrorText.ts`).
 - **Windows-деградация** — чистое скрытие/отключение неприменимых полей прав (uid/gid/chmod)
   на локальной Windows-ФС.
 - **UDisks2** — системный D-Bus-сервис Linux (`org.freedesktop.UDisks2`) для перечисления
@@ -85,6 +112,16 @@
   false` (только Linux/UDisks2) — диск обнаружен, но не смонтирован; `path` в этом случае пуст,
   а `device` (`/dev/sdb3`) — цель для `mount_disk`/`fs_mount_disk`/`mountDisk` и
   `unmount_disk`/`fs_unmount_disk`/`unmountDisk`.
+- **Проверка прав на запись (DirWriteCheck)** — данные для UI-гейтинга кнопок удаления/
+  переименования/корзины: `writable` (результат `access(2)` с `W_OK` на **родительскую**
+  директорию — именно её права разрешают `unlink`/`rename`, а не права самой записи),
+  `sticky`, `dirUid`, `currentUid`, `isRoot`. Backend — `core::local_fs::write_access`,
+  команда `fs_local_check_write_access`; фронтенд — `services/fs.checkWriteAccess` →
+  `hooks/useDirWriteCheck` → `lib/writeAccess.canModifyEntries`. Sticky-бит `access(2)` не
+  покрывает, поэтому он сравнивается с `entry.uid` на фронтенде. Это **UX-подсказка, а не
+  граница безопасности**: при любой неопределённости (remote-источник — SFTP не даёт numeric
+  uid; Windows-деградация; ошибка/загрузка) результат permissive, реальное принуждение прав
+  остаётся за ОС/сервером. Move (F6)/cut-paste этой проверкой не гейтятся (осознанный техдолг).
 - **is_root_delete_target** — валидатор, защищающий от удаления корневых/критичных путей.
 - **is_safe_remote_path** — валидатор корректности удалённого пути.
 - **Корзина (trash)** — перемещение записи в системную корзину/Recycle Bin (крейт `trash`)

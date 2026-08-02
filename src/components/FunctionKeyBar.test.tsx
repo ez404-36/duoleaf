@@ -20,7 +20,7 @@ function makeActions(over?: Partial<FunctionKeyActions>): FunctionKeyActions {
 describe("FunctionKeyBar", () => {
   it("рендерит ровно 6 кнопок F3/F4/F5/F6/F7/F8 (F4 — редактор) с дефолтным набором действий", () => {
     renderWithProviders(
-      <FunctionKeyBar actions={makeActions()} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget />,
+      <FunctionKeyBar actions={makeActions()} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget canModify />,
     );
     expect(screen.getByTestId("fkey-view")).toBeInTheDocument();
     // F4 (редактор) добавлен — см. фичу «встроенный текстовый редактор F4».
@@ -36,7 +36,7 @@ describe("FunctionKeyBar", () => {
     const user = userEvent.setup();
     const actions = makeActions();
     renderWithProviders(
-      <FunctionKeyBar actions={actions} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget />,
+      <FunctionKeyBar actions={actions} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget canModify />,
     );
     await user.click(screen.getByTestId("fkey-view"));
     await user.click(screen.getByTestId("fkey-edit"));
@@ -58,6 +58,7 @@ describe("FunctionKeyBar", () => {
         actions={makeActions()}
         activeActions={DEFAULT_FBAR_ACTIONS}
         hasTarget={false}
+        canModify
       />,
     );
     expect(screen.getByTestId("fkey-view")).toBeDisabled();
@@ -75,6 +76,7 @@ describe("FunctionKeyBar", () => {
         actions={actions}
         activeActions={DEFAULT_FBAR_ACTIONS}
         hasTarget={false}
+        canModify
       />,
     );
     await user.click(screen.getByTestId("fkey-mkdir"));
@@ -83,7 +85,7 @@ describe("FunctionKeyBar", () => {
 
   it("с целью действия, требующие цель, включены", () => {
     renderWithProviders(
-      <FunctionKeyBar actions={makeActions()} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget />,
+      <FunctionKeyBar actions={makeActions()} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget canModify />,
     );
     expect(screen.getByTestId("fkey-view")).toBeEnabled();
     expect(screen.getByTestId("fkey-copy")).toBeEnabled();
@@ -99,6 +101,7 @@ describe("FunctionKeyBar", () => {
         actions={actions}
         activeActions={DEFAULT_FBAR_ACTIONS}
         hasTarget={false}
+        canModify
       />,
     );
     await user.click(screen.getByTestId("fkey-copy"));
@@ -107,7 +110,7 @@ describe("FunctionKeyBar", () => {
 
   it("метка кнопки — badge клавиши + локализованная подпись (RU)", () => {
     renderWithProviders(
-      <FunctionKeyBar actions={makeActions()} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget />,
+      <FunctionKeyBar actions={makeActions()} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget canModify />,
       { locale: "ru" },
     );
     expect(screen.getByTestId("fkey-copy")).toHaveAccessibleName("F5 — Копировать");
@@ -119,7 +122,7 @@ describe("FunctionKeyBar", () => {
 
   it("подпись локализуется в EN, badge берётся из дефолтной раскладки", () => {
     renderWithProviders(
-      <FunctionKeyBar actions={makeActions()} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget />,
+      <FunctionKeyBar actions={makeActions()} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget canModify />,
       { locale: "en" },
     );
     expect(screen.getByTestId("fkey-copy")).toHaveAccessibleName("F5 — Copy");
@@ -135,7 +138,7 @@ describe("FunctionKeyBar", () => {
       copy: [{ key: "k", alt: false, shift: false, ctrl: true }],
     };
     renderWithProviders(
-      <FunctionKeyBar actions={makeActions()} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget />,
+      <FunctionKeyBar actions={makeActions()} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget canModify />,
       { locale: "ru", keymap },
     );
     expect(screen.getByTestId("fkey-copy")).toHaveTextContent("Ctrl+K");
@@ -148,7 +151,7 @@ describe("FunctionKeyBar", () => {
   it("для действия с несколькими комбинациями badge — первая назначенная", () => {
     // delete по умолчанию имеет F8 и Shift+Delete — badge показывает первую (F8).
     renderWithProviders(
-      <FunctionKeyBar actions={makeActions()} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget />,
+      <FunctionKeyBar actions={makeActions()} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget canModify />,
       { locale: "ru" },
     );
     expect(screen.getByTestId("fkey-delete")).toHaveTextContent("F8");
@@ -161,7 +164,7 @@ describe("FunctionKeyBar", () => {
     // mkdir отвязан — badge = «—», но кнопка остаётся активной (клик работает).
     const keymap = { ...DEFAULT_KEYMAP, mkdir: [] };
     renderWithProviders(
-      <FunctionKeyBar actions={actions} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget />,
+      <FunctionKeyBar actions={actions} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget canModify />,
       { locale: "ru", keymap },
     );
     expect(screen.getByTestId("fkey-mkdir")).toHaveTextContent("—");
@@ -177,6 +180,7 @@ describe("FunctionKeyBar", () => {
           actions={makeActions()}
           activeActions={["refresh", "search", "selectAll"]}
           hasTarget
+          canModify
         />,
         { locale: "ru" },
       );
@@ -192,7 +196,7 @@ describe("FunctionKeyBar", () => {
 
     it("одна активная кнопка — рендерится без ошибки", () => {
       renderWithProviders(
-        <FunctionKeyBar actions={makeActions()} activeActions={["refresh"]} hasTarget />,
+        <FunctionKeyBar actions={makeActions()} activeActions={["refresh"]} hasTarget canModify />,
       );
       expect(screen.getByTestId("function-key-bar").querySelectorAll("button")).toHaveLength(1);
     });
@@ -205,6 +209,7 @@ describe("FunctionKeyBar", () => {
           actions={actions}
           activeActions={["refresh"]}
           hasTarget={false}
+          canModify
         />,
       );
       await user.click(screen.getByTestId("fkey-refresh"));
@@ -217,9 +222,91 @@ describe("FunctionKeyBar", () => {
           actions={makeActions()}
           activeActions={["rename"]}
           hasTarget={false}
+          canModify
         />,
       );
       expect(screen.getByTestId("fkey-rename")).toBeDisabled();
+    });
+  });
+
+  describe("гейтинг по правам на запись (canModify)", () => {
+    it("canModify=false дизейблит delete/trash/rename, но не view/copy/mkdir", () => {
+      renderWithProviders(
+        <FunctionKeyBar
+          actions={makeActions()}
+          activeActions={["view", "copy", "mkdir", "delete", "trash", "rename"]}
+          hasTarget
+          canModify={false}
+        />,
+      );
+      expect(screen.getByTestId("fkey-delete")).toBeDisabled();
+      expect(screen.getByTestId("fkey-trash")).toBeDisabled();
+      expect(screen.getByTestId("fkey-rename")).toBeDisabled();
+      expect(screen.getByTestId("fkey-view")).toBeEnabled();
+      expect(screen.getByTestId("fkey-copy")).toBeEnabled();
+      expect(screen.getByTestId("fkey-mkdir")).toBeEnabled();
+    });
+
+    it("canModify=false не трогает move/multiRename (вне скоупа гейтинга)", () => {
+      // Move и Multi-Rename по решению пользователя не гейтятся: move — техдолг,
+      // MRT обрабатывает ошибки конкретных переименований сам.
+      renderWithProviders(
+        <FunctionKeyBar
+          actions={makeActions()}
+          activeActions={["move", "multiRename"]}
+          hasTarget
+          canModify={false}
+        />,
+      );
+      expect(screen.getByTestId("fkey-move")).toBeEnabled();
+      expect(screen.getByTestId("fkey-multiRename")).toBeEnabled();
+    });
+
+    it("клик по задизейбленной правами кнопке не зовёт действие", async () => {
+      const user = userEvent.setup();
+      const actions = makeActions();
+      renderWithProviders(
+        <FunctionKeyBar
+          actions={actions}
+          activeActions={["delete", "trash", "rename"]}
+          hasTarget
+          canModify={false}
+        />,
+      );
+      await user.click(screen.getByTestId("fkey-delete"));
+      await user.click(screen.getByTestId("fkey-trash"));
+      await user.click(screen.getByTestId("fkey-rename"));
+      expect(actions.delete).not.toHaveBeenCalled();
+      expect(actions.trash).not.toHaveBeenCalled();
+      expect(actions.rename).not.toHaveBeenCalled();
+    });
+
+    it("canModify=true с целью оставляет delete/trash/rename активными", () => {
+      renderWithProviders(
+        <FunctionKeyBar
+          actions={makeActions()}
+          activeActions={["delete", "trash", "rename"]}
+          hasTarget
+          canModify
+        />,
+      );
+      expect(screen.getByTestId("fkey-delete")).toBeEnabled();
+      expect(screen.getByTestId("fkey-trash")).toBeEnabled();
+      expect(screen.getByTestId("fkey-rename")).toBeEnabled();
+    });
+
+    it("отсутствие цели и отсутствие прав дизейблят независимо", () => {
+      renderWithProviders(
+        <FunctionKeyBar
+          actions={makeActions()}
+          activeActions={["delete", "mkdir"]}
+          hasTarget={false}
+          canModify={false}
+        />,
+      );
+      expect(screen.getByTestId("fkey-delete")).toBeDisabled();
+      // mkdir не требует ни цели, ни write-гейтинга по этому правилу.
+      expect(screen.getByTestId("fkey-mkdir")).toBeEnabled();
     });
   });
 
@@ -227,7 +314,7 @@ describe("FunctionKeyBar", () => {
     it("максимальный набор (12 действий) рендерит все кнопки без ошибки", () => {
       const twelve: PanelAction[] = PANEL_ACTIONS.slice(0, 12);
       renderWithProviders(
-        <FunctionKeyBar actions={makeActions()} activeActions={twelve} hasTarget />,
+        <FunctionKeyBar actions={makeActions()} activeActions={twelve} hasTarget canModify />,
       );
       expect(screen.getByTestId("function-key-bar").querySelectorAll("button")).toHaveLength(12);
     });
@@ -238,6 +325,7 @@ describe("FunctionKeyBar", () => {
           actions={makeActions()}
           activeActions={PANEL_ACTIONS.slice(0, 12)}
           hasTarget
+          canModify
         />,
       );
       const bar = screen.getByTestId("function-key-bar");
@@ -250,7 +338,7 @@ describe("FunctionKeyBar", () => {
 
     it("не трогает scrollLeft, когда переполнения нет", () => {
       renderWithProviders(
-        <FunctionKeyBar actions={makeActions()} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget />,
+        <FunctionKeyBar actions={makeActions()} activeActions={DEFAULT_FBAR_ACTIONS} hasTarget canModify />,
       );
       const bar = screen.getByTestId("function-key-bar");
       Object.defineProperty(bar, "scrollWidth", { value: 300, configurable: true });

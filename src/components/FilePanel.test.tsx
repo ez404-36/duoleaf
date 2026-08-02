@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelController, PanelSnapshot } from "@/hooks/usePanel";
+import { FsError } from "@/types/fsError";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { loadColumnConfig } from "@/settings/panelColumns";
 import { FilePanel } from "./FilePanel";
@@ -178,11 +179,28 @@ describe("FilePanel", () => {
     expect(screen.getByText("Директория пуста.")).toBeInTheDocument();
   });
 
-  it("показывает ошибку", () => {
-    renderWithProviders(
-      <FilePanel panel={makeController({ error: "нет доступа" })} active onActivate={vi.fn()} />,
+  it("ошибка с известным кодом показывается переводом, а не техтекстом ОС", () => {
+    // Регрессия бага: пользователь видел «ошибка ввода-вывода: Отказано в
+    // доступе (os error 13)» — дамп io::Error в локали ОС мимо i18n.
+    const error = new FsError(
+      "permissionDenied",
+      "ошибка ввода-вывода: Отказано в доступе (os error 13)",
     );
-    expect(screen.getByRole("alert")).toHaveTextContent("нет доступа");
+    renderWithProviders(
+      <FilePanel panel={makeController({ error })} active onActivate={vi.fn()} />,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Нет доступа");
+    expect(alert).not.toHaveTextContent("os error 13");
+  });
+
+  it("ошибка с кодом other показывается своим техническим текстом", () => {
+    // Категории нет — терять диагностическую информацию нельзя.
+    const error = new FsError("other", "нет активной сессии для web");
+    renderWithProviders(
+      <FilePanel panel={makeController({ error })} active onActivate={vi.fn()} />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("нет активной сессии для web");
   });
 
   it("обычный клик по записи заменяет выделение ею и ставит курсор", async () => {

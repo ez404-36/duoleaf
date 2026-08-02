@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { SshHost } from "@/types/sshHost";
+import { FsError } from "@/types/fsError";
 import {
   checkReachability,
   connect,
@@ -202,6 +203,92 @@ describe("connect", () => {
   it("пробрасывает ошибку backend (напр. хост не найден)", async () => {
     invokeMock.mockRejectedValueOnce(new Error("хост не найден в инвентаре: ghost"));
     await expect(connect("ghost", true)).rejects.toThrow("не найден");
+  });
+
+  // Структурная ошибка домена доезжает с кодом и alias — UI переводит её сам,
+  // а не показывает технический текст backend-а.
+  it("структурный реджект connect сохраняет код и alias", async () => {
+    invokeMock.mockRejectedValueOnce({
+      code: "sshHostNotFound",
+      params: { alias: "ghost" },
+      message: "хост не найден в инвентаре: ghost",
+    });
+
+    const error = (await connect("ghost", true).catch((e: unknown) => e)) as FsError;
+
+    expect(error).toBeInstanceOf(FsError);
+    expect(error.code).toBe("sshHostNotFound");
+    expect(error.params).toEqual({ alias: "ghost" });
+  });
+
+  it("структурный реджект connect по host-key несёт отпечаток", async () => {
+    invokeMock.mockRejectedValueOnce({
+      code: "sshHostKeyChanged",
+      params: { fingerprint: "SHA256:new", knownKeyType: "ssh-ed25519" },
+      message: "host-key изменился: новый отпечаток SHA256:new",
+    });
+
+    const error = (await connect("web", false).catch((e: unknown) => e)) as FsError;
+
+    expect(error.code).toBe("sshHostKeyChanged");
+    expect(error.params.fingerprint).toBe("SHA256:new");
+    expect(error.params.knownKeyType).toBe("ssh-ed25519");
+  });
+});
+
+describe("структурные ошибки команд инвентаря", () => {
+  it("createHost с занятым alias отдаёт код sshAliasExists", async () => {
+    invokeMock.mockRejectedValueOnce({
+      code: "sshAliasExists",
+      params: { alias: "web" },
+      message: "alias уже существует: web",
+    });
+
+    const error = (await createHost("web", {}).catch((e: unknown) => e)) as FsError;
+
+    expect(error.code).toBe("sshAliasExists");
+    expect(error.params).toEqual({ alias: "web" });
+    // Технические детали не теряются — они нужны для диагностики.
+    expect(error.message).toContain("web");
+  });
+
+  it("renameHost с некорректным alias отдаёт код sshInvalidAlias", async () => {
+    invokeMock.mockRejectedValueOnce({
+      code: "sshInvalidAlias",
+      params: { alias: "a b" },
+      message: 'некорректный alias: "a b"',
+    });
+
+    const error = (await renameHost("web", "a b").catch((e: unknown) => e)) as FsError;
+
+    expect(error.code).toBe("sshInvalidAlias");
+    expect(error.params).toEqual({ alias: "a b" });
+  });
+
+  it("deleteHost с отсутствующим alias отдаёт код sshAliasNotFound", async () => {
+    invokeMock.mockRejectedValueOnce({
+      code: "sshAliasNotFound",
+      params: { alias: "ghost" },
+      message: "alias не найден: ghost",
+    });
+
+    const error = (await deleteHost("ghost").catch((e: unknown) => e)) as FsError;
+
+    expect(error.code).toBe("sshAliasNotFound");
+  });
+
+  // Ошибки ввода-вывода над `~/.ssh/config` переиспользуют коды ФС, а не
+  // заводят SSH-дубликаты с тем же смыслом.
+  it("сбой чтения конфигурации отдаёт код ФС", async () => {
+    invokeMock.mockRejectedValueOnce({
+      code: "permissionDenied",
+      params: {},
+      message: "ошибка ввода-вывода: Отказано в доступе (os error 13)",
+    });
+
+    const error = (await listHosts().catch((e: unknown) => e)) as FsError;
+
+    expect(error.code).toBe("permissionDenied");
   });
 });
 

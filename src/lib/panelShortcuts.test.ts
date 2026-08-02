@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { actionForEvent, isEditableTarget, requiresTarget } from "./panelShortcuts";
+import {
+  PANEL_ACTIONS,
+  actionForEvent,
+  isEditableTarget,
+  requiresTarget,
+  requiresWritableParent,
+} from "./panelShortcuts";
 import type { PanelAction } from "./panelShortcuts";
 import { DEFAULT_KEYMAP } from "./keymap";
 
@@ -177,6 +183,35 @@ describe("requiresTarget", () => {
     expect(requiresTarget("nextTab")).toBe(false);
     // Вставка не требует цель (зависит от буфера, а не от выделения панели).
     expect(requiresTarget("clipPaste")).toBe(false);
+  });
+});
+
+describe("requiresWritableParent", () => {
+  it("delete/trash/rename требуют write на родительскую директорию", () => {
+    expect(requiresWritableParent("delete")).toBe(true);
+    expect(requiresWritableParent("trash")).toBe(true);
+    expect(requiresWritableParent("rename")).toBe(true);
+  });
+
+  it("остальные действия — не требуют (покрыт весь PANEL_ACTIONS)", () => {
+    // Явный перечень «гейтимых» действий: добавление нового действия в
+    // PANEL_ACTIONS не должно случайно попасть под гейтинг.
+    const gated: readonly PanelAction[] = ["delete", "trash", "rename"];
+    for (const action of PANEL_ACTIONS) {
+      expect(requiresWritableParent(action)).toBe(gated.includes(action));
+    }
+  });
+
+  it("move/clipCut/multiRename осознанно НЕ гейтятся", () => {
+    // move/clipCut — техдолг вне скоупа; multiRename открывает диалог всегда.
+    expect(requiresWritableParent("move")).toBe(false);
+    expect(requiresWritableParent("clipCut")).toBe(false);
+    expect(requiresWritableParent("multiRename")).toBe(false);
+  });
+
+  it("не пересекается по смыслу с requiresTarget: mkdir не требует ни того, ни другого", () => {
+    expect(requiresTarget("mkdir")).toBe(false);
+    expect(requiresWritableParent("mkdir")).toBe(false);
   });
 });
 

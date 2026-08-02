@@ -32,6 +32,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import { ancestorChain, pathRoot } from "@/lib/fsPath";
+import type { FsError } from "@/types/fsError";
+import { toFsError } from "@/types/fsError";
 
 /** Загрузчик детей директории по абсолютному пути (привязан к источнику). */
 export type LoadChildren = (path: string) => Promise<FileEntry[]>;
@@ -39,7 +41,13 @@ export type LoadChildren = (path: string) => Promise<FileEntry[]>;
 /** Состояние загрузки детей одного узла дерева. */
 export interface TreeNodeState {
   readonly loading: boolean;
-  readonly error: string | null;
+  /**
+   * Ошибка загрузки детей узла или `null`. Хранится как {@link FsError}
+   * (а не строка), чтобы рендер узла показал переводимое сообщение по коду
+   * («Нет доступа»), а не технический дамп `io::Error` в локали ОС — см.
+   * `lib/fsErrorText`.
+   */
+  readonly error: FsError | null;
   /** Загруженные дети (или `null`, пока не загружены). */
   readonly children: readonly FileEntry[] | null;
 }
@@ -115,7 +123,7 @@ export function useFileTree(
           const next = new Map(cur);
           next.set(path, {
             loading: false,
-            error: e instanceof Error ? e.message : String(e),
+            error: toFsError(e),
             children: null,
           });
           return next;

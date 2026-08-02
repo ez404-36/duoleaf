@@ -50,6 +50,7 @@ pub fn run() {
             commands::fs::fs_local_lstat,
             commands::fs::fs_local_count_entries,
             commands::fs::fs_local_disk_usage,
+            commands::fs::fs_local_check_write_access,
             commands::fs::fs_local_disks,
             commands::fs::fs_mount_disk,
             commands::fs::fs_unmount_disk,

@@ -1,7 +1,7 @@
 /**
  * Обёртка над Tauri-командами архивации (Фаза 5, задача 13).
  */
-import { invoke } from "@tauri-apps/api/core";
+import { invokeCommand } from "./command";
 import type { PanelSource } from "@/types/panel";
 
 /** Источник архивации: имя внутри архива + путь на диске/remote. */
@@ -26,9 +26,9 @@ export async function createArchive(
   sources: readonly ArchiveSource[],
 ): Promise<void> {
   if (source.kind === "local") {
-    await invoke("archive_create_local", { dest, sources });
+    await invokeCommand("archive_create_local", { dest, sources });
   } else {
-    await invoke("archive_create_remote", { alias: source.alias, dest, sources });
+    await invokeCommand("archive_create_remote", { alias: source.alias, dest, sources });
   }
 }
 
@@ -39,8 +39,8 @@ export async function extractArchive(
   destDir: string,
 ): Promise<void> {
   if (source.kind === "local") {
-    await invoke("archive_extract_local", { src, destDir });
+    await invokeCommand("archive_extract_local", { src, destDir });
   } else {
-    await invoke("archive_extract_remote", { alias: source.alias, src, destDir });
+    await invokeCommand("archive_extract_remote", { alias: source.alias, src, destDir });
   }
 }

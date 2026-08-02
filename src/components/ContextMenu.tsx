@@ -12,6 +12,12 @@ export interface ContextMenuItem {
   readonly onSelect: () => void;
   /** Опасное действие (безвозвратное удаление) — акцент в danger-цвет. */
   readonly danger?: boolean;
+  /**
+   * Пункт недоступен (напр. нет права записи в родительскую директорию для
+   * удаления/переименования). Кнопка получает нативный `disabled`, поэтому
+   * `onSelect` не вызывается и меню не закрывается по клику.
+   */
+  readonly disabled?: boolean;
 }
 
 export interface ContextMenuProps {
@@ -28,7 +34,8 @@ export interface ContextMenuProps {
  * Кастомное контекстное меню (замена системного, запрещённого
  * UI-конвенциями). Позиционируется абсолютно в переданных координатах.
  * Escape и клик вне меню закрывают его; клик по пункту выполняет действие и
- * закрывает меню.
+ * закрывает меню. Пункт с `disabled: true` не кликабелен (нативный
+ * `disabled`-атрибут кнопки) — действие не выполняется, меню остаётся открытым.
  */
 export function ContextMenu({ x, y, items, onClose }: ContextMenuProps): JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -70,6 +77,8 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps): JSX.Ele
           role="menuitem"
           className={item.danger === true ? `${styles.item} ${styles.danger}` : styles.item}
           data-testid={`context-menu-${item.key}`}
+          disabled={item.disabled === true}
+          aria-disabled={item.disabled === true}
           onClick={() => {
             item.onSelect();
             onClose();

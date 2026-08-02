@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::config::{Directive, HostBlock, Item, SshConfigDocument};
 use super::inventory::DEFAULT_SSH_PORT;
+use crate::core::fs_error::{one_param, ErrorParams, FsErrorCode, FsErrorKind};
 
 /// Отступ директив по умолчанию для новых блоков.
 const DEFAULT_INDENT: &str = "    ";
@@ -35,6 +36,9 @@ pub enum HostEditError {
 impl fmt::Display for HostEditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            // `{a:?}` намеренно: у некорректного alias проблема часто в
+            // невидимых символах (пробел, пустая строка) — кавычки и escape
+            // делают её различимой в техническом тексте.
             HostEditError::InvalidAlias(a) => write!(f, "некорректный alias: {a:?}"),
             HostEditError::AliasExists(a) => write!(f, "alias уже существует: {a}"),
             HostEditError::AliasNotFound(a) => write!(f, "alias не найден: {a}"),
@@ -43,6 +47,23 @@ impl fmt::Display for HostEditError {
 }
 
 impl std::error::Error for HostEditError {}
+
+impl FsErrorKind for HostEditError {
+    fn fs_error_code(&self) -> FsErrorCode {
+        match self {
+            HostEditError::InvalidAlias(_) => FsErrorCode::SshInvalidAlias,
+            HostEditError::AliasExists(_) => FsErrorCode::SshAliasExists,
+            HostEditError::AliasNotFound(_) => FsErrorCode::SshAliasNotFound,
+        }
+    }
+
+    fn fs_error_params(&self) -> ErrorParams {
+        let (HostEditError::InvalidAlias(alias)
+        | HostEditError::AliasExists(alias)
+        | HostEditError::AliasNotFound(alias)) = self;
+        one_param("alias", alias.clone())
+    }
+}
 
 /// Проверяет, что alias пригоден как первый паттерн блока `Host`.
 ///
@@ -404,6 +425,47 @@ mod tests {
             rename_host(&mut doc, "web", "a b").unwrap_err(),
             HostEditError::InvalidAlias(_)
         ));
+    }
+
+    #[test]
+    fn error_codes_map_per_variant() {
+        assert_eq!(
+            HostEditError::InvalidAlias("a b".into()).fs_error_code(),
+            FsErrorCode::SshInvalidAlias
+        );
+        assert_eq!(
+            HostEditError::AliasExists("web".into()).fs_error_code(),
+            FsErrorCode::SshAliasExists
+        );
+        assert_eq!(
+            HostEditError::AliasNotFound("ghost".into()).fs_error_code(),
+            FsErrorCode::SshAliasNotFound
+        );
+    }
+
+    // Без alias в params переведённое «Хост «{alias}» уже существует»
+    // потеряло бы конкретику — плейсхолдер остался бы неподставленным.
+    #[test]
+    fn every_variant_carries_alias_param() {
+        for err in [
+            HostEditError::InvalidAlias("a b".into()),
+            HostEditError::AliasExists("a b".into()),
+            HostEditError::AliasNotFound("a b".into()),
+        ] {
+            assert_eq!(
+                err.fs_error_params().get("alias").map(String::as_str),
+                Some("a b"),
+                "{err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_alias_is_preserved_as_param() {
+        // Пустой alias — валидный ввод пользователя: параметр должен дойти
+        // (пустой строкой), а не отсутствовать в карте.
+        let params = HostEditError::InvalidAlias(String::new()).fs_error_params();
+        assert_eq!(params.get("alias").map(String::as_str), Some(""));
     }
 
     #[test]

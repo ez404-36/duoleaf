@@ -8,6 +8,7 @@ import { DRAG_MIME } from "@/lib/dragPayload";
 import type { FileEntry } from "@/types/sftp";
 import type { ViewContent } from "@/types/fsView";
 import type { PanelSource } from "@/types/panel";
+import { FsError } from "@/types/fsError";
 import type { DualPanelDeps } from "./DualPanelManager";
 import { DualPanelManager } from "./DualPanelManager";
 
@@ -1457,6 +1458,53 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     expect(screen.getByTestId("password-prompt")).toBeInTheDocument();
   });
 
+  // Сбой сохранения пароля / повторного подключения обязан показываться
+  // переведённым по коду, а не техническим текстом от ОС/чужой библиотеки.
+  it("сбой повторного подключения переводится по коду в inline-ошибке промпта", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn((_alias: string, trustUnknown: boolean) =>
+      trustUnknown
+        ? Promise.reject(new FsError("sshAuthFailed", "аутентификация не удалась"))
+        : Promise.resolve({ connected: false, hostKeyDecision: null, needsPassword: true }),
+    );
+    const deps = makeDeps({ connect, setPassword: vi.fn(() => Promise.resolve()) });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await screen.findByTestId("password-prompt");
+    await user.type(screen.getByTestId("password-prompt-input"), "s3cret");
+    await user.click(screen.getByTestId("password-prompt-submit"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Аутентификация не удалась");
+    expect(screen.getByTestId("password-prompt")).toBeInTheDocument();
+  });
+
+  // Регрессия моста совместимости: Tauri реджектит ЗНАЧЕНИЕМ, а не Error —
+  // без нормализации в промпте оказалось бы "[object Object]".
+  it("сырой payload реджекта не превращается в [object Object] в промпте", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn((_alias: string, trustUnknown: boolean) =>
+      trustUnknown
+        ? // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          Promise.reject({
+            code: "sshHostNotFound",
+            params: { alias: "web" },
+            message: "хост не найден в инвентаре: web",
+          })
+        : Promise.resolve({ connected: false, hostKeyDecision: null, needsPassword: true }),
+    );
+    const deps = makeDeps({ connect, setPassword: vi.fn(() => Promise.resolve()) });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await screen.findByTestId("password-prompt");
+    await user.type(screen.getByTestId("password-prompt-input"), "s3cret");
+    await user.click(screen.getByTestId("password-prompt-submit"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Хост «web» не найден в инвентаре");
+    expect(alert).not.toHaveTextContent("[object Object]");
+  });
+
   it("отмена PasswordPrompt не переключает панель", async () => {
     const user = userEvent.setup();
     const connect = vi.fn(() =>
@@ -1678,6 +1726,311 @@ describe("DualPanelManager — строка функциональных кла�
     (deps.loadDir as ReturnType<typeof vi.fn>).mockClear();
     await user.click(screen.getByTestId("fkey-refresh"));
     await waitFor(() => expect(deps.loadDir).toHaveBeenCalled());
+  });
+});
+
+describe("DualPanelManager — гейтинг удаления/переименования по правам ФС", () => {
+  const readOnly = {
+    writable: false,
+    sticky: false,
+    dirUid: 1000,
+    currentUid: 1000,
+    isRoot: false,
+  };
+  const writable = { ...readOnly, writable: true };
+  // Sticky-каталог чужого владельца: файл с uid 1000 (см. `file()`) свой,
+  // а файл с чужим uid трогать нельзя.
+  const stickyForeignDir = {
+    writable: true,
+    sticky: true,
+    dirUid: 0,
+    currentUid: 1000,
+    isRoot: false,
+  };
+
+  it("без прав на запись кнопки rename/delete тулбара задизейблены, copy — нет", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({ checkWriteAccess: vi.fn(() => Promise.resolve(readOnly)) });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await waitFor(() => expect(screen.getAllByTestId("action-rename")[0]!).toBeDisabled());
+    expect(screen.getAllByTestId("action-delete")[0]!).toBeDisabled();
+    // Копирование не пишет в исходную директорию — не гейтится.
+    expect(screen.getAllByTestId("action-copy")[0]!).toBeEnabled();
+    expect(screen.getAllByTestId("action-mkdir")[0]!).toBeEnabled();
+    expect(screen.getAllByTestId("action-search")[0]!).toBeEnabled();
+  });
+
+  it("с правами на запись кнопки rename/delete активны", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({ checkWriteAccess: vi.fn(() => Promise.resolve(writable)) });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await waitFor(() => expect(screen.getAllByTestId("action-rename")[0]!).toBeEnabled());
+    expect(screen.getAllByTestId("action-delete")[0]!).toBeEnabled();
+  });
+
+  it("без deps.checkWriteAccess поведение прежнее (permissive)", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    expect(deps.checkWriteAccess).toBeUndefined();
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    expect(screen.getAllByTestId("action-rename")[0]!).toBeEnabled();
+    expect(screen.getAllByTestId("action-delete")[0]!).toBeEnabled();
+  });
+
+  it("ошибка проверки прав деградирует в permissive (кнопки активны, без toast)", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      checkWriteAccess: vi.fn(() => Promise.reject(new Error("путь исчез"))),
+    });
+    const onError = vi.fn();
+    render(<DualPanelManager deps={deps} initialPath="/home" onError={onError} />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await waitFor(() => expect(deps.checkWriteAccess).toHaveBeenCalled());
+    expect(screen.getAllByTestId("action-rename")[0]!).toBeEnabled();
+    // Второстепенный запрос не должен спамить toast.
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("sticky-каталог: своя запись доступна, смешанное выделение с чужой — нет", async () => {
+    const user = userEvent.setup();
+    // a.txt — uid 1000 (свой), foreign.txt — uid 2000 (чужой).
+    const deps = makeDeps({
+      loadDir: vi.fn(() =>
+        Promise.resolve([file("a.txt"), { ...file("foreign.txt"), uid: 2000 }]),
+      ),
+      checkWriteAccess: vi.fn(() => Promise.resolve(stickyForeignDir)),
+    });
+    await renderReady(deps);
+    // Только своя запись — доступно.
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await waitFor(() => expect(screen.getAllByTestId("action-rename")[0]!).toBeEnabled());
+    // Добавляем чужую в выделение (Ctrl+клик) — вся операция блокируется.
+    await user.keyboard("{Control>}");
+    await user.click(screen.getAllByTestId("panel-row-foreign.txt")[0]!);
+    await user.keyboard("{/Control}");
+    await waitFor(() => expect(screen.getAllByTestId("action-rename")[0]!).toBeDisabled());
+    expect(screen.getAllByTestId("action-delete")[0]!).toBeDisabled();
+  });
+
+  it("F-bar: delete/trash/rename задизейблены без прав, view/copy/mkdir — нет", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({ checkWriteAccess: vi.fn(() => Promise.resolve(readOnly)) });
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      functionKeyBarActions: ["view", "copy", "mkdir", "delete", "trash", "rename"],
+    });
+    await screen.findAllByTestId("panel-row-a.txt");
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await waitFor(() => expect(screen.getByTestId("fkey-delete")).toBeDisabled());
+    expect(screen.getByTestId("fkey-trash")).toBeDisabled();
+    expect(screen.getByTestId("fkey-rename")).toBeDisabled();
+    expect(screen.getByTestId("fkey-view")).toBeEnabled();
+    expect(screen.getByTestId("fkey-copy")).toBeEnabled();
+    expect(screen.getByTestId("fkey-mkdir")).toBeEnabled();
+  });
+
+  it("F-bar гейтится по правам АКТИВНОЙ панели", async () => {
+    const user = userEvent.setup();
+    // /home read-only, /home/dir — writable.
+    const deps = makeDeps({
+      checkWriteAccess: vi.fn((_source: PanelSource, path: string) =>
+        Promise.resolve(path === "/home" ? readOnly : writable),
+      ),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      functionKeyBarActions: ["delete"],
+    });
+    await screen.findAllByTestId("panel-row-a.txt");
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await waitFor(() => expect(screen.getByTestId("fkey-delete")).toBeDisabled());
+    // Уводим правую панель в writable-каталог и делаем её активной.
+    await user.dblClick(screen.getAllByTestId("panel-row-dir")[1]!);
+    await waitFor(() =>
+      expect(deps.checkWriteAccess).toHaveBeenCalledWith({ kind: "local" }, "/home/dir"),
+    );
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[1]!);
+    await waitFor(() => expect(screen.getByTestId("fkey-delete")).toBeEnabled());
+  });
+
+  it("контекстное меню: rename/trash/delete задизейблены без прав, прочие — нет", async () => {
+    const deps = makeDeps({ checkWriteAccess: vi.fn(() => Promise.resolve(readOnly)) });
+    await renderReady(deps);
+    await waitFor(() => expect(deps.checkWriteAccess).toHaveBeenCalled());
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await screen.findByTestId("context-menu");
+    await waitFor(() => expect(screen.getByTestId("context-menu-rename")).toBeDisabled());
+    expect(screen.getByTestId("context-menu-trash")).toBeDisabled();
+    expect(screen.getByTestId("context-menu-delete")).toBeDisabled();
+    expect(screen.getByTestId("context-menu-properties")).toBeEnabled();
+    expect(screen.getByTestId("context-menu-clipCopy")).toBeEnabled();
+    // Multi-Rename Tool не гейтится (диалог открывается всегда).
+    expect(screen.getByTestId("context-menu-multiRename")).toBeEnabled();
+  });
+
+  it("контекстное меню: клик по задизейбленному «Удалить» не вызывает deletePath", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({ checkWriteAccess: vi.fn(() => Promise.resolve(readOnly)) });
+    await renderReady(deps);
+    await waitFor(() => expect(deps.checkWriteAccess).toHaveBeenCalled());
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await screen.findByTestId("context-menu");
+    await waitFor(() => expect(screen.getByTestId("context-menu-delete")).toBeDisabled());
+    await user.click(screen.getByTestId("context-menu-delete"));
+    expect(deps.deletePath).not.toHaveBeenCalled();
+  });
+
+  it("контекстное меню с правами на запись оставляет пункты активными", async () => {
+    const deps = makeDeps({ checkWriteAccess: vi.fn(() => Promise.resolve(writable)) });
+    await renderReady(deps);
+    await waitFor(() => expect(deps.checkWriteAccess).toHaveBeenCalled());
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[1]!);
+    await screen.findByTestId("context-menu");
+    expect(screen.getByTestId("context-menu-delete")).toBeEnabled();
+    expect(screen.getByTestId("context-menu-rename")).toBeEnabled();
+    expect(screen.getByTestId("context-menu-trash")).toBeEnabled();
+  });
+
+  it("проверка прав перезапрашивается при навигации панели", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({ checkWriteAccess: vi.fn(() => Promise.resolve(writable)) });
+    await renderReady(deps);
+    await waitFor(() =>
+      expect(deps.checkWriteAccess).toHaveBeenCalledWith({ kind: "local" }, "/home"),
+    );
+    await user.dblClick(screen.getAllByTestId("panel-row-dir")[0]!);
+    await waitFor(() =>
+      expect(deps.checkWriteAccess).toHaveBeenCalledWith({ kind: "local" }, "/home/dir"),
+    );
+  });
+
+  // Клавиша и кнопка — одно действие: если кнопка задизейблена по правам, то и
+  // шорткат не должен выполнять операцию (иначе UI противоречит сам себе).
+  describe("клавиатурные шорткаты гейтятся так же, как кнопки", () => {
+    it("F8 не удаляет без прав на запись", async () => {
+      const user = userEvent.setup();
+      const deps = makeDeps({ checkWriteAccess: vi.fn(() => Promise.resolve(readOnly)) });
+      await renderReady(deps);
+      await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+      await waitFor(() => expect(deps.checkWriteAccess).toHaveBeenCalled());
+      await user.keyboard("{F8}");
+      // Не дошло даже до подтверждения — операция отсечена раньше диалога.
+      expect(deps.confirm).not.toHaveBeenCalled();
+      expect(deps.deletePath).not.toHaveBeenCalled();
+    });
+
+    it("Delete не отправляет в корзину без прав на запись", async () => {
+      const user = userEvent.setup();
+      const deps = makeDeps({ checkWriteAccess: vi.fn(() => Promise.resolve(readOnly)) });
+      await renderReady(deps);
+      await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+      await waitFor(() => expect(deps.checkWriteAccess).toHaveBeenCalled());
+      await user.keyboard("{Delete}");
+      expect(deps.confirm).not.toHaveBeenCalled();
+      expect(deps.trashPath).not.toHaveBeenCalled();
+    });
+
+    it("Shift+Delete не удаляет безвозвратно без прав на запись", async () => {
+      const user = userEvent.setup();
+      const deps = makeDeps({ checkWriteAccess: vi.fn(() => Promise.resolve(readOnly)) });
+      await renderReady(deps);
+      await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+      await waitFor(() => expect(deps.checkWriteAccess).toHaveBeenCalled());
+      await user.keyboard("{Shift>}{Delete}{/Shift}");
+      expect(deps.deletePath).not.toHaveBeenCalled();
+    });
+
+    it("Shift+F6 не переименовывает без прав на запись", async () => {
+      const user = userEvent.setup();
+      const deps = makeDeps({ checkWriteAccess: vi.fn(() => Promise.resolve(readOnly)) });
+      await renderReady(deps);
+      await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+      await waitFor(() => expect(deps.checkWriteAccess).toHaveBeenCalled());
+      await user.keyboard("{Shift>}{F6}{/Shift}");
+      // Диалог переименования не открывается вовсе.
+      expect(deps.promptName).not.toHaveBeenCalled();
+      expect(deps.renamePath).not.toHaveBeenCalled();
+    });
+
+    it("F8 удаляет, когда права есть (гейт не ломает обычный путь)", async () => {
+      const user = userEvent.setup();
+      const deps = makeDeps({ checkWriteAccess: vi.fn(() => Promise.resolve(writable)) });
+      await renderReady(deps);
+      await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+      await waitFor(() => expect(deps.checkWriteAccess).toHaveBeenCalled());
+      await user.keyboard("{F8}");
+      await waitFor(() =>
+        expect(deps.deletePath).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt", false),
+      );
+    });
+
+    it("негейтящиеся шорткаты (F5/Ctrl+M) работают и без прав на запись", async () => {
+      const user = userEvent.setup();
+      const deps = makeDeps({ checkWriteAccess: vi.fn(() => Promise.resolve(readOnly)) });
+      await renderReady(deps);
+      await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+      await waitFor(() => expect(deps.checkWriteAccess).toHaveBeenCalled());
+      // Копирование не пишет в исходную директорию.
+      await user.keyboard("{F5}");
+      await waitFor(() => expect(deps.copyEntries).toHaveBeenCalled());
+      // Multi-Rename Tool осознанно вне гейтинга — диалог открывается всегда.
+      await user.keyboard("{Control>}m{/Control}");
+      expect(await screen.findByTestId("multi-rename-dialog")).toBeInTheDocument();
+    });
+
+    it("sticky-каталог: F8 по своей записи работает, по чужой — нет", async () => {
+      const user = userEvent.setup();
+      const deps = makeDeps({
+        loadDir: vi.fn(() =>
+          Promise.resolve([file("a.txt"), { ...file("foreign.txt"), uid: 2000 }]),
+        ),
+        checkWriteAccess: vi.fn(() => Promise.resolve(stickyForeignDir)),
+      });
+      await renderReady(deps);
+      // Чужая запись — операция отсечена.
+      await user.click(screen.getAllByTestId("panel-row-foreign.txt")[0]!);
+      await waitFor(() => expect(deps.checkWriteAccess).toHaveBeenCalled());
+      await user.keyboard("{F8}");
+      expect(deps.deletePath).not.toHaveBeenCalled();
+      // Своя запись в том же sticky-каталоге — удаление проходит.
+      await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+      await user.keyboard("{F8}");
+      await waitFor(() =>
+        expect(deps.deletePath).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt", false),
+      );
+    });
+
+    it("гейт применяется к правам АКТИВНОЙ панели, а не всегда левой", async () => {
+      const user = userEvent.setup();
+      // /home — read-only, /home/dir — writable.
+      const deps = makeDeps({
+        checkWriteAccess: vi.fn((_source: PanelSource, path: string) =>
+          Promise.resolve(path === "/home" ? readOnly : writable),
+        ),
+      });
+      await renderReady(deps);
+      // Уводим правую панель в writable-каталог и делаем её активной.
+      await user.dblClick(screen.getAllByTestId("panel-row-dir")[1]!);
+      await waitFor(() =>
+        expect(deps.checkWriteAccess).toHaveBeenCalledWith({ kind: "local" }, "/home/dir"),
+      );
+      await user.click(screen.getAllByTestId("panel-row-a.txt")[1]!);
+      await user.keyboard("{F8}");
+      await waitFor(() =>
+        expect(deps.deletePath).toHaveBeenCalledWith({ kind: "local" }, "/home/dir/a.txt", false),
+      );
+    });
+
+    it("без deps.checkWriteAccess шорткаты работают как раньше (permissive)", async () => {
+      const user = userEvent.setup();
+      const deps = makeDeps();
+      await renderReady(deps);
+      await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+      await user.keyboard("{F8}");
+      await waitFor(() => expect(deps.deletePath).toHaveBeenCalled());
+    });
   });
 });
 

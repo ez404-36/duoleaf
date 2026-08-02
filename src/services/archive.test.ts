@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { PanelSource } from "@/types/panel";
+import { FsError } from "@/types/fsError";
 import {
   ARCHIVE_EXTENSIONS,
   createArchive,
@@ -73,5 +74,85 @@ describe("extractArchive", () => {
       src: "/srv/a.zip",
       destDir: "/srv/out",
     });
+  });
+});
+
+describe("структурные ошибки архивации", () => {
+  it("неизвестный формат отдаёт код archiveUnknownFormat с именем", async () => {
+    invokeMock.mockRejectedValueOnce({
+      code: "archiveUnknownFormat",
+      params: { name: "bad.rar" },
+      message: "нераспознанный формат архива: bad.rar",
+    });
+
+    const error = (await createArchive(local, "/home/bad.rar", []).catch(
+      (e: unknown) => e,
+    )) as FsError;
+
+    expect(error).toBeInstanceOf(FsError);
+    expect(error.code).toBe("archiveUnknownFormat");
+    expect(error.params).toEqual({ name: "bad.rar" });
+  });
+
+  it("Zip-Slip отдаёт код archiveUnsafeEntry с путём атаки", async () => {
+    invokeMock.mockRejectedValueOnce({
+      code: "archiveUnsafeEntry",
+      params: { path: "../../etc/passwd" },
+      message: "небезопасный путь в архиве: ../../etc/passwd",
+    });
+
+    const error = (await extractArchive(local, "/home/evil.zip", "/home/out").catch(
+      (e: unknown) => e,
+    )) as FsError;
+
+    expect(error.code).toBe("archiveUnsafeEntry");
+    expect(error.params.path).toBe("../../etc/passwd");
+    // Путь атаки остаётся и в техническом тексте — он важен для разбора.
+    expect(error.message).toContain("../../etc/passwd");
+  });
+
+  it("отсутствующий источник отдаёт код archiveSourceMissing", async () => {
+    invokeMock.mockRejectedValueOnce({
+      code: "archiveSourceMissing",
+      params: { path: "/srv/gone" },
+      message: "источник не найден: /srv/gone",
+    });
+
+    const error = (await createArchive(remote, "/srv/a.zip", [
+      { name: "gone", path: "/srv/gone" },
+    ]).catch((e: unknown) => e)) as FsError;
+
+    expect(error.code).toBe("archiveSourceMissing");
+  });
+
+  // Файловые сбои архивации переиспользуют коды ФС, а не дублируют их.
+  it("сбой ввода-вывода отдаёт код ФС", async () => {
+    invokeMock.mockRejectedValueOnce({
+      code: "permissionDenied",
+      params: {},
+      message: "ошибка ввода-вывода: Отказано в доступе (os error 13)",
+    });
+
+    const error = (await extractArchive(local, "/home/a.zip", "/root").catch(
+      (e: unknown) => e,
+    )) as FsError;
+
+    expect(error.code).toBe("permissionDenied");
+  });
+
+  // Обёртка чужой библиотеки: переводить нечего, показывается её текст.
+  it("ошибка zip-библиотеки остаётся кодом other с техническим текстом", async () => {
+    invokeMock.mockRejectedValueOnce({
+      code: "other",
+      params: {},
+      message: "ошибка zip: invalid Zip archive",
+    });
+
+    const error = (await extractArchive(local, "/home/broken.zip", "/home/out").catch(
+      (e: unknown) => e,
+    )) as FsError;
+
+    expect(error.code).toBe("other");
+    expect(error.message).toContain("invalid Zip archive");
   });
 });

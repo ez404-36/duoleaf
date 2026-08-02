@@ -21,6 +21,8 @@ use flate2::Compression;
 
 pub use format::ArchiveFormat;
 
+use crate::core::fs_error::{one_param, ErrorParams, FsErrorCode, FsErrorKind};
+
 /// Ошибка операции с архивом.
 #[derive(Debug)]
 pub enum ArchiveError {
@@ -49,6 +51,33 @@ impl std::fmt::Display for ArchiveError {
 }
 
 impl std::error::Error for ArchiveError {}
+
+impl FsErrorKind for ArchiveError {
+    fn fs_error_code(&self) -> FsErrorCode {
+        match self {
+            // Файловые ошибки архивации — обычные ошибки ФС: переиспользуем
+            // коды («Нет доступа» / «Путь не найден»), а не дублируем их.
+            ArchiveError::Io(e) => FsErrorCode::from_io(e),
+            ArchiveError::UnsafeEntry(_) => FsErrorCode::ArchiveUnsafeEntry,
+            ArchiveError::UnknownFormat(_) => FsErrorCode::ArchiveUnknownFormat,
+            ArchiveError::SourceMissing(_) => FsErrorCode::ArchiveSourceMissing,
+            // Обёртка над текстом чужой библиотеки (`zip::result::ZipError`):
+            // повреждённый архив, неподдерживаемый метод сжатия и т.п. в одной
+            // строке — переводить нечего, показываем технический текст.
+            ArchiveError::Zip(_) => FsErrorCode::Other,
+        }
+    }
+
+    fn fs_error_params(&self) -> ErrorParams {
+        match self {
+            ArchiveError::UnknownFormat(name) => one_param("name", name.clone()),
+            ArchiveError::UnsafeEntry(path) | ArchiveError::SourceMissing(path) => {
+                one_param("path", path.clone())
+            }
+            ArchiveError::Io(_) | ArchiveError::Zip(_) => ErrorParams::new(),
+        }
+    }
+}
 
 impl From<io::Error> for ArchiveError {
     fn from(e: io::Error) -> Self {
@@ -464,6 +493,88 @@ mod tests {
             .to_string()
             .contains("источник"));
         let _: &dyn std::error::Error = &ArchiveError::UnsafeEntry("p".into());
+    }
+
+    #[test]
+    fn error_codes_map_per_variant() {
+        assert_eq!(
+            ArchiveError::UnsafeEntry("../etc/passwd".into()).fs_error_code(),
+            FsErrorCode::ArchiveUnsafeEntry
+        );
+        assert_eq!(
+            ArchiveError::UnknownFormat("bad.rar".into()).fs_error_code(),
+            FsErrorCode::ArchiveUnknownFormat
+        );
+        assert_eq!(
+            ArchiveError::SourceMissing("/gone".into()).fs_error_code(),
+            FsErrorCode::ArchiveSourceMissing
+        );
+        // Обёртка чужой библиотеки — переводить нечего.
+        assert_eq!(
+            ArchiveError::Zip("invalid Zip archive".into()).fs_error_code(),
+            FsErrorCode::Other
+        );
+    }
+
+    // Io переиспользует коды ФС, а не заводит архивные дубликаты.
+    #[test]
+    fn io_variant_reuses_fs_codes() {
+        assert_eq!(
+            ArchiveError::Io(io::Error::new(io::ErrorKind::PermissionDenied, "x")).fs_error_code(),
+            FsErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            ArchiveError::Io(io::Error::new(io::ErrorKind::NotFound, "x")).fs_error_code(),
+            FsErrorCode::NotFound
+        );
+        assert_eq!(
+            ArchiveError::Io(io::Error::new(io::ErrorKind::AlreadyExists, "x")).fs_error_code(),
+            FsErrorCode::AlreadyExists
+        );
+    }
+
+    #[test]
+    fn params_carry_name_or_path() {
+        assert_eq!(
+            ArchiveError::UnknownFormat("bad.rar".into())
+                .fs_error_params()
+                .get("name")
+                .map(String::as_str),
+            Some("bad.rar")
+        );
+        assert_eq!(
+            ArchiveError::SourceMissing("/srv/gone".into())
+                .fs_error_params()
+                .get("path")
+                .map(String::as_str),
+            Some("/srv/gone")
+        );
+        assert_eq!(
+            ArchiveError::UnsafeEntry("../../etc/passwd".into())
+                .fs_error_params()
+                .get("path")
+                .map(String::as_str),
+            Some("../../etc/passwd")
+        );
+        assert!(ArchiveError::Zip("z".into()).fs_error_params().is_empty());
+        assert!(ArchiveError::Io(io::Error::other("x"))
+            .fs_error_params()
+            .is_empty());
+    }
+
+    // Zip-Slip: путь атаки — главная диагностическая ценность сообщения,
+    // он обязан дойти и в params (для перевода), и в message (для лога).
+    #[test]
+    fn unsafe_entry_keeps_attack_path_everywhere() {
+        let err = crate::core::fs_error::CommandError::from_err(ArchiveError::UnsafeEntry(
+            "../../../etc/shadow".into(),
+        ));
+        assert_eq!(err.code, FsErrorCode::ArchiveUnsafeEntry);
+        assert_eq!(
+            err.params.get("path").map(String::as_str),
+            Some("../../../etc/shadow")
+        );
+        assert!(err.message.contains("../../../etc/shadow"));
     }
 
     #[test]

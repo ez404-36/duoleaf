@@ -77,6 +77,7 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
     statPath: (source, path) => fs.statPath(source, path),
     countEntries: (source, path) => fs.countEntries(source, path),
     diskUsage: (source, path) => fs.diskUsage(source, path),
+    checkWriteAccess: (source, path) => fs.checkWriteAccess(source, path),
     listDisks: () => fs.localDisks(),
     mountDisk: (device) => fs.mountDisk(device),
     unmountDisk: (device) => fs.unmountDisk(device),

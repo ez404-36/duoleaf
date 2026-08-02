@@ -1,12 +1,15 @@
 //! Tauri-команды управления SSH-инвентарём и подключением (TOFU).
 //!
 //! Тонкий слой: разрешает путь `~/.ssh/config`, делегирует в
-//! [`InventoryService`]/[`TransportManager`] и маппит ошибки в строки для
-//! frontend. Вся логика и её тесты — в `core::ssh`/`core::transport_manager`.
+//! [`InventoryService`]/[`TransportManager`] и отдаёт ошибки структурой
+//! [`CommandError`] (код + параметры подстановки + технический текст) — та же
+//! схема, что у команд `fs_*`. Вся логика и её тесты — в
+//! `core::ssh`/`core::transport_manager`.
 
 use std::time::Duration;
 
 use crate::commands::fs::{keychain_password_provider_pub, AppState};
+use crate::core::fs_error::{CommandError, FsErrorCode};
 use crate::core::ssh::{
     check_reachability, default_config_path, HostDraft, InventoryService, Reachability, SshHost,
 };
@@ -15,46 +18,66 @@ use crate::core::transport_manager::ManagerError;
 use crate::security::{KeyringStore, PasswordStore};
 
 /// Строит сервис инвентаря на пользовательском `~/.ssh/config`.
-fn service() -> Result<InventoryService, String> {
-    let path = default_config_path()
-        .ok_or_else(|| "не удалось определить домашнюю директорию".to_string())?;
+fn service() -> Result<InventoryService, CommandError> {
+    let path = default_config_path().ok_or_else(|| {
+        CommandError::new(
+            FsErrorCode::SshNoHome,
+            "не удалось определить домашнюю директорию",
+        )
+    })?;
     Ok(InventoryService::new(path))
 }
 
 /// Возвращает список SSH-хостов из `~/.ssh/config`.
+///
+/// # Errors
+/// [`CommandError`] при сбое чтения `~/.ssh/config`.
 #[tauri::command]
-pub fn ssh_list_hosts() -> Result<Vec<SshHost>, String> {
-    service()?.list_hosts().map_err(|e| e.to_string())
+pub fn ssh_list_hosts() -> Result<Vec<SshHost>, CommandError> {
+    service()?.list_hosts().map_err(CommandError::from_err)
 }
 
 /// Создаёт новый хост.
+///
+/// # Errors
+/// [`CommandError`] с кодом `sshInvalidAlias`/`sshAliasExists` или ошибкой ФС.
 #[tauri::command]
-pub fn ssh_create_host(alias: String, draft: HostDraft) -> Result<(), String> {
+pub fn ssh_create_host(alias: String, draft: HostDraft) -> Result<(), CommandError> {
     service()?
         .create_host(&alias, &draft)
-        .map_err(|e| e.to_string())
+        .map_err(CommandError::from_err)
 }
 
 /// Редактирует существующий хост.
+///
+/// # Errors
+/// [`CommandError`] с кодом `sshAliasNotFound` или ошибкой ФС.
 #[tauri::command]
-pub fn ssh_edit_host(alias: String, draft: HostDraft) -> Result<(), String> {
+pub fn ssh_edit_host(alias: String, draft: HostDraft) -> Result<(), CommandError> {
     service()?
         .edit_host(&alias, &draft)
-        .map_err(|e| e.to_string())
+        .map_err(CommandError::from_err)
 }
 
 /// Удаляет хост.
+///
+/// # Errors
+/// [`CommandError`] с кодом `sshAliasNotFound` или ошибкой ФС.
 #[tauri::command]
-pub fn ssh_delete_host(alias: String) -> Result<(), String> {
-    service()?.delete_host(&alias).map_err(|e| e.to_string())
+pub fn ssh_delete_host(alias: String) -> Result<(), CommandError> {
+    service()?.delete_host(&alias).map_err(CommandError::from_err)
 }
 
 /// Переименовывает хост.
+///
+/// # Errors
+/// [`CommandError`] с кодом `sshAliasNotFound`/`sshAliasExists`/
+/// `sshInvalidAlias` или ошибкой ФС.
 #[tauri::command]
-pub fn ssh_rename_host(old_alias: String, new_alias: String) -> Result<(), String> {
+pub fn ssh_rename_host(old_alias: String, new_alias: String) -> Result<(), CommandError> {
     service()?
         .rename_host(&old_alias, &new_alias)
-        .map_err(|e| e.to_string())
+        .map_err(CommandError::from_err)
 }
 
 /// Проверяет доступность хоста TCP-подключением на указанный порт.
@@ -99,7 +122,7 @@ pub struct ConnectResult {
 /// Подключается (или переиспользует существующую сессию) к хосту `alias`.
 ///
 /// # Errors
-/// Строка-ошибка для сбоев, отличных от отклонения host-key и провала
+/// [`CommandError`] для сбоев, отличных от отклонения host-key и провала
 /// аутентификации (хост не найден, сетевая ошибка, сбой открытия SFTP) —
 /// такие ошибки показываются как обычный toast, а не как TOFU/password-запрос.
 #[tauri::command]
@@ -107,7 +130,7 @@ pub async fn ssh_connect(
     state: tauri::State<'_, AppState>,
     alias: String,
     trust_unknown: bool,
-) -> Result<ConnectResult, String> {
+) -> Result<ConnectResult, CommandError> {
     let policy = if trust_unknown {
         trust_all_policy()
     } else {
@@ -132,7 +155,7 @@ pub async fn ssh_connect(
             host_key_decision: None,
             needs_password: true,
         }),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(CommandError::from_err(e)),
     }
 }
 
@@ -143,22 +166,27 @@ pub async fn ssh_connect(
 /// цепочки аутентификации нашёл его через `keychain_password_provider`).
 ///
 /// # Errors
-/// Строка-ошибка при сбое backend-а keychain (напр. Secret Service
+/// [`CommandError`] при сбое backend-а keychain (напр. Secret Service
 /// недоступен). Сам пароль в сообщение об ошибке не попадает (см. AGENTS.md).
+/// Код `other`: `keyring::Error` — ошибка чужой библиотеки без структурной
+/// категоризации, переводить нечего, показывается технический текст.
 #[tauri::command]
-pub fn ssh_set_password(alias: String, password: String) -> Result<(), String> {
+pub fn ssh_set_password(alias: String, password: String) -> Result<(), CommandError> {
     KeyringStore
         .set_password(&alias, &password)
-        .map_err(|e| e.to_string())
+        .map_err(|e| CommandError::other(e.to_string()))
 }
 
 /// Удаляет сохранённый пароль хоста `alias` из keychain (напр. если он устарел).
 ///
 /// # Errors
-/// Строка-ошибка при сбое backend-а keychain. Отсутствие записи — не ошибка.
+/// [`CommandError`] с кодом `other` при сбое backend-а keychain (см.
+/// [`ssh_set_password`]). Отсутствие записи — не ошибка.
 #[tauri::command]
-pub fn ssh_delete_password(alias: String) -> Result<(), String> {
-    KeyringStore.delete_password(&alias).map_err(|e| e.to_string())
+pub fn ssh_delete_password(alias: String) -> Result<(), CommandError> {
+    KeyringStore
+        .delete_password(&alias)
+        .map_err(|e| CommandError::other(e.to_string()))
 }
 
 #[cfg(test)]
@@ -167,11 +195,27 @@ mod tests {
 
     #[test]
     fn service_builds_when_home_resolvable() {
-        // В тест-окружении home обычно доступен; если нет — команда вернёт Err,
-        // что также корректно обрабатывается.
+        // В тест-окружении home обычно доступен; если нет — команда вернёт Err
+        // с кодом `sshNoHome` (переводимым), что также корректно.
         match service() {
             Ok(svc) => assert!(svc.config_path().ends_with("config")),
-            Err(msg) => assert!(msg.contains("домашнюю директорию")),
+            Err(e) => {
+                assert_eq!(e.code, FsErrorCode::SshNoHome);
+                assert!(e.message.contains("домашнюю директорию"));
+            }
+        }
+    }
+
+    #[test]
+    fn set_password_error_is_structured_and_leaks_nothing() {
+        // Ошибка keychain приходит структурой (код `other` + текст), а не
+        // голой строкой — фронт нормализует её тем же путём, что `fs_*`.
+        use crate::security::ssh_password::KEYCHAIN_TEST_LOCK;
+        let _guard = KEYCHAIN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        if let Err(e) = ssh_set_password("duoleaf-struct-err-test".into(), "s3cret".into()) {
+            assert_eq!(e.code, FsErrorCode::Other);
+            assert!(!e.message.contains("s3cret"), "пароль не попадает в текст");
         }
     }
 
@@ -231,11 +275,11 @@ mod tests {
 
         let alias = "duoleaf-cmd-test-alias-xyz";
         let set_result = ssh_set_password(alias.into(), "s3cret".into());
-        // Успех или явная строка-ошибка (без утечки самого пароля).
-        if let Err(msg) = &set_result {
-            assert!(!msg.contains("s3cret"));
+        // Успех или явная структурная ошибка (без утечки самого пароля).
+        if let Err(e) = &set_result {
+            assert!(!e.message.contains("s3cret"));
         }
         let delete_result = ssh_delete_password(alias.into());
-        let _: Result<(), String> = delete_result;
+        let _: Result<(), CommandError> = delete_result;
     }
 }
