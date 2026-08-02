@@ -1,5 +1,7 @@
 import type { JSX } from "react";
 import { useSettings } from "@/settings/useSettings";
+import type { PanelAction } from "@/lib/panelShortcuts";
+import { formatCombo } from "@/lib/keymap";
 import ArrowLeftIcon from "@/assets/icons/arrow-left.svg?react";
 import ArrowRightIcon from "@/assets/icons/arrow-right.svg?react";
 import ReloadIcon from "@/assets/icons/reload.svg?react";
@@ -10,6 +12,18 @@ import TrashIcon from "@/assets/icons/trash.svg?react";
 import SearchIcon from "@/assets/icons/search.svg?react";
 import { Tooltip } from "./Tooltip";
 import styles from "./PanelActionsBar.module.css";
+
+/**
+ * Шорткат действия из текущей раскладки (первая назначенная комбинация),
+ * отформатированный для тултипа (`Ctrl+D`), либо `undefined` если действие не
+ * привязано. Для back/forward возвращает `undefined` — у них нет шортката в
+ * `DEFAULT_KEYMAP`, но API остаётся единым для всех кнопок тулбара.
+ */
+function useShortcut(action: PanelAction): string | undefined {
+  const { keymap } = useSettings();
+  const combos = keymap[action];
+  return combos.length > 0 ? formatCombo(combos[0]!) : undefined;
+}
 
 /** Действия тулбара панели (уже привязаны к своей стороне в менеджере). */
 export interface PanelActions {
@@ -49,6 +63,39 @@ export interface PanelActions {
 
 export interface PanelActionsBarProps {
   readonly actions: PanelActions;
+}
+
+/** Доп. пропы для тулбар-кнопки с action. */
+interface ActionButtonProps {
+  readonly action: PanelAction;
+  readonly labelKey: Parameters<ReturnType<typeof useSettings>["t"]>[0];
+  readonly testId: string;
+  readonly disabled: boolean;
+  readonly onClick: () => void;
+  readonly icon: JSX.Element;
+}
+
+/** Тулбар-кнопка с тултипом + бейджем шортката действия (из настроек). */
+function ActionButton({ action, labelKey, testId, disabled, onClick, icon }: ActionButtonProps): JSX.Element {
+  const { t } = useSettings();
+  const shortcut = useShortcut(action);
+  return (
+    <Tooltip label={t(labelKey)} {...(shortcut !== undefined ? { shortcut } : {})}>
+      <button
+        type="button"
+        className={styles.button}
+        aria-label={t(labelKey)}
+        data-testid={testId}
+        disabled={disabled}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClick();
+        }}
+      >
+        {icon}
+      </button>
+    </Tooltip>
+  );
 }
 
 /**
@@ -112,93 +159,54 @@ export function PanelActionsBar({ actions }: PanelActionsBarProps): JSX.Element 
           <ArrowRightIcon aria-hidden="true" />
         </button>
       </Tooltip>
-      <Tooltip label={t("actions.reload")}>
-        <button
-          type="button"
-          className={styles.button}
-          aria-label={t("actions.reload")}
-          data-testid="action-reload"
-          onClick={(e) => {
-            e.stopPropagation();
-            onReload();
-          }}
-        >
-          <ReloadIcon aria-hidden="true" />
-        </button>
-      </Tooltip>
-      <Tooltip label={t("actions.mkdir")}>
-        <button
-          type="button"
-          className={styles.button}
-          aria-label={t("actions.mkdir")}
-          data-testid="action-mkdir"
-          onClick={(e) => {
-            e.stopPropagation();
-            onMkdir();
-          }}
-        >
-          <NewFolderIcon aria-hidden="true" />
-        </button>
-      </Tooltip>
-      <Tooltip label={t("actions.search")}>
-        <button
-          type="button"
-          className={styles.button}
-          aria-label={t("actions.search")}
-          data-testid="action-search"
-          onClick={(e) => {
-            e.stopPropagation();
-            onSearch();
-          }}
-        >
-          <SearchIcon aria-hidden="true" />
-        </button>
-      </Tooltip>
-      <Tooltip label={t("actions.copy")}>
-        <button
-          type="button"
-          className={styles.button}
-          aria-label={t("actions.copy")}
-          data-testid="action-copy"
-          disabled={!hasTarget}
-          onClick={(e) => {
-            e.stopPropagation();
-            onCopy();
-          }}
-        >
-          <CopyIcon aria-hidden="true" />
-        </button>
-      </Tooltip>
-      <Tooltip label={t("actions.rename")}>
-        <button
-          type="button"
-          className={styles.button}
-          aria-label={t("actions.rename")}
-          data-testid="action-rename"
-          disabled={!hasTarget || !canModify}
-          onClick={(e) => {
-            e.stopPropagation();
-            onRename();
-          }}
-        >
-          <RenameIcon aria-hidden="true" />
-        </button>
-      </Tooltip>
-      <Tooltip label={t("actions.delete")}>
-        <button
-          type="button"
-          className={styles.button}
-          aria-label={t("actions.delete")}
-          data-testid="action-delete"
-          disabled={!hasTarget || !canModify}
-          onClick={(e) => {
-            e.stopPropagation();
-            onDelete();
-          }}
-        >
-          <TrashIcon aria-hidden="true" />
-        </button>
-      </Tooltip>
+      <ActionButton
+        action="refresh"
+        labelKey="actions.reload"
+        testId="action-reload"
+        disabled={false}
+        onClick={onReload}
+        icon={<ReloadIcon aria-hidden="true" />}
+      />
+      <ActionButton
+        action="mkdir"
+        labelKey="actions.mkdir"
+        testId="action-mkdir"
+        disabled={false}
+        onClick={onMkdir}
+        icon={<NewFolderIcon aria-hidden="true" />}
+      />
+      <ActionButton
+        action="search"
+        labelKey="actions.search"
+        testId="action-search"
+        disabled={false}
+        onClick={onSearch}
+        icon={<SearchIcon aria-hidden="true" />}
+      />
+      <ActionButton
+        action="copy"
+        labelKey="actions.copy"
+        testId="action-copy"
+        disabled={!hasTarget}
+        onClick={onCopy}
+        icon={<CopyIcon aria-hidden="true" />}
+      />
+      <ActionButton
+        action="rename"
+        labelKey="actions.rename"
+        testId="action-rename"
+        disabled={!hasTarget || !canModify}
+        onClick={onRename}
+        icon={<RenameIcon aria-hidden="true" />}
+      />
+      <ActionButton
+        action="delete"
+        labelKey="actions.delete"
+        testId="action-delete"
+        disabled={!hasTarget || !canModify}
+        onClick={onDelete}
+        icon={<TrashIcon aria-hidden="true" />}
+      />
     </div>
   );
 }

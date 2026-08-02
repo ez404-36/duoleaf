@@ -90,4 +90,30 @@ describe("Tooltip", () => {
       expect(wrapper.getAttribute("aria-describedby")).toBe(tooltip.id);
     });
   });
+
+  it("показывает шорткат строкой ниже описания", async () => {
+    const user = userEvent.setup();
+    render(
+      <Tooltip label="Открыть" shortcut="Ctrl+D">
+        <button type="button">Кнопка</button>
+      </Tooltip>,
+    );
+    await user.hover(screen.getByRole("button"));
+    await waitFor(() => expect(screen.getByTestId("tooltip")).toBeInTheDocument());
+    const tooltip = screen.getByTestId("tooltip");
+    expect(tooltip).toHaveTextContent("Открыть");
+    expect(tooltip).toHaveTextContent("Ctrl+D");
+  });
+
+  it("без shortcut не рендерит блок шортката", async () => {
+    const user = userEvent.setup();
+    render(
+      <Tooltip label="Описание">
+        <button type="button">Кнопка</button>
+      </Tooltip>,
+    );
+    await user.hover(screen.getByRole("button"));
+    await waitFor(() => expect(screen.getByTestId("tooltip")).toBeInTheDocument());
+    expect(screen.queryByText("Ctrl+D")).not.toBeInTheDocument();
+  });
 });
