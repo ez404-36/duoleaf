@@ -1,6 +1,7 @@
 import type { JSX } from "react";
 import { useCallback, useEffect, useState } from "react";
 import type { KeyCombo } from "@/lib/keymap";
+import { keyFromEvent } from "@/lib/keymap";
 
 /** Голые модификаторы — их `KeyboardEvent.key` не образует комбинацию. */
 const BARE_MODIFIERS = new Set(["Control", "Alt", "Shift", "Meta"]);
@@ -61,7 +62,11 @@ export function ShortcutCapture({
         return;
       }
       onCapture({
-        key: e.key,
+        // Храним layout-independent ключ (Latin), чтобы назначенный шорткат
+        // срабатывал на любой раскладке (Ctrl+D → "d", а не "в" на русской).
+        // `keyFromEvent` выводит букву из `e.code` (`KeyD`→`d`), а для
+        // спецклавиш (F5, Enter) берёт `e.key`.
+        key: keyFromEvent(e.key, e.code),
         alt: e.altKey,
         shift: e.shiftKey,
         // metaKey (Win/Super/Cmd) намеренно НЕ учитывается — см. JSDoc выше.

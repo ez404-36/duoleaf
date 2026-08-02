@@ -44,6 +44,52 @@ export function normalizeComboKey(key: string): string {
 }
 
 /**
+ * Переводит layout-independent `KeyboardEvent.code` в Latin-букву/цифру для
+ * матчинга буквенных шорткатов: `KeyA`→`a`, `Digit1`→`1`. Для прочих code
+ * (`F5`, `Enter`, `Backspace`, `ArrowLeft`…) возвращает `null` — они не имеют
+ * разницы между раскладками (`event.key` для них стабилен).
+ *
+ * Решает баг: на русской раскладке `event.key` для `Ctrl+D` — кириллическое
+ * `"в"`, а keymap хранит `"d"`. Матчинг по `code` (`KeyD`) инвариантен к
+ * раскладке. См. {@link keyFromEvent}.
+ */
+export function codeToKey(code: string): string | null {
+  // KeyA..KeyZ → a..z
+  if (code.length === 4 && code.startsWith("Key")) {
+    const letter = code[3];
+    if (letter !== undefined && letter >= "A" && letter <= "Z") {
+      return letter.toLowerCase();
+    }
+  }
+  // Digit0..Digit9 → 0..9
+  if (code.length === 6 && code.startsWith("Digit")) {
+    const digit = code[5];
+    if (digit !== undefined && digit >= "0" && digit <= "9") {
+      return digit;
+    }
+  }
+  return null;
+}
+
+/**
+ * Эффективный ключ клавиши для матчинга шорткатов, инвариантный к раскладке.
+ * Если `code` даёт буквенную/цифровую клавишу (через {@link codeToKey}),
+ * используется она (Latin); иначе — нормализованный `key`. Вызывается на
+ * границе события (`actionForEvent`, `ShortcutCapture`) — не в чистом
+ * сравнении (`comboMatches`), которое работает уже с нормализованными
+ * строками.
+ */
+export function keyFromEvent(key: string, code: string | undefined): string {
+  if (code !== undefined) {
+    const physical = codeToKey(code);
+    if (physical !== null) {
+      return physical;
+    }
+  }
+  return normalizeComboKey(key);
+}
+
+/**
  * Дефолтная раскладка — точный эквивалент прежнего свитча `actionForEvent`:
  * F3 view, F5 copy, F6 move, Shift+F6 rename, F7 mkdir, F8 delete, Delete trash,
  * Shift+Delete delete, Backspace up, F2 refresh, Alt+Enter properties,

@@ -115,6 +115,19 @@ describe("actionForEvent", () => {
     expect(act("a", false, false, true)).toBe("selectAll");
   });
 
+  it("буквенные шорткаты матчятся по event.code (инвариантно к раскладке)", () => {
+    // На русской раскладке event.key="в" для D, но code="KeyD" → "d".
+    expect(actionForEvent(DEFAULT_KEYMAP, "в", false, false, true, "KeyD")).toBe("hotlist");
+    // Ctrl+A на русской — key="ф", code="KeyA" → "a".
+    expect(actionForEvent(DEFAULT_KEYMAP, "ф", false, false, true, "KeyA")).toBe("selectAll");
+    // Ctrl+F на русской — key="а", code="KeyF" → "f".
+    expect(actionForEvent(DEFAULT_KEYMAP, "а", false, false, true, "KeyF")).toBe("filter");
+    // Без code — прежнее поведение (по key): "в" не матчит "d".
+    expect(actionForEvent(DEFAULT_KEYMAP, "в", false, false, true)).toBeNull();
+    // Спецклавиши: code не меняет матчинг (F5 стабилен в любой раскладке).
+    expect(actionForEvent(DEFAULT_KEYMAP, "F5", false, false, false, "F5")).toBe("copy");
+  });
+
   it("Alt+F7 → search, F7 без Alt → mkdir", () => {
     expect(act("F7", true)).toBe("search");
     expect(act("F7", false)).toBe("mkdir");

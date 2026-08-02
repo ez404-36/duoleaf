@@ -6,7 +6,7 @@
  */
 import type { MessageKey } from "@/i18n";
 import type { KeyCombo, Keymap } from "./keymap";
-import { comboMatches } from "./keymap";
+import { comboMatches, keyFromEvent } from "./keymap";
 
 /**
  * Полный перечень действий панели. Порядок стабилен и задаёт приоритет обхода
@@ -93,6 +93,13 @@ export const ACTION_LABEL_KEY: Record<PanelAction, MessageKey> = {
  * Alt+F5 archive, Alt+F9 extract, Ctrl+A selectAll, Ctrl+F filter, Ctrl+T newTab,
  * Ctrl+W closeTab, Ctrl+Tab nextTab, Ctrl+M multiRename, Ctrl+C/X/V буфер обмена,
  * Ctrl+D hotlist.
+ *
+ * Буквенные шорткаты (Ctrl+D и т.п.) матчятся по `event.code` (через
+ * {@link keyFromEvent}), а не `event.key`: на русской раскладке `event.key`
+ * для D — `"в"`, а `code` — всегда `"KeyD"`. Это делает раскладку-зависимые
+ * шорткаты инвариантными к текущей раскладке клавиатуры. Необязательный
+ * `code` передаётся из обработчика события; при его отсутствии работает
+ * прежнее поведение (по `key`).
  */
 export function actionForEvent(
   keymap: Keymap,
@@ -100,10 +107,12 @@ export function actionForEvent(
   altKey: boolean,
   shiftKey = false,
   ctrlKey = false,
+  code?: string,
 ): PanelAction | null {
+  const effectiveKey = keyFromEvent(key, code);
   for (const action of PANEL_ACTIONS) {
     const combos: readonly KeyCombo[] = keymap[action];
-    if (combos.some((c) => comboMatches(c, key, altKey, shiftKey, ctrlKey))) {
+    if (combos.some((c) => comboMatches(c, effectiveKey, altKey, shiftKey, ctrlKey))) {
       return action;
     }
   }

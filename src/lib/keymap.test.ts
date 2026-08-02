@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_KEYMAP,
+  codeToKey,
   comboEquals,
   comboMatches,
   findComboConflict,
   formatCombo,
+  keyFromEvent,
   normalizeComboKey,
   parseKeymap,
 } from "./keymap";
@@ -192,5 +194,57 @@ describe("parseKeymap", () => {
       view: [{ key: "e", alt: false, shift: false, ctrl: true }],
     };
     expect(parseKeymap(JSON.parse(JSON.stringify(custom)))).toEqual(custom);
+  });
+});
+
+describe("codeToKey", () => {
+  it("переводит KeyA..KeyZ → a..z", () => {
+    expect(codeToKey("KeyA")).toBe("a");
+    expect(codeToKey("KeyD")).toBe("d");
+    expect(codeToKey("KeyZ")).toBe("z");
+  });
+
+  it("переводит Digit0..Digit9 → 0..9", () => {
+    expect(codeToKey("Digit0")).toBe("0");
+    expect(codeToKey("Digit5")).toBe("5");
+    expect(codeToKey("Digit9")).toBe("9");
+  });
+
+  it("возвращает null для спецклавиш (F5, Enter, Backspace)", () => {
+    expect(codeToKey("F5")).toBeNull();
+    expect(codeToKey("Enter")).toBeNull();
+    expect(codeToKey("Backspace")).toBeNull();
+    expect(codeToKey("ArrowLeft")).toBeNull();
+  });
+
+  it("возвращает null для произвольных строк", () => {
+    expect(codeToKey("")).toBeNull();
+    expect(codeToKey("garbage")).toBeNull();
+  });
+});
+
+describe("keyFromEvent", () => {
+  it("берёт букву из code (инвариантно к раскладке)", () => {
+    // На русской раскладке event.key = "в", но code = "KeyD" → "d".
+    expect(keyFromEvent("в", "KeyD")).toBe("d");
+  });
+
+  it("берёт цифру из code", () => {
+    expect(keyFromEvent("1", "Digit1")).toBe("1");
+  });
+
+  it("для спецклавиш — берёт key (code не маппится)", () => {
+    expect(keyFromEvent("F5", "F5")).toBe("F5");
+    expect(keyFromEvent("Enter", "Enter")).toBe("Enter");
+    expect(keyFromEvent("Backspace", "Backspace")).toBe("Backspace");
+  });
+
+  it("без code — нормализует key (регистронезависимо)", () => {
+    expect(keyFromEvent("A", undefined)).toBe("a");
+    expect(keyFromEvent("D", undefined)).toBe("d");
+  });
+
+  it("большие буквы key без code нормализуются", () => {
+    expect(keyFromEvent("X", undefined)).toBe("x");
   });
 });
