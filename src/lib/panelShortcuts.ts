@@ -39,6 +39,7 @@ export const PANEL_ACTIONS = [
   "clipCopy",
   "clipCut",
   "clipPaste",
+  "hotlist",
 ] as const;
 
 /** Действие панели по шорткату. */
@@ -75,6 +76,7 @@ export const ACTION_LABEL_KEY: Record<PanelAction, MessageKey> = {
   clipCopy: "settings.shortcuts.action.clipCopy",
   clipCut: "settings.shortcuts.action.clipCut",
   clipPaste: "settings.shortcuts.action.clipPaste",
+  hotlist: "settings.shortcuts.action.hotlist",
 };
 
 /**
@@ -89,7 +91,8 @@ export const ACTION_LABEL_KEY: Record<PanelAction, MessageKey> = {
  * F3 view, F5 copy, F6 move, Shift+F6 rename, F7 mkdir, F8/Shift+Delete delete,
  * Delete trash, Backspace up, F2 refresh, Alt+Enter properties, Alt+F7 search,
  * Alt+F5 archive, Alt+F9 extract, Ctrl+A selectAll, Ctrl+F filter, Ctrl+T newTab,
- * Ctrl+W closeTab, Ctrl+Tab nextTab, Ctrl+M multiRename, Ctrl+C/X/V буфер обмена.
+ * Ctrl+W closeTab, Ctrl+Tab nextTab, Ctrl+M multiRename, Ctrl+C/X/V буфер обмена,
+ * Ctrl+D hotlist.
  */
 export function actionForEvent(
   keymap: Keymap,

@@ -6,7 +6,11 @@ import { cleanup } from "@testing-library/react";
 // команды возвращают безопасные пустые значения; тесты переопределяют по месту.
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn((cmd: string) =>
-    Promise.resolve(cmd === "ssh_list_hosts" || cmd === "bookmarks_list" ? [] : undefined),
+    Promise.resolve(
+      cmd === "ssh_list_hosts" || cmd === "bookmarks_list" || cmd === "history_list"
+        ? []
+        : undefined,
+    ),
   ),
 }));
 

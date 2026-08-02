@@ -180,15 +180,27 @@ export function usePanel(
    * переключения (иначе SFTP-листинг локального `/home/<user>` на сервере,
    * где такого пути нет, падает с «No such file»).
    */
-   resolveInitialPath?: (source: PanelSource) => Promise<string>,
-   /**
-    * Настройки отображения записей, применяемые к {@link sortedEntries}:
-    * показ скрытых файлов (по умолчанию выключен) и группировка папок выше
-    * файлов (по умолчанию включена). Обычно приходят из `useSettings()` —
-    * вынесены аргументом (а не читаются хуком напрямую), чтобы `usePanel`
-    * оставался тестируемым без `SettingsProvider`.
-    */
-   options?: { readonly showHidden?: boolean; readonly foldersFirst?: boolean },
+    resolveInitialPath?: (source: PanelSource) => Promise<string>,
+    /**
+     * Настройки отображения записей, применяемые к {@link sortedEntries}:
+     * показ скрытых файлов (по умолчанию выключен) и группировка папок выше
+     * файлов (по умолчанию включена). Обычно приходят из `useSettings()` —
+     * вынесены аргументом (а не читаются хуком напрямую), чтобы `usePanel`
+     * оставался тестируемым без `SettingsProvider`.
+     */
+    options?: { readonly showHidden?: boolean; readonly foldersFirst?: boolean },
+    /**
+     * Колбэк явной навигации (для истории посещённых путей, Directory Hotlist).
+     * Вызывается с `(source, path)` только на успешный коммит **явной**
+     * навигации (`navigateTo`/`navigateInto`/`navigateUp`/`navigateFresh`/
+     * `navigateBack`/`navigateForward`) — не на стартовую загрузку при смене
+     * источника панели (иначе лента забивалась бы технической стартовой
+     * директорией при каждом переключении хоста) и не на неудачную загрузку
+     * (ошибочный путь не должен попадать в историю). `usePanel` не знает про
+     * Tauri/хранилище истории напрямую — вызывающий (`DualPanelManager`)
+     * передаёт замыкание на `pushHistory`.
+     */
+    onNavigate?: (source: PanelSource, path: string) => void,
 ): PanelController {
   const showHidden = options?.showHidden ?? false;
   const foldersFirst = options?.foldersFirst ?? true;
@@ -225,8 +237,12 @@ export function usePanel(
     pathRef.current = path;
   }, [path]);
 
+  // Возвращает `true` при успешной загрузке — вызывающие явной навигации
+  // (navigateExplicit/navigateFresh/navigateBack/navigateForward) используют
+  // это, чтобы репортить onNavigate только на реально успешный переход, а не
+  // на ошибочный путь.
   const loadPath = useCallback(
-    async (target: string) => {
+    async (target: string): Promise<boolean> => {
       setLoading(true);
       setError(null);
       try {
@@ -235,9 +251,11 @@ export function usePanel(
         setPath(target);
         setSelected(new Set());
         anchorRef.current = null;
+        return true;
       } catch (e) {
         setError(toFsError(e));
         setEntries([]);
+        return false;
       } finally {
         setLoading(false);
       }
@@ -289,7 +307,9 @@ export function usePanel(
   }, [source]);
   /* eslint-enable react-hooks/exhaustive-deps, react-hooks/set-state-in-effect */
 
-  const reload = useCallback(() => loadPath(path), [loadPath, path]);
+  const reload = useCallback(async (): Promise<void> => {
+    await loadPath(path);
+  }, [loadPath, path]);
 
   /** Явная навигация (не назад/вперёд): пушит текущий путь в историю назад. */
   const navigateExplicit = useCallback(
@@ -304,9 +324,12 @@ export function usePanel(
       // на границе смены директории (навигация), а не в общем loadPath,
       // чтобы reload (F2) сохранял активный фильтр.
       setFilterState("");
-      await loadPath(target);
+      const ok = await loadPath(target);
+      if (ok) {
+        onNavigate?.(source, target);
+      }
     },
-    [loadPath],
+    [loadPath, onNavigate, source],
   );
 
   const navigateInto = useCallback(
@@ -337,9 +360,12 @@ export function usePanel(
       setBackStack([]);
       setForwardStack([]);
       setFilterState("");
-      await loadPath(target);
+      const ok = await loadPath(target);
+      if (ok) {
+        onNavigate?.(source, target);
+      }
     },
-    [loadPath],
+    [loadPath, onNavigate, source],
   );
 
   const navigateBack = useCallback(async () => {
@@ -350,8 +376,11 @@ export function usePanel(
     setBackStack((cur) => cur.slice(0, -1));
     setForwardStack((cur) => [...cur, pathRef.current]);
     setFilterState(""); // смена директории — сброс фильтра
-    await loadPath(prev);
-  }, [backStack, loadPath]);
+    const ok = await loadPath(prev);
+    if (ok) {
+      onNavigate?.(source, prev);
+    }
+  }, [backStack, loadPath, onNavigate, source]);
 
   const navigateForward = useCallback(async () => {
     const next = forwardStack.at(-1);
@@ -361,8 +390,11 @@ export function usePanel(
     setForwardStack((cur) => cur.slice(0, -1));
     setBackStack((cur) => [...cur, pathRef.current]);
     setFilterState(""); // смена директории — сброс фильтра
-    await loadPath(next);
-  }, [forwardStack, loadPath]);
+    const ok = await loadPath(next);
+    if (ok) {
+      onNavigate?.(source, next);
+    }
+  }, [forwardStack, loadPath, onNavigate, source]);
 
   const setSort = useCallback((key: SortKey) => {
     setSortState((cur) => toggleSort(cur, key));

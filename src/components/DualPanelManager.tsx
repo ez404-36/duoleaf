@@ -30,6 +30,10 @@ import type { ArchiveSource } from "@/services/archive";
 import type { DirWriteCheck, DiskUsage, MountPoint } from "@/services/fs";
 import type { ConnectResult } from "@/services/sshInventory";
 import type { HostKeyDecision } from "@/types/hostKey";
+import type { Bookmark, BookmarkTarget } from "@/types/bookmarks";
+import { findBookmarkForTarget, sourceOfTarget, targetOf } from "@/types/bookmarks";
+import * as historyService from "@/services/history";
+import * as bookmarksService from "@/services/bookmarks";
 import { FilePanel } from "./FilePanel";
 import { FileViewer } from "./FileViewer";
 import { FileEditor } from "./FileEditor";
@@ -50,6 +54,7 @@ import { HostSelector } from "./HostSelector";
 import { DiskSelector } from "./DiskSelector";
 import { ViewModeToolbar } from "./ViewModeToolbar";
 import { StatusBar } from "./StatusBar";
+import { HotlistDialog } from "./HotlistDialog";
 import { computePanelStats } from "@/lib/panelStats";
 import type { PanelActions } from "./PanelActionsBar";
 import type { ContextMenuItem } from "./ContextMenu";
@@ -318,19 +323,39 @@ export function DualPanelManager({
     () => ({ showHidden, foldersFirst }),
     [showHidden, foldersFirst],
   );
-  const left = usePanel(leftSource, initialPath, deps.loadDir, resolveLeftPath, panelDisplayOptions);
+  // Best-effort запись истории посещений (Directory Hotlist, Ctrl+D) — не
+  // блокирует и не роняет навигацию при сбое (напр. недоступен config_dir).
+  // `usePanel` вызывает это только на успешный коммит ЯВНОЙ навигации (не на
+  // стартовую загрузку при смене источника), см. `usePanel.onNavigate`.
+  const recordHistory = useCallback((source: PanelSource, path: string): void => {
+    void historyService.pushHistory(targetOf(source, path)).catch(() => {
+      // Сбой записи истории — не критично для навигации, молча игнорируем
+      // (как и остальные фоновые best-effort операции проекта).
+    });
+  }, []);
+
+  const left = usePanel(
+    leftSource,
+    initialPath,
+    deps.loadDir,
+    resolveLeftPath,
+    panelDisplayOptions,
+    recordHistory,
+  );
   const right = usePanel(
     rightSource,
     initialPath,
     deps.loadDir,
     resolveRightPath,
     panelDisplayOptions,
+    recordHistory,
   );
   const [activeId, setActiveId] = useState<PanelId>("left");
   const [viewer, setViewer] = useState<ViewerState | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [propsState, setPropsState] = useState<PropsState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [hotlistOpen, setHotlistOpen] = useState(false);
   const [archiveMode, setArchiveMode] = useState<ArchiveMode | null>(null);
   // Записи для группового переименования (Multi-Rename Tool). Диалог хранит
   // ссылку на панель, к которой относятся записи (не обязательно активная —
@@ -345,20 +370,27 @@ export function DualPanelManager({
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const [pendingEditorClose, setPendingEditorClose] = useState<PendingEditorClose | null>(null);
   // Ожидающий подтверждения TOFU-запрос (host-key unknown/changed) для смены
-  // источника панели `pendingSide` на `alias`.
+  // источника панели `pendingSide` на `alias`. `path` — если задан, переход
+  // после успешного подключения идёт не на home, а на конкретный путь
+  // (открытие remote-цели из Hotlist/закладок, отличной от текущего источника
+  // активной панели — см. `openBookmarkTarget`); `undefined` — обычный флоу
+  // HostSelector (переход на домашнюю директорию remote-пользователя).
   const [pendingHostKey, setPendingHostKey] = useState<{
     readonly side: PanelId;
     readonly alias: string;
     readonly decision: HostKeyDecision;
+    readonly path?: string;
   } | null>(null);
   // Ожидающий ввода пароля запрос (agent/ключ не сработали) для смены
   // источника панели `side` на `alias`. `busy`/`error` — состояние текущей
   // попытки подключения с введённым паролем (см. submitPendingPassword).
+  // `path` — см. документацию `pendingHostKey`.
   const [pendingPassword, setPendingPassword] = useState<{
     readonly side: PanelId;
     readonly alias: string;
     readonly busy: boolean;
     readonly error: string | null;
+    readonly path?: string;
   } | null>(null);
   // Внутренний файловый буфер обмена (Ctrl+C/X/V). `null` — буфер пуст.
   const [clipboard, setClipboard] = useState<Clipboard | null>(null);
@@ -517,6 +549,68 @@ export function DualPanelManager({
     [notifyProp, onError],
   );
 
+  // Закладки — для пунктов контекстного меню записи «Добавить/Удалить из
+  // закладок» (ПКМ по директории). Загружаются лениво при первом монтировании
+  // и кэшируются локально; каждая мутация (add/remove) обновляет и backend, и
+  // этот кэш, чтобы следующий ПКМ по той же записи сразу увидел актуальное
+  // состояние без повторного round-trip к backend. `HotlistDialog` читает
+  // закладки отдельно (свой независимый список) — здесь нужен только текущий
+  // снимок для решения «показать add или remove».
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    bookmarksService
+      .listBookmarks()
+      .then((list) => {
+        if (!cancelled) {
+          setBookmarks(list);
+        }
+      })
+      .catch(() => {
+        // Недоступность списка закладок не должна ронять панель — пункт
+        // меню деградирует к «Добавить» (найдётся undefined), как если бы
+        // закладок не было вовсе.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Переключает закладку для `target`: добавляет, если её ещё нет, иначе
+  // удаляет существующую. Ошибка репортится через onError (как остальные
+  // операции), успех/дубликат — через notify (toast, не error).
+  const toggleBookmark = useCallback(
+    async (target: BookmarkTarget): Promise<void> => {
+      const existing = findBookmarkForTarget(bookmarks, target);
+      try {
+        if (existing !== undefined) {
+          await bookmarksService.removeBookmark(existing.id);
+          setBookmarks((cur) => cur.filter((b) => b.id !== existing.id));
+          notify(t("bookmarks.remove", { name: existing.name }), "success");
+          return;
+        }
+        const list = await bookmarksService.listBookmarks();
+        const id = await bookmarksService.addBookmark(target);
+        // Backend идемпотентен: add для уже сохранённой цели возвращает id
+        // существующей записи вместо дубликата (см. BookmarksBar). Совпадение
+        // с id из списка, снятого непосредственно перед add — сигнал того,
+        // что закладка добавилась кем-то параллельно (напр. другой панелью)
+        // между рендером меню и кликом — редко, но не должно тихо молчать.
+        const existingConcurrent = list.find((b) => b.id === id);
+        if (existingConcurrent !== undefined) {
+          notify(t("bookmarks.addDuplicate", { name: existingConcurrent.name }), "info");
+          setBookmarks(list);
+          return;
+        }
+        setBookmarks(await bookmarksService.listBookmarks());
+        notify(t("bookmarks.add"), "success");
+      } catch (e) {
+        reportError(e);
+      }
+    },
+    [bookmarks, notify, t, reportError],
+  );
+
   // Ошибка монтирования диска через DiskSelector (отклонённая авторизация,
   // устройство исчезло, демон UDisks2 недоступен) — ожидаемый сбой, не крах:
   // показываем toast-предупреждением (см. AGENTS.md), не error-репортом.
@@ -662,59 +756,89 @@ export function DualPanelManager({
     [panelOf, tabsOf],
   );
 
-  // Смена источника панели `side` через HostSelector. Local — переключаем
-  // немедленно (не требует подключения). Remote — двухфазный TOFU-флоу:
-  // если deps.connect не предоставлен (DI-тест), переключаем сразу без
-  // подключения; иначе сначала пробуем с trustUnknown=false — если host-key
-  // требует подтверждения, показываем HostKeyPrompt; если аутентификация не
-  // удалась (agent/ключ не сработали), показываем PasswordPrompt — прежде чем
-  // менять источник панели.
-  const changeSource = useCallback(
-    async (side: PanelId, source: PanelSource) => {
-      if (source.kind === "local" || deps.connect === undefined) {
+  // Применяет успешную смену источника панели `side` на `source`: если задан
+  // `path`, использует changeSourceToPathFor (переход на конкретный путь после
+  // перезагрузки листинга — открытие remote-цели из Hotlist/закладок с ДРУГИМ
+  // источником, см. `openBookmarkTarget`); иначе — обычный `setSourceOf`
+  // (переход на home, как в HostSelector).
+  const applySourceChange = useCallback(
+    (side: PanelId, source: PanelSource, path?: string): void => {
+      if (path !== undefined) {
+        changeSourceToPathFor(side)(source, path);
+      } else {
         setSourceOf(side, source);
+      }
+    },
+    [changeSourceToPathFor, setSourceOf],
+  );
+
+  // Смена источника панели `side` через HostSelector (или Hotlist/закладки —
+  // см. `openBookmarkTarget`). Local — переключаем немедленно (не требует
+  // подключения). Remote — двухфазный TOFU-флоу: если deps.connect не
+  // предоставлен (DI-тест), переключаем сразу без подключения; иначе сначала
+  // пробуем с trustUnknown=false — если host-key требует подтверждения,
+  // показываем HostKeyPrompt; если аутентификация не удалась (agent/ключ не
+  // сработали), показываем PasswordPrompt — прежде чем менять источник
+  // панели. `path` (опционально) — целевой путь после смены источника (для
+  // HostSelector не используется, только для Hotlist/закладок).
+  const changeSource = useCallback(
+    async (side: PanelId, source: PanelSource, path?: string) => {
+      if (source.kind === "local" || deps.connect === undefined) {
+        applySourceChange(side, source, path);
         return;
       }
       try {
         const result = await deps.connect(source.alias, false);
         if (result.connected) {
-          setSourceOf(side, source);
+          applySourceChange(side, source, path);
           return;
         }
         if (result.hostKeyDecision !== null) {
-          setPendingHostKey({ side, alias: source.alias, decision: result.hostKeyDecision });
+          setPendingHostKey({
+            side,
+            alias: source.alias,
+            decision: result.hostKeyDecision,
+            ...(path !== undefined ? { path } : {}),
+          });
         } else if (result.needsPassword) {
-          setPendingPassword({ side, alias: source.alias, busy: false, error: null });
+          setPendingPassword({
+            side,
+            alias: source.alias,
+            busy: false,
+            error: null,
+            ...(path !== undefined ? { path } : {}),
+          });
         }
       } catch (e) {
         reportError(e);
       }
     },
-    [deps, setSourceOf, reportError],
+    [deps, applySourceChange, reportError],
   );
 
   // Пользователь подтвердил TOFU-запрос (unknown/changed) — повторяем
   // подключение с trustUnknown=true (принимает и сохраняет ключ в
-  // known_hosts). При успехе переключаем источник панели; если host-key
-  // принят, но аутентификация не удалась — показываем PasswordPrompt.
+  // known_hosts). При успехе переключаем источник панели (на `path`, если
+  // задан); если host-key принят, но аутентификация не удалась — показываем
+  // PasswordPrompt.
   const confirmPendingHostKey = useCallback(async () => {
     if (pendingHostKey === null || deps.connect === undefined) {
       setPendingHostKey(null);
       return;
     }
-    const { side, alias } = pendingHostKey;
+    const { side, alias, path } = pendingHostKey;
     setPendingHostKey(null);
     try {
       const result = await deps.connect(alias, true);
       if (result.connected) {
-        setSourceOf(side, { kind: "remote", alias });
+        applySourceChange(side, { kind: "remote", alias }, path);
       } else if (result.needsPassword) {
-        setPendingPassword({ side, alias, busy: false, error: null });
+        setPendingPassword({ side, alias, busy: false, error: null, ...(path !== undefined ? { path } : {}) });
       }
     } catch (e) {
       reportError(e);
     }
-  }, [pendingHostKey, deps, setSourceOf, reportError]);
+  }, [pendingHostKey, deps, applySourceChange, reportError]);
 
   const rejectPendingHostKey = useCallback(() => {
     setPendingHostKey(null);
@@ -732,7 +856,7 @@ export function DualPanelManager({
         setPendingPassword(null);
         return;
       }
-      const { side, alias } = pendingPassword;
+      const { side, alias, path } = pendingPassword;
       setPendingPassword((cur) => (cur === null ? null : { ...cur, busy: true, error: null }));
       try {
         if (deps.setPassword !== undefined) {
@@ -740,33 +864,71 @@ export function DualPanelManager({
         }
         const result = await deps.connect(alias, true);
         if (result.connected) {
-          setSourceOf(side, { kind: "remote", alias });
+          applySourceChange(side, { kind: "remote", alias }, path);
           setPendingPassword(null);
           return;
         }
         if (result.needsPassword) {
-          setPendingPassword({ side, alias, busy: false, error: t("passwordPrompt.authFailed") });
+          setPendingPassword({
+            side,
+            alias,
+            busy: false,
+            error: t("passwordPrompt.authFailed"),
+            ...(path !== undefined ? { path } : {}),
+          });
           return;
         }
         // host-key внезапно снова требует подтверждения (напр. сменился
         // между попытками) — переключаемся на TOFU-флоу вместо зависания.
         setPendingPassword(null);
         if (result.hostKeyDecision !== null) {
-          setPendingHostKey({ side, alias, decision: result.hostKeyDecision });
+          setPendingHostKey({
+            side,
+            alias,
+            decision: result.hostKeyDecision,
+            ...(path !== undefined ? { path } : {}),
+          });
         }
       } catch (e) {
         // Сбой сохранения пароля / повторного подключения переводится по коду
         // (`sshAuthFailed`, `sshHostNotFound`, ошибки ФС), а не показывается
         // техническим текстом от ОС/чужой библиотеки.
-        setPendingPassword({ side, alias, busy: false, error: fsErrorText(e, t) });
+        setPendingPassword({
+          side,
+          alias,
+          busy: false,
+          error: fsErrorText(e, t),
+          ...(path !== undefined ? { path } : {}),
+        });
       }
     },
-    [pendingPassword, deps, setSourceOf, t],
+    [pendingPassword, deps, applySourceChange, t],
   );
 
   const cancelPendingPassword = useCallback(() => {
     setPendingPassword(null);
   }, []);
+
+  // Открывает запись Hotlist/закладки (`target`) в АКТИВНОЙ панели —
+  // консистентно с BookmarksBar/SearchHit (навигация в текущей активной
+  // вкладке, см. docs/plans/tc-parity-ui.md). Если целевой источник совпадает
+  // с текущим источником активной панели — просто переход по пути; если
+  // отличается (напр. закладка на другой remote-хост, или local↔remote) —
+  // полная смена источника через `changeSource` (тот же двухфазный
+  // TOFU/PasswordPrompt-флоу, что и HostSelector), с переходом на `target.path`
+  // после успешного подключения.
+  const openBookmarkTarget = useCallback(
+    (target: BookmarkTarget): void => {
+      const targetSource = sourceOfTarget(target);
+      const panel = activePanel;
+      if (sameSource(targetSource, panel.source)) {
+        void panel.navigateTo(target.path);
+        return;
+      }
+      void changeSource(activeId, targetSource, target.path);
+    },
+    [activePanel, activeId, changeSource],
+  );
 
   // Копирование/перемещение из панели `fromId` в противоположную. Кнопки
   // тулбара задают направление явно; шорткаты — из активной панели.
@@ -1166,6 +1328,7 @@ export function DualPanelManager({
         editor !== null ||
         propsState !== null ||
         searchOpen ||
+        hotlistOpen ||
         archiveMode !== null ||
         multiRenameState !== null ||
         pendingPrompt !== null ||
@@ -1309,6 +1472,10 @@ export function DualPanelManager({
           // Ctrl+V — вставить буфер в текущую директорию активной панели.
           void runClipPaste();
           break;
+        case "hotlist":
+          // Ctrl+D — Directory Hotlist (быстрый доступ к закладкам/истории).
+          setHotlistOpen(true);
+          break;
       }
     };
     window.addEventListener("keydown", onKey);
@@ -1318,6 +1485,7 @@ export function DualPanelManager({
     editor,
     propsState,
     searchOpen,
+    hotlistOpen,
     archiveMode,
     multiRenameState,
     pendingPrompt,
@@ -1430,6 +1598,7 @@ export function DualPanelManager({
     clipCopy: () => runClipCopy(),
     clipCut: () => runClipCut(),
     clipPaste: () => void runClipPaste(),
+    hotlist: () => setHotlistOpen(true),
   };
   const functionKeyBarHasTarget = targetsOf().length > 0;
   // Гейт delete/trash/rename в F-bar — по правам активной панели.
@@ -1583,6 +1752,28 @@ export function DualPanelManager({
             // конкретных переименований обрабатывает он сам.
             onSelect: () => openMultiRenameFor(panelOf(side), targetsOfPanel(panelOf(side))),
           },
+          // Закладки — только для директорий (закладка на файл не имеет смысла
+          // в модели Hotlist/BookmarksBar, где цель — путь для навигации панели).
+          // Пункт переключается: «Добавить в закладки» / «Удалить из закладок»
+          // в зависимости от того, есть ли уже закладка на этот путь.
+          ...(entry.kind === "directory"
+            ? (() => {
+                const panel = panelOf(side);
+                const target = targetOf(panel.source, joinPath(panel.path, entry.name));
+                const existing = findBookmarkForTarget(bookmarks, target);
+                return [
+                  {
+                    key: existing !== undefined ? "bookmarkRemove" : "bookmarkAdd",
+                    label: t(
+                      existing !== undefined
+                        ? "contextMenu.bookmarkRemove"
+                        : "contextMenu.bookmarkAdd",
+                    ),
+                    onSelect: () => void toggleBookmark(target),
+                  },
+                ];
+              })()
+            : []),
         ];
       },
     [
@@ -1600,6 +1791,8 @@ export function DualPanelManager({
       targetsOfPanel,
       panelOf,
       canModifyIn,
+      bookmarks,
+      toggleBookmark,
     ],
   );
 
@@ -1852,6 +2045,20 @@ export function DualPanelManager({
           onOpenHit={openSearchHit}
           onShowProperties={(hit) => void openPropertiesForHit(hit)}
           onClose={() => setSearchOpen(false)}
+        />
+      )}
+      {hotlistOpen && (
+        <HotlistDialog
+          onOpen={openBookmarkTarget}
+          onClose={() => setHotlistOpen(false)}
+          deps={{
+            listBookmarks: bookmarksService.listBookmarks,
+            listHistory: historyService.listHistory,
+            // Тот же listDisks, что и DiskSelector панели — селект «Диск»
+            // фильтра Hotlist использует реальные точки монтирования, а не
+            // отдельный источник (не дублирует логику).
+            ...(deps.listDisks !== undefined ? { listDisks: deps.listDisks } : {}),
+          }}
         />
       )}
       {archiveMode !== null && (

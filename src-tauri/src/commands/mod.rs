@@ -4,5 +4,6 @@ pub mod archive;
 pub mod bookmarks;
 pub mod dir_size;
 pub mod fs;
+pub mod history;
 pub mod search;
 pub mod ssh;

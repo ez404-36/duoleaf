@@ -49,7 +49,7 @@ export function normalizeComboKey(key: string): string {
  * Shift+Delete delete, Backspace up, F2 refresh, Alt+Enter properties,
  * Alt+F7 search, Alt+F5 archive, Alt+F9 extract, Ctrl+A selectAll, Ctrl+F filter,
  * Ctrl+T newTab, Ctrl+W closeTab, Ctrl+Tab nextTab, Ctrl+M multiRename,
- * Ctrl+C clipCopy, Ctrl+X clipCut, Ctrl+V clipPaste.
+ * Ctrl+C clipCopy, Ctrl+X clipCut, Ctrl+V clipPaste, Ctrl+D hotlist.
  */
 export const DEFAULT_KEYMAP: Keymap = {
   view: [combo("F3")],
@@ -75,6 +75,7 @@ export const DEFAULT_KEYMAP: Keymap = {
   clipCopy: [combo("c", { ctrl: true })],
   clipCut: [combo("x", { ctrl: true })],
   clipPaste: [combo("v", { ctrl: true })],
+  hotlist: [combo("d", { ctrl: true })],
 };
 
 /**
