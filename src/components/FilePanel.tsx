@@ -30,8 +30,6 @@ import type { MessageKey } from "@/i18n";
 import type { ListDir } from "@/hooks/usePathSuggestions";
 import type { CountDir } from "@/hooks/useDirCounts";
 import { useDirCounts } from "@/hooks/useDirCounts";
-import type { LoadDiskUsage } from "@/hooks/useDiskUsage";
-import { useDiskUsage } from "@/hooks/useDiskUsage";
 import type { LoadChildren } from "@/hooks/useFileTree";
 import { useFileTree } from "@/hooks/useFileTree";
 import { ColumnMenu } from "./ColumnMenu";
@@ -120,12 +118,6 @@ export interface FilePanelProps {
    */
    readonly countDir?: CountDir;
   /**
-   * Загрузчик свободного/общего места ФС источника (показатель в шапке,
-   * привязан к source панели). Если не задан — индикатор не отображается.
-   * Возвращает `null`, когда статистика недоступна (тогда индикатор скрыт).
-   */
-  readonly diskUsage?: LoadDiskUsage;
-  /**
    * Загрузчик детей директории для режима «дерево» (привязан к источнику
    * панели) — используется и для корня ФС источника, и для любой
    * поддиректории при разворачивании узла (см. `useFileTree`). Если не
@@ -186,7 +178,6 @@ export function FilePanel({
   backgroundContextMenuItems,
   cutNames,
   countDir,
-  diskUsage,
   loadChildren,
 }: FilePanelProps): JSX.Element {
   const { t, viewMode } = useSettings();
@@ -253,10 +244,6 @@ export function FilePanel({
     : [];
   const dirCounts = useDirCounts(countDir, panel.path, visibleDirNames);
   const itemCountLabel = (count: number): string => t("column.itemCount", { count });
-
-  // Свободное/общее место ФС текущей директории источника (показатель в шапке).
-  // `null` = не задан загрузчик, недоступно или ошибка — индикатор скрыт.
-  const usage = useDiskUsage(diskUsage, panel.path);
 
   // Поле inline-фильтра: фокусируется по запросу из менеджера (Ctrl+F). Мост
   // фокуса — через счётчик-сигнал panel.filterFocusRequest (без императивного
@@ -553,14 +540,6 @@ export function FilePanel({
           onNavigate={(target) => void panel.navigateTo(target)}
           idSuffix={idSuffix ?? panel.source.kind}
         />
-        {usage !== null && (
-          <span className={styles.diskUsage} data-testid="disk-usage">
-            {t("disk.usage", {
-              free: formatSize(usage.freeBytes, false),
-              total: formatSize(usage.totalBytes, false),
-            })}
-          </span>
-        )}
       </div>
       {viewMode === "list" && (
         <div className={styles.columnsBar}>

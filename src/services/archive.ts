@@ -28,7 +28,12 @@ export async function createArchive(
   if (source.kind === "local") {
     await invokeCommand("archive_create_local", { dest, sources });
   } else {
-    await invokeCommand("archive_create_remote", { alias: source.alias, dest, sources });
+    await invokeCommand("archive_create_remote", {
+      alias: source.alias,
+      dest,
+      sources,
+      user: source.user ?? null,
+    });
   }
 }
 
@@ -41,6 +46,11 @@ export async function extractArchive(
   if (source.kind === "local") {
     await invokeCommand("archive_extract_local", { src, destDir });
   } else {
-    await invokeCommand("archive_extract_remote", { alias: source.alias, src, destDir });
+    await invokeCommand("archive_extract_remote", {
+      alias: source.alias,
+      src,
+      destDir,
+      user: source.user ?? null,
+    });
   }
 }

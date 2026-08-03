@@ -70,7 +70,7 @@ describe("startSearch", () => {
     expect(invokeMock).toHaveBeenCalledWith(
       "search_start",
       expect.objectContaining({
-        source: { kind: "remote", alias: "web", trustUnknown: true },
+        source: { kind: "remote", alias: "web", trustUnknown: true, user: null },
       }),
     );
   });

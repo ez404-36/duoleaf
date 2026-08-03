@@ -106,9 +106,22 @@ function isConnectResult(value: unknown): value is ConnectResult {
  * возвращает `connected: false, needsPassword: true`: UI должен показать
  * {@link PasswordPrompt}, сохранить введённый пароль через {@link setPassword}
  * и повторить `connect`.
+ *
+ * `userOverride`, если задан, переопределяет SSH-пользователя для ЭТОГО
+ * подключения без изменения `~/.ssh/config` (переключение из `UserSelector`,
+ * напр. на `root`). Разные `userOverride` для одного `alias` открывают
+ * НЕЗАВИСИМЫЕ сессии (см. backend `TransportManager` — составной ключ пула).
  */
-export async function connect(alias: string, trustUnknown: boolean): Promise<ConnectResult> {
-  const result = await invokeCommand("ssh_connect", { alias, trustUnknown });
+export async function connect(
+  alias: string,
+  trustUnknown: boolean,
+  userOverride?: string,
+): Promise<ConnectResult> {
+  const result = await invokeCommand("ssh_connect", {
+    alias,
+    trustUnknown,
+    userOverride: userOverride ?? null,
+  });
   if (!isConnectResult(result)) {
     throw new Error("ssh_connect вернул данные неожиданного формата");
   }

@@ -60,7 +60,7 @@ describe("startDirSize", () => {
     expect(invokeMock).toHaveBeenCalledWith(
       "dir_size_start",
       expect.objectContaining({
-        source: { kind: "remote", alias: "web", trustUnknown: true },
+        source: { kind: "remote", alias: "web", trustUnknown: true, user: null },
       }),
     );
   });

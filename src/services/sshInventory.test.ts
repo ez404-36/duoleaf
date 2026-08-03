@@ -136,6 +136,7 @@ describe("connect", () => {
     expect(invokeMock).toHaveBeenCalledWith("ssh_connect", {
       alias: "web",
       trustUnknown: true,
+      userOverride: null,
     });
   });
 

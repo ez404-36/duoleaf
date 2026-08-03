@@ -142,6 +142,7 @@ describe("makeDefaultPanelDeps", () => {
       alias: "web",
       from: "/x",
       to: "/y",
+      user: null,
     });
   });
 
@@ -209,7 +210,11 @@ describe("makeDefaultPanelDeps", () => {
       hostKeyDecision: null,
       needsPassword: false,
     });
-    expect(invokeMock).toHaveBeenCalledWith("ssh_connect", { alias: "web", trustUnknown: true });
+    expect(invokeMock).toHaveBeenCalledWith("ssh_connect", {
+      alias: "web",
+      trustUnknown: true,
+      userOverride: null,
+    });
   });
 
   it("setPassword делегирует в ssh_set_password", async () => {
@@ -228,7 +233,10 @@ describe("makeDefaultPanelDeps", () => {
     const deps = makeDefaultPanelDeps();
     expect(deps.remoteHomeDir).toBeDefined();
     await expect(deps.remoteHomeDir!("eist_cruiser")).resolves.toBe("/home/e.zenkin");
-    expect(invokeMock).toHaveBeenCalledWith("fs_remote_home_dir", { alias: "eist_cruiser" });
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_home_dir", {
+      alias: "eist_cruiser",
+      user: null,
+    });
   });
 
   it("copyToClipboard делегирует в системный буфер обмена (writeText)", async () => {

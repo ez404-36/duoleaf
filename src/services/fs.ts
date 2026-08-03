@@ -26,7 +26,12 @@ export async function listDir(source: PanelSource, path: string): Promise<FileEn
     return parseEntries(await invokeCommand("fs_local_list", { path }), "fs_local_list");
   }
   return parseEntries(
-    await invokeCommand("fs_remote_list", { alias: source.alias, path, trustUnknown: true }),
+    await invokeCommand("fs_remote_list", {
+      alias: source.alias,
+      path,
+      trustUnknown: true,
+      user: source.user ?? null,
+    }),
     "fs_remote_list",
   );
 }
@@ -40,7 +45,11 @@ export async function countEntries(source: PanelSource, path: string): Promise<n
   const result =
     source.kind === "local"
       ? await invokeCommand("fs_local_count_entries", { path })
-      : await invokeCommand("fs_remote_count_entries", { alias: source.alias, path });
+      : await invokeCommand("fs_remote_count_entries", {
+          alias: source.alias,
+          path,
+          user: source.user ?? null,
+        });
   if (typeof result !== "number") {
     throw new Error("count_entries вернул данные неожиданного формата");
   }
@@ -52,7 +61,7 @@ export async function makeDir(source: PanelSource, path: string): Promise<void> 
   if (source.kind === "local") {
     await invokeCommand("fs_local_mkdir", { path });
   } else {
-    await invokeCommand("fs_remote_mkdir", { alias: source.alias, path });
+    await invokeCommand("fs_remote_mkdir", { alias: source.alias, path, user: source.user ?? null });
   }
 }
 
@@ -74,7 +83,12 @@ export async function renamePath(source: PanelSource, from: string, to: string):
   if (source.kind === "local") {
     await invokeCommand("fs_local_rename", { from, to });
   } else {
-    await invokeCommand("fs_remote_rename", { alias: source.alias, from, to });
+    await invokeCommand("fs_remote_rename", {
+      alias: source.alias,
+      from,
+      to,
+      user: source.user ?? null,
+    });
   }
 }
 
@@ -87,7 +101,12 @@ export async function deletePath(
   if (source.kind === "local") {
     await invokeCommand("fs_local_delete", { path });
   } else {
-    await invokeCommand("fs_remote_delete", { alias: source.alias, path, isDir });
+    await invokeCommand("fs_remote_delete", {
+      alias: source.alias,
+      path,
+      isDir,
+      user: source.user ?? null,
+    });
   }
 }
 
@@ -110,7 +129,12 @@ export async function setAttrs(
   if (source.kind === "local") {
     await invokeCommand("fs_local_set_attrs", { path, change });
   } else {
-    await invokeCommand("fs_remote_set_attrs", { alias: source.alias, path, change });
+    await invokeCommand("fs_remote_set_attrs", {
+      alias: source.alias,
+      path,
+      change,
+      user: source.user ?? null,
+    });
   }
 }
 
@@ -119,7 +143,11 @@ export async function readLink(source: PanelSource, path: string): Promise<strin
   const result =
     source.kind === "local"
       ? await invokeCommand("fs_local_read_link", { path })
-      : await invokeCommand("fs_remote_read_link", { alias: source.alias, path });
+      : await invokeCommand("fs_remote_read_link", {
+          alias: source.alias,
+          path,
+          user: source.user ?? null,
+        });
   if (typeof result !== "string") {
     throw new Error("read_link вернул данные неожиданного формата");
   }
@@ -135,7 +163,11 @@ export async function statPath(source: PanelSource, path: string): Promise<FileE
   const result =
     source.kind === "local"
       ? await invokeCommand("fs_local_lstat", { path })
-      : await invokeCommand("fs_remote_lstat", { alias: source.alias, path });
+      : await invokeCommand("fs_remote_lstat", {
+          alias: source.alias,
+          path,
+          user: source.user ?? null,
+        });
   if (!isFileEntry(result)) {
     throw new Error("lstat вернул данные неожиданного формата");
   }
@@ -179,7 +211,11 @@ export async function diskUsage(source: PanelSource, path: string): Promise<Disk
   const result =
     source.kind === "local"
       ? await invokeCommand("fs_local_disk_usage", { path })
-      : await invokeCommand("fs_remote_disk_usage", { alias: source.alias, path });
+      : await invokeCommand("fs_remote_disk_usage", {
+          alias: source.alias,
+          path,
+          user: source.user ?? null,
+        });
   if (result === null) {
     return null;
   }
@@ -349,12 +385,24 @@ export async function homeDir(): Promise<string | null> {
 }
 
 /**
+ * Имя текущего ОС-пользователя — инфо-индикатор `UserSelector` на
+ * local-источнике (только отображение, без реальной смены uid/прав —
+ * архитектура без remote exec/локальной элевации в этой итерации).
+ */
+export async function localUsername(): Promise<string | null> {
+  const result = await invokeCommand("fs_local_username");
+  return typeof result === "string" ? result : null;
+}
+
+/**
  * Домашняя директория remote-пользователя на хосте `alias` (стартовый путь
  * панели при переключении на этот источник). Требует уже открытой сессии
- * (вызывается после успешного `sshInventory.connect`).
+ * (вызывается после успешного `sshInventory.connect`). `user`, если задан,
+ * выбирает сессию, открытую под конкретным SSH-пользователем (см.
+ * `UserSelector` — составной ключ пула).
  */
-export async function remoteHomeDir(alias: string): Promise<string> {
-  const result = await invokeCommand("fs_remote_home_dir", { alias });
+export async function remoteHomeDir(alias: string, user?: string): Promise<string> {
+  const result = await invokeCommand("fs_remote_home_dir", { alias, user: user ?? null });
   if (typeof result !== "string") {
     throw new Error("fs_remote_home_dir вернул данные неожиданного формата");
   }
@@ -364,13 +412,18 @@ export async function remoteHomeDir(alias: string): Promise<string> {
 /** Спецификация конечной точки копирования (зеркало `EndpointSpec`). */
 export type EndpointSpec =
   | { readonly kind: "local"; readonly path: string }
-  | { readonly kind: "remote"; readonly alias: string; readonly path: string };
+  | {
+      readonly kind: "remote";
+      readonly alias: string;
+      readonly path: string;
+      readonly user?: string;
+    };
 
 /** Конвертирует источник панели + путь в спецификацию конечной точки. */
 export function endpointOf(source: PanelSource, path: string): EndpointSpec {
   return source.kind === "local"
     ? { kind: "local", path }
-    : { kind: "remote", alias: source.alias, path };
+    : { kind: "remote", alias: source.alias, path, ...(source.user !== undefined ? { user: source.user } : {}) };
 }
 
 /** Копирует/перемещает один файл между конечными точками (4 направления). */

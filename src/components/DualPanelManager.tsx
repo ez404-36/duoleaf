@@ -12,6 +12,7 @@ import { usePanel } from "@/hooks/usePanel";
 import { usePanelTabs } from "@/hooks/usePanelTabs";
 import { useLocalDisks } from "@/hooks/useLocalDisks";
 import { useDirWriteCheck } from "@/hooks/useDirWriteCheck";
+import { useDiskUsage } from "@/hooks/useDiskUsage";
 import {
   actionForEvent,
   isEditableTarget,
@@ -22,6 +23,7 @@ import { canModifyEntries } from "@/lib/writeAccess";
 import { columnsForTileGrid } from "@/lib/gridColumns";
 import { baseName, joinPath, parentPath } from "@/lib/fsPath";
 import { fsErrorText } from "@/lib/fsErrorText";
+import { formatSize } from "@/lib/fileSort";
 import type { DragPayload } from "@/lib/dragPayload";
 import { isSameLocation } from "@/lib/dragPayload";
 import { useSettings } from "@/settings/useSettings";
@@ -52,6 +54,7 @@ import { MultiRenameDialog } from "./MultiRenameDialog";
 import type { RenamePair } from "./MultiRenameDialog";
 import { PanelTabsBar } from "./PanelTabsBar";
 import { HostSelector } from "./HostSelector";
+import { UserSelector } from "./UserSelector";
 import { DiskSelector } from "./DiskSelector";
 import { ViewModeToolbar } from "./ViewModeToolbar";
 import { StatusBar } from "./StatusBar";
@@ -209,7 +212,11 @@ export interface DualPanelDeps {
    * remote-источник происходит немедленно без подключения/TOFU (полезно для
    * DI-тестов, которым не важен реальный коннект).
    */
-  readonly connect?: (alias: string, trustUnknown: boolean) => Promise<ConnectResult>;
+  readonly connect?: (
+    alias: string,
+    trustUnknown: boolean,
+    userOverride?: string,
+  ) => Promise<ConnectResult>;
   /**
    * Сохраняет пароль хоста `alias` в системном keychain. Вызывается перед
    * повторным `connect`, когда предыдущая попытка вернула
@@ -226,7 +233,7 @@ export interface DualPanelDeps {
    * Необязателен: без него панель после переключения на remote остаётся на
    * прежнем пути (текущее поведение для DI-тестов без реального backend).
    */
-  readonly remoteHomeDir?: (alias: string) => Promise<string>;
+  readonly remoteHomeDir?: (alias: string, user?: string) => Promise<string>;
 }
 
 export interface DualPanelManagerProps {
@@ -307,7 +314,7 @@ export function DualPanelManager({
         if (source.kind === "local" || deps.remoteHomeDir === undefined) {
           return Promise.resolve(initialPath);
         }
-        return deps.remoteHomeDir(source.alias);
+        return deps.remoteHomeDir(source.alias, source.user);
       },
     [deps, initialPath],
   );
@@ -396,6 +403,8 @@ export function DualPanelManager({
     readonly alias: string;
     readonly decision: HostKeyDecision;
     readonly path?: string;
+    /** SSH-пользователь сессии (см. `UserSelector`), если он переопределён. */
+    readonly userOverride?: string;
   } | null>(null);
   // Ожидающий ввода пароля запрос (agent/ключ не сработали) для смены
   // источника панели `side` на `alias`. `busy`/`error` — состояние текущей
@@ -407,6 +416,8 @@ export function DualPanelManager({
     readonly busy: boolean;
     readonly error: string | null;
     readonly path?: string;
+    /** SSH-пользователь сессии (см. `UserSelector`), если он переопределён. */
+    readonly userOverride?: string;
   } | null>(null);
   // Внутренний файловый буфер обмена (Ctrl+C/X/V). `null` — буфер пуст.
   const [clipboard, setClipboard] = useState<Clipboard | null>(null);
@@ -790,15 +801,18 @@ export function DualPanelManager({
     [changeSourceToPathFor, setSourceOf],
   );
 
-  // Смена источника панели `side` через HostSelector (или Hotlist/закладки —
-  // см. `openBookmarkTarget`). Local — переключаем немедленно (не требует
-  // подключения). Remote — двухфазный TOFU-флоу: если deps.connect не
-  // предоставлен (DI-тест), переключаем сразу без подключения; иначе сначала
-  // пробуем с trustUnknown=false — если host-key требует подтверждения,
-  // показываем HostKeyPrompt; если аутентификация не удалась (agent/ключ не
-  // сработали), показываем PasswordPrompt — прежде чем менять источник
-  // панели. `path` (опционально) — целевой путь после смены источника (для
-  // HostSelector не используется, только для Hotlist/закладок).
+  // Смена источника панели `side` через HostSelector/UserSelector (или
+  // Hotlist/закладки — см. `openBookmarkTarget`). Local — переключаем
+  // немедленно (не требует подключения). Remote — двухфазный TOFU-флоу: если
+  // deps.connect не предоставлен (DI-тест), переключаем сразу без
+  // подключения; иначе сначала пробуем с trustUnknown=false — если host-key
+  // требует подтверждения, показываем HostKeyPrompt; если аутентификация не
+  // удалась (agent/ключ не сработали), показываем PasswordPrompt — прежде чем
+  // менять источник панели. `path` (опционально) — целевой путь после смены
+  // источника (для HostSelector не используется, только для
+  // Hotlist/закладок). `source.user` (см. `UserSelector`), если задан,
+  // передаётся как `userOverride` в `connect` — смена пользователя того же
+  // alias открывает НЕЗАВИСИМУЮ сессию (см. `TransportManager`).
   const changeSource = useCallback(
     async (side: PanelId, source: PanelSource, path?: string) => {
       if (source.kind === "local" || deps.connect === undefined) {
@@ -806,7 +820,7 @@ export function DualPanelManager({
         return;
       }
       try {
-        const result = await deps.connect(source.alias, false);
+        const result = await deps.connect(source.alias, false, source.user);
         if (result.connected) {
           applySourceChange(side, source, path);
           return;
@@ -817,6 +831,7 @@ export function DualPanelManager({
             alias: source.alias,
             decision: result.hostKeyDecision,
             ...(path !== undefined ? { path } : {}),
+            ...(source.user !== undefined ? { userOverride: source.user } : {}),
           });
         } else if (result.needsPassword) {
           setPendingPassword({
@@ -825,6 +840,7 @@ export function DualPanelManager({
             busy: false,
             error: null,
             ...(path !== undefined ? { path } : {}),
+            ...(source.user !== undefined ? { userOverride: source.user } : {}),
           });
         }
       } catch (e) {
@@ -832,6 +848,24 @@ export function DualPanelManager({
       }
     },
     [deps, applySourceChange, reportError],
+  );
+
+  // Смена SSH-пользователя сессии панели `side` через UserSelector: строит
+  // remote-источник с тем же alias, но новым `user`, и прогоняет его через
+  // тот же changeSource (TOFU/PasswordPrompt-флоу при необходимости — смена
+  // пользователя может потребовать отдельной аутентификации). На local
+  // UserSelector — только инфо-индикатор (задизейбленный триггер, popover не
+  // открывается), onSelect оттуда не вызывается — этот guard всё равно
+  // остаётся defensive no-op на случай прямого вызова.
+  const changeUserFor = useCallback(
+    (side: PanelId, source: PanelSource) =>
+      (user: string): void => {
+        if (source.kind !== "remote") {
+          return;
+        }
+        void changeSource(side, { kind: "remote", alias: source.alias, user }, undefined);
+      },
+    [changeSource],
   );
 
   // Пользователь подтвердил TOFU-запрос (unknown/changed) — повторяем
@@ -844,14 +878,25 @@ export function DualPanelManager({
       setPendingHostKey(null);
       return;
     }
-    const { side, alias, path } = pendingHostKey;
+    const { side, alias, path, userOverride } = pendingHostKey;
     setPendingHostKey(null);
     try {
-      const result = await deps.connect(alias, true);
+      const result = await deps.connect(alias, true, userOverride);
       if (result.connected) {
-        applySourceChange(side, { kind: "remote", alias }, path);
+        applySourceChange(
+          side,
+          { kind: "remote", alias, ...(userOverride !== undefined ? { user: userOverride } : {}) },
+          path,
+        );
       } else if (result.needsPassword) {
-        setPendingPassword({ side, alias, busy: false, error: null, ...(path !== undefined ? { path } : {}) });
+        setPendingPassword({
+          side,
+          alias,
+          busy: false,
+          error: null,
+          ...(path !== undefined ? { path } : {}),
+          ...(userOverride !== undefined ? { userOverride } : {}),
+        });
       }
     } catch (e) {
       reportError(e);
@@ -874,15 +919,19 @@ export function DualPanelManager({
         setPendingPassword(null);
         return;
       }
-      const { side, alias, path } = pendingPassword;
+      const { side, alias, path, userOverride } = pendingPassword;
       setPendingPassword((cur) => (cur === null ? null : { ...cur, busy: true, error: null }));
       try {
         if (deps.setPassword !== undefined) {
           await deps.setPassword(alias, password);
         }
-        const result = await deps.connect(alias, true);
+        const result = await deps.connect(alias, true, userOverride);
         if (result.connected) {
-          applySourceChange(side, { kind: "remote", alias }, path);
+          applySourceChange(
+            side,
+            { kind: "remote", alias, ...(userOverride !== undefined ? { user: userOverride } : {}) },
+            path,
+          );
           setPendingPassword(null);
           return;
         }
@@ -893,6 +942,7 @@ export function DualPanelManager({
             busy: false,
             error: t("passwordPrompt.authFailed"),
             ...(path !== undefined ? { path } : {}),
+            ...(userOverride !== undefined ? { userOverride } : {}),
           });
           return;
         }
@@ -905,6 +955,7 @@ export function DualPanelManager({
             alias,
             decision: result.hostKeyDecision,
             ...(path !== undefined ? { path } : {}),
+            ...(userOverride !== undefined ? { userOverride } : {}),
           });
         }
       } catch (e) {
@@ -917,6 +968,7 @@ export function DualPanelManager({
           busy: false,
           error: fsErrorText(e, t),
           ...(path !== undefined ? { path } : {}),
+          ...(userOverride !== undefined ? { userOverride } : {}),
         });
       }
     },
@@ -1679,7 +1731,7 @@ export function DualPanelManager({
 
   // Обёртки diskUsage «из этой панели» — привязывают загрузчик места к source
   // конкретной панели. undefined, если deps не предоставляет diskUsage (тогда
-  // FilePanel не показывает индикатор свободного места).
+  // индикатор свободного места в верхней строке `.topBar` не отображается).
   //
   // Ссылки МЕМОИЗИРУЮТСЯ по [deps.diskUsage, source]: без этого на каждый рендер
   // менеджера (в т.ч. при смене курсора/выделения) создавалась новая функция →
@@ -1699,6 +1751,11 @@ export function DualPanelManager({
       ? undefined
       : (dir: string) => diskUsage(rightSource, dir);
   }, [deps.diskUsage, rightSource]);
+  // Значения свободного/общего места (рендерятся в `.topBar`, справа —
+  // индикатор поднят из FilePanel в общую строку хост/user/disk-селекторов,
+  // см. docs/ui-conventions.md — «Двухпанельный менеджер»).
+  const leftUsage = useDiskUsage(leftDiskUsage, left.path);
+  const rightUsage = useDiskUsage(rightDiskUsage, right.path);
 
   // Имена записей, помеченных как «вырезанные» (cut), для затемнения — только
   // для панели, чей (source, path) совпадает с источником cut-буфера. Ссылки
@@ -1911,13 +1968,12 @@ export function DualPanelManager({
         <ViewModeToolbar />
       </div>
       <div className={styles.panelColumn}>
-        <div className={styles.hostBar}>
+        <div className={styles.topBar}>
           <HostSelector
             source={left.source}
             onSelect={(source) => void changeSource("left", source)}
           />
-        </div>
-        <div className={styles.diskBar}>
+          <UserSelector source={left.source} onSelect={changeUserFor("left", left.source)} />
           {left.source.kind === "local" && deps.listDisks !== undefined && (
             <DiskSelector
               currentPath={left.path}
@@ -1929,6 +1985,14 @@ export function DualPanelManager({
               }}
               onError={onDiskMountError}
             />
+          )}
+          {leftUsage !== null && (
+            <span className={styles.diskUsage} data-testid="disk-usage-left">
+              {t("disk.usage", {
+                free: formatSize(leftUsage.freeBytes, false),
+                total: formatSize(leftUsage.totalBytes, false),
+              })}
+            </span>
           )}
         </div>
         <PanelTabsBar
@@ -1960,17 +2024,15 @@ export function DualPanelManager({
           backgroundContextMenuItems={backgroundContextMenuItemsFor("left")}
           cutNames={leftCutNames}
           {...(leftCountDir !== undefined ? { countDir: leftCountDir } : {})}
-          {...(leftDiskUsage !== undefined ? { diskUsage: leftDiskUsage } : {})}
         />
       </div>
       <div className={styles.panelColumn}>
-        <div className={styles.hostBar}>
+        <div className={styles.topBar}>
           <HostSelector
             source={right.source}
             onSelect={(source) => void changeSource("right", source)}
           />
-        </div>
-        <div className={styles.diskBar}>
+          <UserSelector source={right.source} onSelect={changeUserFor("right", right.source)} />
           {right.source.kind === "local" && deps.listDisks !== undefined && (
             <DiskSelector
               currentPath={right.path}
@@ -1982,6 +2044,14 @@ export function DualPanelManager({
               }}
               onError={onDiskMountError}
             />
+          )}
+          {rightUsage !== null && (
+            <span className={styles.diskUsage} data-testid="disk-usage-right">
+              {t("disk.usage", {
+                free: formatSize(rightUsage.freeBytes, false),
+                total: formatSize(rightUsage.totalBytes, false),
+              })}
+            </span>
           )}
         </div>
         <PanelTabsBar
@@ -2013,7 +2083,6 @@ export function DualPanelManager({
           backgroundContextMenuItems={backgroundContextMenuItemsFor("right")}
           cutNames={rightCutNames}
           {...(rightCountDir !== undefined ? { countDir: rightCountDir } : {})}
-          {...(rightDiskUsage !== undefined ? { diskUsage: rightDiskUsage } : {})}
         />
       </div>
       <div className={styles.functionKeys}>

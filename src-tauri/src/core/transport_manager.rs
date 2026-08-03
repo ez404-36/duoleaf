@@ -1,5 +1,9 @@
 //! Менеджер живых remote-соединений: связывает инвентарь, known_hosts, keychain
-//! и SFTP-сессии (Фаза 4). Держит по одной живой [`SftpClient`] на alias.
+//! и SFTP-сессии (Фаза 4). Держит по одной живой [`SftpClient`] на пару
+//! `(alias, effective_user)` — переключение SSH-пользователя (`UserSelector`
+//! на frontend) для того же alias открывает ОТДЕЛЬНУЮ сессию, а не
+//! переиспользует существующую под другим пользователем (иначе UI показал бы
+//! одного пользователя, а SFTP реально работал бы под другим).
 //!
 //! Разрешение host-key делегируется TOFU-политике, переданной вызывающим
 //! (UI показывает [`crate::core::ssh_transport::HostKeyDecision`] и решает).
@@ -99,10 +103,25 @@ impl From<ConnectionError> for ManagerError {
 /// Провайдер пароля хоста (из keychain). Абстрагирован для тестируемости.
 pub type PasswordProvider = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
+/// Ключ сессии в пуле: `alias` + фактически используемый SSH-пользователь.
+/// Разные пользователи одного alias — РАЗНЫЕ сессии (см. модульную
+/// документацию), поэтому ключ составной, а не просто `alias`.
+type SessionKey = (String, String);
+
+/// Эффективный SSH-пользователь для подключения: явный override (см.
+/// [`TransportManager::connect`]) имеет приоритет над `User` хоста из
+/// инвентаря, а тот — над дефолтом `root` (как и раньше в `default_chain`).
+fn effective_user(host: &SshHost, user_override: Option<&str>) -> String {
+    user_override
+        .or(host.user.as_deref())
+        .unwrap_or("root")
+        .to_string()
+}
+
 /// Менеджер remote-транспорта.
 pub struct TransportManager {
     inventory: InventoryService,
-    sessions: Mutex<HashMap<String, Arc<RemoteSession>>>,
+    sessions: Mutex<HashMap<SessionKey, Arc<RemoteSession>>>,
     known_hosts_path: Option<std::path::PathBuf>,
 }
 
@@ -152,31 +171,56 @@ impl TransportManager {
             .unwrap_or_default()
     }
 
-    /// Возвращает существующую сессию по alias, если открыта.
-    pub async fn get(&self, alias: &str) -> Option<Arc<RemoteSession>> {
-        self.sessions.lock().await.get(alias).cloned()
+    /// Возвращает существующую сессию по alias — если задан `user_override`,
+    /// ищет сессию именно под этим пользователем (а не любую сессию alias),
+    /// иначе, за неимением явного пользователя, эффективный пользователь
+    /// определяется по инвентарю (`host.user`/`root`), поэтому запрашивать
+    /// приходится с разрешением хоста — см. [`Self::get_by_alias_user`] для
+    /// случая, когда effective user уже известен вызывающему.
+    pub async fn get(&self, alias: &str, user_override: Option<&str>) -> Option<Arc<RemoteSession>> {
+        let user = match user_override {
+            Some(u) => u.to_string(),
+            None => effective_user(&self.find_host(alias).ok()?, None),
+        };
+        self.get_by_alias_user(alias, &user).await
+    }
+
+    /// Возвращает существующую сессию по уже известному составному ключу
+    /// `(alias, user)` — без обращения к инвентарю (используется внутри
+    /// [`Self::connect`], где `user` уже вычислен).
+    async fn get_by_alias_user(&self, alias: &str, user: &str) -> Option<Arc<RemoteSession>> {
+        self.sessions
+            .lock()
+            .await
+            .get(&(alias.to_string(), user.to_string()))
+            .cloned()
     }
 
     /// Открывает (или переиспользует) сессию к хосту `alias`.
+    ///
+    /// `user_override`, если задан, переопределяет `User` хоста из инвентаря
+    /// для ЭТОГО подключения без изменения `~/.ssh/config` (временное
+    /// переключение SSH-пользователя из `UserSelector`, напр. на `root`).
+    /// `None` — поведение как раньше: `host.user`, а если не задан — `root`.
     ///
     /// # Errors
     /// [`ManagerError`] при отсутствии хоста/сбое подключения/SFTP.
     pub async fn connect(
         &self,
         alias: &str,
+        user_override: Option<&str>,
         policy: TofuPolicy,
         password_provider: &PasswordProvider,
     ) -> Result<Arc<RemoteSession>, ManagerError> {
-        if let Some(existing) = self.get(alias).await {
+        let host = self.find_host(alias)?;
+        let user = effective_user(&host, user_override);
+
+        if let Some(existing) = self.get_by_alias_user(alias, &user).await {
             return Ok(existing);
         }
 
-        let host = self.find_host(alias)?;
         let verifier = self.load_verifier();
-        let auth = AuthConfig::default_chain(
-            host.user.as_deref().unwrap_or("root"),
-            host.identity_file.as_deref(),
-        );
+        let auth = AuthConfig::default_chain(&user, host.identity_file.as_deref());
         let provider = Arc::clone(password_provider);
         let alias_owned = alias.to_string();
 
@@ -213,19 +257,36 @@ impl TransportManager {
         self.sessions
             .lock()
             .await
-            .insert(alias.to_string(), Arc::clone(&session));
+            .insert((alias.to_string(), user), Arc::clone(&session));
         Ok(session)
     }
 
-    /// Закрывает сессию по alias. Возвращает `true`, если была.
+    /// Закрывает ВСЕ сессии хоста `alias` (под любым пользователем — ключ
+    /// пула составной, `disconnect` не различает пользователя специально:
+    /// смена источника панели на другой alias/local должна освобождать
+    /// ресурсы независимо от того, под каким пользователем была открыта
+    /// сессия). Возвращает `true`, если хотя бы одна была.
     pub async fn disconnect(&self, alias: &str) -> bool {
-        let removed = self.sessions.lock().await.remove(alias);
-        if let Some(session) = removed {
-            session.connection.disconnect().await.ok();
-            true
-        } else {
-            false
+        // Собираем удаляемые сессии под коротко удерживаемым локом, затем
+        // await'им disconnect каждой уже БЕЗ лока — иначе `MutexGuard` держался
+        // бы через await-поинты цикла, без нужды блокируя остальных
+        // пользователей пула на время сетевого disconnect.
+        let removed: Vec<Arc<RemoteSession>> = {
+            let mut sessions = self.sessions.lock().await;
+            let keys: Vec<SessionKey> = sessions
+                .keys()
+                .filter(|(a, _)| a == alias)
+                .cloned()
+                .collect();
+            keys.iter().filter_map(|k| sessions.remove(k)).collect()
+        };
+        if removed.is_empty() {
+            return false;
         }
+        for session in removed {
+            session.connection.disconnect().await.ok();
+        }
+        true
     }
 
     /// Количество открытых сессий.
@@ -301,7 +362,8 @@ mod tests {
             InventoryService::new(std::env::temp_dir().join("duoleaf-mgr-none/config")),
             None,
         );
-        assert!(mgr.get("web").await.is_none());
+        assert!(mgr.get("web", None).await.is_none());
+        assert!(mgr.get("web", Some("root")).await.is_none());
         assert_eq!(mgr.session_count().await, 0);
     }
 
@@ -323,8 +385,62 @@ mod tests {
         let mgr = TransportManager::new(InventoryService::new(dir.join("config")), None);
         let policy: TofuPolicy = Arc::new(|_| true);
         let provider: PasswordProvider = Arc::new(|_| None);
-        let err = mgr.connect("ghost", policy, &provider).await.unwrap_err();
+        let err = mgr
+            .connect("ghost", None, policy, &provider)
+            .await
+            .unwrap_err();
         assert!(matches!(err, ManagerError::HostNotFound(_)));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn host(user: Option<&str>) -> SshHost {
+        SshHost {
+            alias: "web".into(),
+            hostname: "10.0.0.1".into(),
+            user: user.map(str::to_string),
+            port: 22,
+            identity_file: None,
+        }
+    }
+
+    #[test]
+    fn effective_user_prefers_override_over_inventory() {
+        assert_eq!(effective_user(&host(Some("deploy")), Some("root")), "root");
+    }
+
+    #[test]
+    fn effective_user_falls_back_to_inventory_without_override() {
+        assert_eq!(effective_user(&host(Some("deploy")), None), "deploy");
+    }
+
+    #[test]
+    fn effective_user_falls_back_to_root_without_inventory_user_or_override() {
+        assert_eq!(effective_user(&host(None), None), "root");
+    }
+
+    // Регрессия: override должен побеждать даже когда инвентарь не задаёт
+    // `User` вовсе (не только когда он расходится с override).
+    #[test]
+    fn effective_user_override_wins_over_missing_inventory_user() {
+        assert_eq!(effective_user(&host(None), Some("deploy")), "deploy");
+    }
+
+    #[tokio::test]
+    async fn get_with_different_user_override_are_independent_lookups() {
+        // Без реального sshd нельзя открыть сессию, но составной ключ пула
+        // должен различать пользователей ДО попытки подключения: `get` для
+        // alias без сессий возвращает `None` независимо от `user_override`,
+        // а не путает "любую сессию alias" с "сессию конкретного user" —
+        // регрессия на баг, где `get(alias)` без учёта user переиспользовал
+        // бы чужую сессию.
+        let dir = std::env::temp_dir().join(format!("duoleaf-mgr-user-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&dir.join("config"), "Host web\n    HostName 10.0.0.1\n    User deploy\n")
+            .unwrap();
+        let mgr = TransportManager::new(InventoryService::new(dir.join("config")), None);
+        assert!(mgr.get("web", None).await.is_none());
+        assert!(mgr.get("web", Some("root")).await.is_none());
+        assert!(mgr.get("web", Some("deploy")).await.is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

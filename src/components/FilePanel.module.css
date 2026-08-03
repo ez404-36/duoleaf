@@ -14,14 +14,6 @@
   background: var(--color-bg-panel);
 }
 
-.diskUsage {
-  flex: none;
-  margin-left: auto;
-  font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-
 .header {
   display: flex;
   align-items: center;
@@ -45,8 +37,8 @@
    * Зеленоватый фон окна (`--color-bg`) вокруг инпута пути — контраст с
    * белым полем `PathInput.input`. Граница снизу отделяет от списка/шапки
    * колонок файлов (последний бар перед `.columns`/`.list`). Индикатор
-   * свободного места (`.diskUsage`, если задан) — в этой же строке, справа
-   * от поля пути (`margin-left: auto`), не отдельным баром над тулбаром.
+   * свободного места переехал в общую строку `.topBar` над панелью (см.
+   * `DualPanelManager.module.css`) — здесь больше не рендерится.
    */
   background: var(--color-bg);
   border-bottom: 1px solid var(--color-border);

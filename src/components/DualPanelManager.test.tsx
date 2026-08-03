@@ -1483,7 +1483,7 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     await renderReady(deps);
     await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
     await user.click(await screen.findByTestId("host-selector-web"));
-    expect(connect).toHaveBeenCalledWith("web", false);
+    expect(connect).toHaveBeenCalledWith("web", false, undefined);
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home"),
     );
@@ -1514,8 +1514,8 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     await renderReady(deps);
     await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
     await user.click(await screen.findByTestId("host-selector-web"));
-    expect(connect).toHaveBeenCalledWith("web", false);
-    await waitFor(() => expect(remoteHomeDir).toHaveBeenCalledWith("web"));
+    expect(connect).toHaveBeenCalledWith("web", false, undefined);
+    await waitFor(() => expect(remoteHomeDir).toHaveBeenCalledWith("web", undefined));
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home/e.zenkin"),
     );
@@ -1569,7 +1569,7 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     await user.click(await screen.findByTestId("host-selector-web"));
     await screen.findByTestId("host-key-prompt");
     await user.click(screen.getByText("Доверять и подключиться"));
-    expect(connect).toHaveBeenCalledWith("web", true);
+    expect(connect).toHaveBeenCalledWith("web", true, undefined);
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home"),
     );
@@ -1649,7 +1649,7 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     await user.type(screen.getByTestId("password-prompt-input"), "s3cret");
     await user.click(screen.getByTestId("password-prompt-submit"));
     expect(setPassword).toHaveBeenCalledWith("web", "s3cret");
-    expect(connect).toHaveBeenCalledWith("web", true);
+    expect(connect).toHaveBeenCalledWith("web", true, undefined);
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home"),
     );
@@ -1758,7 +1758,7 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     await screen.findByTestId("password-prompt");
     await user.type(screen.getByTestId("password-prompt-input"), "s3cret");
     await user.click(screen.getByTestId("password-prompt-submit"));
-    expect(connect).toHaveBeenCalledWith("web", true);
+    expect(connect).toHaveBeenCalledWith("web", true, undefined);
     await waitFor(() =>
       expect(depsWithoutSetPassword.loadDir).toHaveBeenCalledWith(
         { kind: "remote", alias: "web" },
@@ -2510,6 +2510,11 @@ describe("DualPanelManager — вкладки фильтруются по гру
     });
   }
 
+  /** Открывает popover-список дисков панели `side` (0=left, 1=right) кликом по триггеру. */
+  async function openDiskMenu(user: ReturnType<typeof userEvent.setup>, side: 0 | 1): Promise<void> {
+    await user.click(screen.getAllByTestId("disk-selector-trigger")[side]!);
+  }
+
   it("вкладка, открытая на другом локальном диске, скрывает вкладки исходного диска", async () => {
     const user = userEvent.setup();
     await renderReady(makeDisksDeps());
@@ -2518,6 +2523,7 @@ describe("DualPanelManager — вкладки фильтруются по гру
     // Новая вкладка слева (дубль /home на диске "/"), затем переходим на USB-диск.
     await user.click(screen.getByTestId("panel-tab-new-left"));
     await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
+    await openDiskMenu(user, 0);
     await user.click(screen.getAllByTestId("disk-selector-/media/user/USB")[0]!);
     await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/"));
 
@@ -2533,11 +2539,13 @@ describe("DualPanelManager — вкладки фильтруются по гру
 
     await user.click(screen.getByTestId("panel-tab-new-left"));
     await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
+    await openDiskMenu(user, 0);
     await user.click(screen.getAllByTestId("disk-selector-/media/user/USB")[0]!);
     await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/"));
     expect(screen.queryByTestId("panel-tab-left-0")).not.toBeInTheDocument();
 
     // Возврат на диск "/" через селектор дисков.
+    await openDiskMenu(user, 0);
     await user.click(screen.getAllByTestId("disk-selector-/")[0]!);
     await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/"));
     expect(screen.getByTestId("panel-tab-left-0")).toBeInTheDocument();
@@ -2550,6 +2558,7 @@ describe("DualPanelManager — вкладки фильтруются по гру
 
     await user.click(screen.getByTestId("panel-tab-new-left"));
     await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
+    await openDiskMenu(user, 0);
     await user.click(screen.getAllByTestId("disk-selector-/media/user/USB")[0]!);
     await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/"));
 
@@ -2564,7 +2573,9 @@ describe("DualPanelManager — вкладки фильтруются по гру
     await screen.findAllByTestId("disk-selector");
 
     // Переводим ПРАВУЮ панель на USB-диск; левая остаётся на диске "/".
-    await user.click(screen.getAllByTestId("disk-selector-/media/user/USB")[1]!);
+    // Открыт только popover правой панели — единственный пункт в DOM.
+    await openDiskMenu(user, 1);
+    await user.click(screen.getByTestId("disk-selector-/media/user/USB"));
     await waitFor(() => expect(screen.getByTestId("path-input-right")).toHaveValue("/media/user/USB/"));
     // Левая панель по-прежнему на диске "/" с единственной вкладкой видимой.
     expect(screen.getByTestId("panel-tab-left-0")).toBeInTheDocument();
@@ -2597,6 +2608,7 @@ describe("DualPanelManager — контекстное меню селектор�
     const mountDisk = vi.fn(() => Promise.resolve("/media/user/Games"));
     await renderReady(makeMountDeps({ mountDisk }));
     await screen.findAllByTestId("disk-selector");
+    await user.click(screen.getAllByTestId("disk-selector-trigger")[0]!);
 
     fireEvent.contextMenu(screen.getAllByTestId("disk-selector-/dev/sdc1")[0]!, {
       clientX: 5,
@@ -2612,6 +2624,7 @@ describe("DualPanelManager — контекстное меню селектор�
     const unmountDisk = vi.fn(() => Promise.resolve());
     await renderReady(makeMountDeps({ unmountDisk }));
     await screen.findAllByTestId("disk-selector");
+    await user.click(screen.getAllByTestId("disk-selector-trigger")[0]!);
 
     fireEvent.contextMenu(screen.getAllByTestId("disk-selector-/media/user/USB")[0]!, {
       clientX: 5,
@@ -2630,6 +2643,7 @@ describe("DualPanelManager — контекстное меню селектор�
     const deps = makeMountDeps({ mountDisk });
     render(<DualPanelManager deps={deps} initialPath="/home" notify={notify} />);
     await screen.findAllByTestId("disk-selector");
+    await user.click(screen.getAllByTestId("disk-selector-trigger")[0]!);
 
     fireEvent.contextMenu(screen.getAllByTestId("disk-selector-/dev/sdc1")[0]!, {
       clientX: 5,
@@ -2967,7 +2981,7 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
     await renderReady(deps);
     fireEvent.keyDown(window, { key: "d", ctrlKey: true });
     await user.click(await screen.findByTestId("hotlist-bookmark-2"));
-    expect(connect).toHaveBeenCalledWith("web", false);
+    expect(connect).toHaveBeenCalledWith("web", false, undefined);
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/srv/app"),
     );
@@ -3009,7 +3023,7 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
     await user.click(await screen.findByTestId("hotlist-bookmark-2"));
     expect(await screen.findByTestId("host-key-prompt")).toBeInTheDocument();
     await user.click(screen.getByText("Доверять и подключиться"));
-    expect(connect).toHaveBeenCalledWith("web", true);
+    expect(connect).toHaveBeenCalledWith("web", true, undefined);
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/srv/app"),
     );

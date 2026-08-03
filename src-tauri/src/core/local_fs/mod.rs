@@ -362,6 +362,28 @@ pub fn home_dir() -> Option<PathBuf> {
     dirs::home_dir()
 }
 
+/// Возвращает имя текущего ОС-пользователя (для инфо-индикатора
+/// `UserSelector` на local-источнике — только отображение, без реальной
+/// смены uid/прав). На Unix — через `getpwuid(geteuid())` (`nix`), что
+/// корректно работает и без переменных окружения (напр. под systemd/su без
+/// `$USER`). На Windows — `USERNAME` из окружения (нет прямого эквивалента
+/// `getpwuid` в стандартной библиотеке без доп. WinAPI-зависимости).
+#[cfg(unix)]
+#[must_use]
+pub fn username() -> Option<String> {
+    nix::unistd::User::from_uid(nix::unistd::Uid::effective())
+        .ok()
+        .flatten()
+        .map(|u| u.name)
+}
+
+/// См. документацию Unix-варианта выше.
+#[cfg(not(unix))]
+#[must_use]
+pub fn username() -> Option<String> {
+    std::env::var("USERNAME").ok()
+}
+
 /// Применяет изменение атрибутов к локальному файлу.
 ///
 /// На Unix: chmod (`PermissionsExt`), chown (`nix`), utimes (`filetime`).
@@ -694,6 +716,17 @@ mod tests {
     fn home_dir_available_in_test_env() {
         // В обычном окружении home есть; допускаем и None (не считаем провалом).
         let _ = home_dir();
+    }
+
+    #[test]
+    fn username_available_in_test_env() {
+        // Инфо-индикатор UserSelector на local — допускаем и None (напр. в
+        // изолированном контейнере без записи в /etc/passwd для текущего
+        // uid), но обычно в тестовом окружении CI/dev-машины он есть.
+        let name = username();
+        if let Some(name) = name {
+            assert!(!name.is_empty());
+        }
     }
 
     #[test]

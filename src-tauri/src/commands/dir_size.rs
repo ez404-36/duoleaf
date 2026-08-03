@@ -30,6 +30,10 @@ pub enum DirSizeSource {
         /// Доверять неизвестному host-key (после подтверждения в UI).
         #[serde(default, rename = "trustUnknown")]
         trust_unknown: bool,
+        /// Эффективный SSH-пользователь сессии (см. `ssh_connect`/`UserSelector`);
+        /// `None` — сессия по умолчанию.
+        #[serde(default)]
+        user: Option<String>,
     },
 }
 
@@ -93,7 +97,7 @@ pub async fn dir_size_start(
             let lister = LocalDirSizeLister;
             run_and_emit(&app, &id, &lister, &path, &cancel).await
         }
-        DirSizeSource::Remote { alias, trust_unknown } => {
+        DirSizeSource::Remote { alias, trust_unknown, user } => {
             let policy = if trust_unknown {
                 trust_all_policy()
             } else {
@@ -102,7 +106,7 @@ pub async fn dir_size_start(
             let provider = keychain_password_provider_pub();
             let session = state
                 .manager
-                .connect(&alias, policy, &provider)
+                .connect(&alias, user.as_deref(), policy, &provider)
                 .await
                 .map_err(|e| e.to_string())?;
             let lister = SftpDirSizeLister::new(session.sftp());
@@ -220,9 +224,10 @@ mod tests {
         let remote: DirSizeSource =
             serde_json::from_str(r#"{"kind":"remote","alias":"web","trustUnknown":true}"#).unwrap();
         match remote {
-            DirSizeSource::Remote { alias, trust_unknown } => {
+            DirSizeSource::Remote { alias, trust_unknown, user } => {
                 assert_eq!(alias, "web");
                 assert!(trust_unknown);
+                assert_eq!(user, None);
             }
             DirSizeSource::Local => panic!("ожидался remote"),
         }
@@ -233,6 +238,18 @@ mod tests {
         let remote: DirSizeSource = serde_json::from_str(r#"{"kind":"remote","alias":"web"}"#).unwrap();
         match remote {
             DirSizeSource::Remote { trust_unknown, .. } => assert!(!trust_unknown),
+            DirSizeSource::Local => panic!("ожидался remote"),
+        }
+    }
+
+    // Регрессия: `UserSelector` подсчёт размера remote-директории должен идти
+    // той же составной сессией `(alias, user)`, что и листинг панели.
+    #[test]
+    fn remote_source_deserializes_user_override() {
+        let remote: DirSizeSource =
+            serde_json::from_str(r#"{"kind":"remote","alias":"web","user":"root"}"#).unwrap();
+        match remote {
+            DirSizeSource::Remote { user, .. } => assert_eq!(user.as_deref(), Some("root")),
             DirSizeSource::Local => panic!("ожидался remote"),
         }
     }

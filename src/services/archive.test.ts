@@ -54,6 +54,7 @@ describe("createArchive", () => {
       alias: "web",
       dest: "/srv/a.tar.gz",
       sources,
+      user: null,
     });
   });
 });
@@ -73,6 +74,7 @@ describe("extractArchive", () => {
       alias: "web",
       src: "/srv/a.zip",
       destDir: "/srv/out",
+      user: null,
     });
   });
 });

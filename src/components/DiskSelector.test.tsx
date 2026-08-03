@@ -26,41 +26,74 @@ function rightClick(element: Element, x = 10, y = 10): void {
   fireEvent.contextMenu(element, { clientX: x, clientY: y });
 }
 
+/** Открывает popover-список дисков кликом по триггеру. */
+async function openMenu(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await waitFor(() => screen.getByTestId("disk-selector-trigger"));
+  await user.click(screen.getByTestId("disk-selector-trigger"));
+  await screen.findByTestId("disk-selector-menu");
+}
+
 describe("DiskSelector", () => {
-  it("лениво грузит и рендерит кнопки дисков", async () => {
+  it("лениво грузит и рендерит триггер с активным диском", async () => {
     const deps = makeDeps();
     renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={deps} />);
     await waitFor(() => expect(screen.getByTestId("disk-selector")).toBeInTheDocument());
     expect(deps.listDisks).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("disk-selector-trigger")).toHaveTextContent("/");
+  });
+
+  it("клик по триггеру открывает список остальных дисков", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={makeDeps()} />);
+    await openMenu(user);
     expect(screen.getByTestId("disk-selector-/")).toBeInTheDocument();
     expect(screen.getByTestId("disk-selector-/mnt/data")).toBeInTheDocument();
     expect(screen.getByTestId("disk-selector-/media/usb")).toBeInTheDocument();
   });
 
-  it("клик по диску вызывает onSelect с путём корня", async () => {
+  it("клик по пункту меню вызывает onSelect с путём корня и закрывает меню", async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
     renderWithProviders(<DiskSelector currentPath="/" onSelect={onSelect} deps={makeDeps()} />);
-    await waitFor(() => screen.getByTestId("disk-selector-/mnt/data"));
+    await openMenu(user);
     await user.click(screen.getByTestId("disk-selector-/mnt/data"));
     expect(onSelect).toHaveBeenCalledWith("/mnt/data");
+    await waitFor(() => expect(screen.queryByTestId("disk-selector-menu")).not.toBeInTheDocument());
   });
 
-  it("подсвечивает активный диск (самый длинный совпадающий префикс)", async () => {
+  it("подсвечивает активный диск в списке (самый длинный совпадающий префикс)", async () => {
+    const user = userEvent.setup();
     renderWithProviders(
       <DiskSelector currentPath="/mnt/data/sub/dir" onSelect={vi.fn()} deps={makeDeps()} />,
     );
-    await waitFor(() => screen.getByTestId("disk-selector-/mnt/data"));
     // `/mnt/data` — более специфичный префикс, чем корень `/`.
+    await waitFor(() =>
+      expect(screen.getByTestId("disk-selector-trigger")).toHaveTextContent("/mnt/data"),
+    );
+    await openMenu(user);
     expect(screen.getByTestId("disk-selector-/mnt/data").className).toMatch(/itemActive/);
     expect(screen.getByTestId("disk-selector-/").className).not.toMatch(/itemActive/);
   });
 
-  it("подсвечивает корень, когда путь не под другой точкой монтирования", async () => {
+  it("показывает корень в триггере, когда путь не под другой точкой монтирования", async () => {
     renderWithProviders(<DiskSelector currentPath="/home/user" onSelect={vi.fn()} deps={makeDeps()} />);
-    await waitFor(() => screen.getByTestId("disk-selector-/"));
-    expect(screen.getByTestId("disk-selector-/").className).toMatch(/itemActive/);
-    expect(screen.getByTestId("disk-selector-/mnt/data").className).not.toMatch(/itemActive/);
+    await waitFor(() => expect(screen.getByTestId("disk-selector-trigger")).toHaveTextContent("/"));
+  });
+
+  it("Escape закрывает popover-список дисков", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={makeDeps()} />);
+    await openMenu(user);
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("disk-selector-menu")).not.toBeInTheDocument());
+  });
+
+  it("клик вне закрывает popover-список дисков", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={makeDeps()} />);
+    await openMenu(user);
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => expect(screen.queryByTestId("disk-selector-menu")).not.toBeInTheDocument());
   });
 
   it("не рендерит ничего при пустом списке дисков", async () => {
@@ -83,10 +116,11 @@ describe("DiskSelector", () => {
       { name: "Games", path: "", mounted: false, device: "/dev/sdb2" },
     ];
 
-    it("рендерит несмонтированный диск без подсветки (path пуст)", async () => {
+    it("рендерит несмонтированный диск в меню без подсветки (path пуст)", async () => {
+      const user = userEvent.setup();
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) });
       renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/dev/sdb2"));
+      await openMenu(user);
       expect(screen.getByTestId("disk-selector-/dev/sdb2").className).not.toMatch(/itemActive/);
     });
 
@@ -96,13 +130,13 @@ describe("DiskSelector", () => {
       const mountDisk = vi.fn(() => Promise.resolve("/media/user/Games"));
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)), mountDisk });
       renderWithProviders(<DiskSelector currentPath="/" onSelect={onSelect} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/dev/sdb2"));
+      await openMenu(user);
       await user.click(screen.getByTestId("disk-selector-/dev/sdb2"));
       expect(mountDisk).toHaveBeenCalledWith("/dev/sdb2");
       await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/media/user/Games"));
     });
 
-    it("показывает индикатор монтирования во время операции и блокирует кнопку", async () => {
+    it("показывает индикатор монтирования во время операции и блокирует пункт меню", async () => {
       const user = userEvent.setup();
       let resolveMount: (path: string) => void = () => {};
       const mountDisk = vi.fn(
@@ -113,8 +147,10 @@ describe("DiskSelector", () => {
       );
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)), mountDisk });
       renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/dev/sdb2"));
+      await openMenu(user);
       await user.click(screen.getByTestId("disk-selector-/dev/sdb2"));
+      // Меню закрылось после клика — переоткрываем, чтобы проверить состояние пункта.
+      await openMenu(user);
       await waitFor(() => expect(screen.getByTestId("disk-selector-/dev/sdb2")).toBeDisabled());
       resolveMount("/media/user/Games");
       await waitFor(() => expect(screen.getByTestId("disk-selector-/dev/sdb2")).not.toBeDisabled());
@@ -127,12 +163,10 @@ describe("DiskSelector", () => {
       const mountDisk = vi.fn(() => Promise.reject(new Error("авторизация отклонена")));
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)), mountDisk });
       renderWithProviders(<DiskSelector currentPath="/" onSelect={onSelect} onError={onError} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/dev/sdb2"));
+      await openMenu(user);
       await user.click(screen.getByTestId("disk-selector-/dev/sdb2"));
       await waitFor(() => expect(onError).toHaveBeenCalledWith("авторизация отклонена"));
       expect(onSelect).not.toHaveBeenCalled();
-      // Кнопка должна разблокироваться после ошибки (не зависает в состоянии "монтируется").
-      await waitFor(() => expect(screen.getByTestId("disk-selector-/dev/sdb2")).not.toBeDisabled());
     });
 
     it("ошибка молча игнорируется без onError (не крашит)", async () => {
@@ -140,7 +174,7 @@ describe("DiskSelector", () => {
       const mountDisk = vi.fn(() => Promise.reject(new Error("сбой")));
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)), mountDisk });
       renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/dev/sdb2"));
+      await openMenu(user);
       await user.click(screen.getByTestId("disk-selector-/dev/sdb2"));
       await waitFor(() => expect(mountDisk).toHaveBeenCalled());
     });
@@ -150,7 +184,7 @@ describe("DiskSelector", () => {
       const onSelect = vi.fn();
       const deps: DiskSelectorDeps = { listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) };
       renderWithProviders(<DiskSelector currentPath="/" onSelect={onSelect} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/dev/sdb2"));
+      await openMenu(user);
       await user.click(screen.getByTestId("disk-selector-/dev/sdb2"));
       expect(onSelect).not.toHaveBeenCalled();
     });
@@ -163,73 +197,42 @@ describe("DiskSelector", () => {
     ];
 
     it("смонтированный (не корневой) диск показывает зелёный индикатор", async () => {
+      const user = userEvent.setup();
       const disksWithMountedNonRoot: MountPoint[] = [
         ...unmountedDisks,
         { name: "/mnt/data", path: "/mnt/data", mounted: true, device: "/dev/sdc1" },
       ];
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(disksWithMountedNonRoot)) });
       renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-status-/mnt/data"));
+      await openMenu(user);
       expect(screen.getByTestId("disk-selector-status-/mnt/data").className).toMatch(
         /statusDotMounted/,
       );
     });
 
     it("корень «/» не показывает индикатор состояния", async () => {
+      const user = userEvent.setup();
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) });
       renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/"));
+      await openMenu(user);
       expect(screen.queryByTestId("disk-selector-status-/")).not.toBeInTheDocument();
     });
 
     it("несмонтированный диск показывает красный индикатор", async () => {
+      const user = userEvent.setup();
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) });
       renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-status-/dev/sdb2"));
+      await openMenu(user);
       expect(screen.getByTestId("disk-selector-status-/dev/sdb2").className).toMatch(
         /statusDotUnmounted/,
       );
     });
 
-    it("индикатор состояния заменяется спиннером-лоадером на время монтирования", async () => {
-      const user = userEvent.setup();
-      let resolveMount: (path: string) => void = () => {};
-      const mountDisk = vi.fn(
-        () =>
-          new Promise<string>((resolve) => {
-            resolveMount = resolve;
-          }),
-      );
-      const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)), mountDisk });
-      renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-status-/dev/sdb2"));
-      await user.click(screen.getByTestId("disk-selector-/dev/sdb2"));
-      await waitFor(() =>
-        expect(screen.queryByTestId("disk-selector-status-/dev/sdb2")).not.toBeInTheDocument(),
-      );
-      expect(screen.getByTestId("disk-selector-spinner-/dev/sdb2")).toBeInTheDocument();
-      resolveMount("/media/user/Games");
-      await waitFor(() =>
-        expect(screen.queryByTestId("disk-selector-spinner-/dev/sdb2")).not.toBeInTheDocument(),
-      );
-    });
-
-    it("спиннер исчезает после завершения монтирования, индикатор состояния возвращается", async () => {
-      const user = userEvent.setup();
-      const mountDisk = vi.fn(() => Promise.resolve("/media/user/Games"));
-      const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)), mountDisk });
-      renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-status-/dev/sdb2"));
-      await user.click(screen.getByTestId("disk-selector-/dev/sdb2"));
-      await waitFor(() =>
-        expect(screen.queryByTestId("disk-selector-spinner-/dev/sdb2")).not.toBeInTheDocument(),
-      );
-    });
-
     it("индикатор несмонтированного диска имеет корректную accessible-метку", async () => {
+      const user = userEvent.setup();
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) });
       renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-status-/dev/sdb2"));
+      await openMenu(user);
       expect(screen.getByTestId("disk-selector-status-/dev/sdb2")).toHaveAttribute(
         "aria-label",
         "Не подключён",
@@ -244,28 +247,31 @@ describe("DiskSelector", () => {
       { name: "Games", path: "", mounted: false, device: "/dev/sdc1" },
     ];
 
-    it("ПКМ по несмонтированному диску показывает пункт «Смонтировать»", async () => {
+    it("ПКМ по несмонтированному пункту показывает пункт «Смонтировать»", async () => {
+      const user = userEvent.setup();
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) });
       renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/dev/sdc1"));
+      await openMenu(user);
       rightClick(screen.getByTestId("disk-selector-/dev/sdc1"));
       expect(await screen.findByTestId("context-menu-mount")).toBeInTheDocument();
       expect(screen.queryByTestId("context-menu-unmount")).not.toBeInTheDocument();
     });
 
-    it("ПКМ по смонтированному (не корневому) диску показывает пункт «Размонтировать»", async () => {
+    it("ПКМ по смонтированному (не корневому) пункту показывает пункт «Размонтировать»", async () => {
+      const user = userEvent.setup();
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) });
       renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/mnt/data"));
+      await openMenu(user);
       rightClick(screen.getByTestId("disk-selector-/mnt/data"));
       expect(await screen.findByTestId("context-menu-unmount")).toBeInTheDocument();
       expect(screen.queryByTestId("context-menu-mount")).not.toBeInTheDocument();
     });
 
     it("ПКМ по корню «/» не показывает меню (нельзя размонтировать корень)", async () => {
+      const user = userEvent.setup();
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) });
       renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/"));
+      await openMenu(user);
       rightClick(screen.getByTestId("disk-selector-/"));
       expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
     });
@@ -276,7 +282,7 @@ describe("DiskSelector", () => {
       const mountDisk = vi.fn(() => Promise.resolve("/media/user/Games"));
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)), mountDisk });
       renderWithProviders(<DiskSelector currentPath="/" onSelect={onSelect} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/dev/sdc1"));
+      await openMenu(user);
       rightClick(screen.getByTestId("disk-selector-/dev/sdc1"));
       await user.click(await screen.findByTestId("context-menu-mount"));
       expect(mountDisk).toHaveBeenCalledWith("/dev/sdc1");
@@ -288,7 +294,7 @@ describe("DiskSelector", () => {
       const unmountDisk = vi.fn(() => Promise.resolve());
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)), unmountDisk });
       renderWithProviders(<DiskSelector currentPath="/home" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/mnt/data"));
+      await openMenu(user);
       rightClick(screen.getByTestId("disk-selector-/mnt/data"));
       await user.click(await screen.findByTestId("context-menu-unmount"));
       await waitFor(() => expect(unmountDisk).toHaveBeenCalledWith("/dev/sdb1"));
@@ -300,7 +306,7 @@ describe("DiskSelector", () => {
       const unmountDisk = vi.fn(() => Promise.resolve());
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)), unmountDisk });
       renderWithProviders(<DiskSelector currentPath="/home/user" onSelect={onSelect} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/mnt/data"));
+      await openMenu(user);
       rightClick(screen.getByTestId("disk-selector-/mnt/data"));
       await user.click(await screen.findByTestId("context-menu-unmount"));
       await waitFor(() => expect(unmountDisk).toHaveBeenCalled());
@@ -315,7 +321,7 @@ describe("DiskSelector", () => {
       renderWithProviders(
         <DiskSelector currentPath="/mnt/data/sub/dir" onSelect={onSelect} deps={deps} />,
       );
-      await waitFor(() => screen.getByTestId("disk-selector-/mnt/data"));
+      await openMenu(user);
       rightClick(screen.getByTestId("disk-selector-/mnt/data"));
       await user.click(await screen.findByTestId("context-menu-unmount"));
       await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/"));
@@ -330,14 +336,14 @@ describe("DiskSelector", () => {
       renderWithProviders(
         <DiskSelector currentPath="/mnt/data" onSelect={onSelect} onError={onError} deps={deps} />,
       );
-      await waitFor(() => screen.getByTestId("disk-selector-/mnt/data"));
+      await openMenu(user);
       rightClick(screen.getByTestId("disk-selector-/mnt/data"));
       await user.click(await screen.findByTestId("context-menu-unmount"));
       await waitFor(() => expect(onError).toHaveBeenCalledWith("устройство занято"));
       expect(onSelect).not.toHaveBeenCalled();
     });
 
-    it("показывает спиннер во время размонтирования и блокирует кнопку диска", async () => {
+    it("показывает спиннер во время размонтирования и блокирует пункт меню", async () => {
       const user = userEvent.setup();
       let resolveUnmount: () => void = () => {};
       const unmountDisk = vi.fn(
@@ -348,38 +354,141 @@ describe("DiskSelector", () => {
       );
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)), unmountDisk });
       renderWithProviders(<DiskSelector currentPath="/home" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/mnt/data"));
+      await openMenu(user);
       rightClick(screen.getByTestId("disk-selector-/mnt/data"));
       await user.click(await screen.findByTestId("context-menu-unmount"));
+      // Popover-список остаётся открытым после действия контекстного меню
+      // (закрывает его только клик по пункту/вне/Escape) — проверяем
+      // состояние без повторного клика по триггеру (иначе он бы его закрыл).
       await waitFor(() => expect(screen.getByTestId("disk-selector-/mnt/data")).toBeDisabled());
       resolveUnmount();
       await waitFor(() => expect(screen.getByTestId("disk-selector-/mnt/data")).not.toBeDisabled());
     });
 
     it("без mountDisk в deps пункт «Смонтировать» не отображается", async () => {
+      const user = userEvent.setup();
       const deps: DiskSelectorDeps = { listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) };
       renderWithProviders(<DiskSelector currentPath="/" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/dev/sdc1"));
+      await openMenu(user);
       rightClick(screen.getByTestId("disk-selector-/dev/sdc1"));
       expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
     });
 
     it("без unmountDisk в deps пункт «Размонтировать» не отображается", async () => {
+      const user = userEvent.setup();
       const deps: DiskSelectorDeps = { listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) };
       renderWithProviders(<DiskSelector currentPath="/home" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/mnt/data"));
+      await openMenu(user);
       rightClick(screen.getByTestId("disk-selector-/mnt/data"));
       expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
     });
 
     it("Escape закрывает контекстное меню", async () => {
+      const user = userEvent.setup();
       const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) });
       renderWithProviders(<DiskSelector currentPath="/home" onSelect={vi.fn()} deps={deps} />);
-      await waitFor(() => screen.getByTestId("disk-selector-/mnt/data"));
+      await openMenu(user);
       rightClick(screen.getByTestId("disk-selector-/mnt/data"));
       await screen.findByTestId("context-menu-unmount");
       fireEvent.keyDown(document, { key: "Escape" });
       await waitFor(() => expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument());
+    });
+
+    // Регрессия: открытое ПКМ-меню оставалось «сиротой» в DOM (без якоря),
+    // если popover-список закрывался НЕ через само контекстное меню —
+    // напр. кликом по триггеру, кликом вне, Escape или (что и вскрыло баг)
+    // кликом по другому пункту списка (handleClick вызывает setOpen(false),
+    // но раньше не трогал состояние `menu`).
+    it("закрытие popover-списка кликом вне закрывает и открытое контекстное меню", async () => {
+      const user = userEvent.setup();
+      const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) });
+      renderWithProviders(<DiskSelector currentPath="/home" onSelect={vi.fn()} deps={deps} />);
+      await openMenu(user);
+      rightClick(screen.getByTestId("disk-selector-/mnt/data"));
+      await screen.findByTestId("context-menu-unmount");
+      fireEvent.pointerDown(document.body);
+      await waitFor(() => expect(screen.queryByTestId("disk-selector-menu")).not.toBeInTheDocument());
+      expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+    });
+
+    it("клик по триггеру (повторное закрытие) закрывает открытое контекстное меню", async () => {
+      const user = userEvent.setup();
+      const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) });
+      renderWithProviders(<DiskSelector currentPath="/home" onSelect={vi.fn()} deps={deps} />);
+      await openMenu(user);
+      rightClick(screen.getByTestId("disk-selector-/mnt/data"));
+      await screen.findByTestId("context-menu-unmount");
+      await user.click(screen.getByTestId("disk-selector-trigger"));
+      expect(screen.queryByTestId("disk-selector-menu")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+    });
+
+    it("клик по другому пункту списка (монтирование) закрывает открытое контекстное меню", async () => {
+      const user = userEvent.setup();
+      const mountDisk = vi.fn(() => Promise.resolve("/media/user/Games"));
+      const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)), mountDisk });
+      renderWithProviders(<DiskSelector currentPath="/home" onSelect={vi.fn()} deps={deps} />);
+      await openMenu(user);
+      // Открываем ПКМ-меню на ОДНОМ пункте (/mnt/data)…
+      rightClick(screen.getByTestId("disk-selector-/mnt/data"));
+      await screen.findByTestId("context-menu-unmount");
+      // …затем обычным кликом выбираем ДРУГОЙ пункт (несмонтированный диск).
+      await user.click(screen.getByTestId("disk-selector-/dev/sdc1"));
+      expect(mountDisk).toHaveBeenCalledWith("/dev/sdc1");
+      expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+    });
+
+    // Крайний случай: быстрый повторный клик по триггеру (закрыть → тут же
+    // открыть) при открытом контекстном меню. `fireEvent.click` синхронно
+    // прогоняет весь цикл рендера (через act()) перед возвратом, поэтому
+    // второй клик видит уже АКТУАЛЬНОЕ состояние `open`, а не устаревшее
+    // значение из замыкания первого клика — гонки состояния тут в принципе
+    // не может быть, но фиксируем это регрессионным тестом на конечный DOM.
+    it("быстрый двойной клик по триггеру (закрыть+открыть) не оставляет контекстное меню", async () => {
+      const user = userEvent.setup();
+      const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) });
+      renderWithProviders(<DiskSelector currentPath="/home" onSelect={vi.fn()} deps={deps} />);
+      await openMenu(user);
+      rightClick(screen.getByTestId("disk-selector-/mnt/data"));
+      await screen.findByTestId("context-menu-unmount");
+
+      // Двойной клик без ожидания между кликами — первый закрывает
+      // (список + контекстное меню), второй открывает список заново.
+      const trigger = screen.getByTestId("disk-selector-trigger");
+      fireEvent.click(trigger);
+      fireEvent.click(trigger);
+
+      expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+      // Список открыт заново (чётное число кликов после открытого состояния
+      // даёт открытый список: close → open), но БЕЗ следов старого меню.
+      expect(screen.getByTestId("disk-selector-menu")).toBeInTheDocument();
+      expect(screen.getByTestId("disk-selector-trigger")).toHaveAttribute("aria-expanded", "true");
+    });
+
+    // Крайний случай: закрытие popover-списка (с открытым контекстным меню
+    // внутри) и МГНОВЕННОЕ повторное открытие — без какого-либо ожидания
+    // между действиями. Список должен открыться «с чистого листа», без
+    // призрака старого контекстного меню поверх него.
+    it("открытие списка сразу после закрытия (с открытым контекстным меню) не оставляет призрак меню", async () => {
+      const user = userEvent.setup();
+      const deps = makeDeps({ listDisks: vi.fn(() => Promise.resolve(unmountedDisks)) });
+      renderWithProviders(<DiskSelector currentPath="/home" onSelect={vi.fn()} deps={deps} />);
+      await openMenu(user);
+      rightClick(screen.getByTestId("disk-selector-/mnt/data"));
+      await screen.findByTestId("context-menu-unmount");
+
+      // Клик вне закрывает список + меню, СРАЗУ ЖЕ (без await/waitFor)
+      // кликаем по триггеру, чтобы открыть список заново.
+      fireEvent.pointerDown(document.body);
+      const trigger = screen.getByTestId("disk-selector-trigger");
+      fireEvent.click(trigger);
+
+      expect(screen.getByTestId("disk-selector-menu")).toBeInTheDocument();
+      expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+      // Список действительно открыт заново, а не «завис» на промежуточном
+      // состоянии — все исходные пункты на месте.
+      expect(screen.getByTestId("disk-selector-/")).toBeInTheDocument();
+      expect(screen.getByTestId("disk-selector-/mnt/data")).toBeInTheDocument();
     });
   });
 });

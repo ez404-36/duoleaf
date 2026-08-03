@@ -62,6 +62,7 @@ pub fn run() {
             commands::fs::fs_local_delete,
             commands::fs::fs_local_trash,
             commands::fs::fs_home_dir,
+            commands::fs::fs_local_username,
             commands::fs::fs_local_view,
             commands::fs::fs_local_set_attrs,
             commands::fs::fs_local_read_link,

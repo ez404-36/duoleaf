@@ -8,6 +8,7 @@ import type { FsError } from "@/types/fsError";
 import { toFsError } from "@/types/fsError";
 import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
+import ComputerIcon from "@/assets/icons/computer.svg?react";
 import styles from "./HostSelector.module.css";
 
 /** Инъекция зависимостей — для тестируемости без Tauri. */
@@ -111,6 +112,7 @@ export function HostSelector({ source, onSelect, deps = defaultDeps }: HostSelec
 
   return (
     <div ref={rootRef} className={styles.root}>
+      <ComputerIcon className={styles.icon} aria-hidden="true" data-testid="host-selector-icon" />
       <button
         type="button"
         className={styles.trigger}

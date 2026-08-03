@@ -25,40 +25,41 @@
 }
 
 /*
- * Колонка панели: хост-селектор (auto) → селектор дисков (auto) → строка
- * вкладок (auto) → файловая панель (1fr). min-height:0 обязателен, чтобы
- * вложенный список FilePanel (overflow:auto) корректно скроллился внутри
- * грид-ячейки, а не растягивал её.
+ * Колонка панели: общая верхняя строка (host + user + disk + свободное
+ * место, auto) → строка вкладок (auto) → файловая панель (1fr). min-height:0
+ * обязателен, чтобы вложенный список FilePanel (overflow:auto) корректно
+ * скроллился внутри грид-ячейки, а не растягивал её.
  */
 .panelColumn {
   display: grid;
-  grid-template-rows: auto auto auto 1fr;
+  grid-template-rows: auto auto 1fr;
   min-height: 0;
   min-width: 0;
 }
 
-/* Ряд хост-селектора над селектором дисков (переключение local ↔ SSH-хост). */
-.hostBar {
+/*
+ * Единая верхняя строка панели: хост-селектор → селектор пользователя
+ * (только remote, см. UserSelector) → селектор дисков (только local, см.
+ * DiskSelector) → ...spacer... → индикатор свободного места. Все три
+ * селектора — тот же popover-паттерн (триггер + выпадающий список).
+ * Зеленоватый фон окна (`--color-bg`) — тот же приём, что `.header`/
+ * `.filterBar` FilePanel: контраст с белыми триггерами селекторов
+ * (`--color-bg-panel`).
+ */
+.topBar {
   display: flex;
   align-items: center;
+  gap: var(--space-3);
   padding: var(--space-2) var(--space-4);
-  background: var(--color-bg-panel);
+  background: var(--color-bg);
 }
 
-/*
- * Ряд селектора дисков (DiskSelector) между хост-селектором и вкладками
- * директорий — рендерится всегда (даже для remote-источника, где диска нет),
- * чтобы не сбить auto-placement 4-рядного грида `.panelColumn`; в этом случае
- * он пуст и схлопывается в 0 без видимого зазора (:empty).
- */
-.diskBar {
-  display: flex;
-  padding: var(--space-1) var(--space-4) 0;
-  background: var(--color-bg-panel);
-}
-
-.diskBar:empty {
-  padding: 0;
+.diskUsage {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  white-space: nowrap;
 }
 
 .functionKeys {

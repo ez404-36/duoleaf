@@ -36,7 +36,7 @@ export interface DirSizeHandle {
 function dirSizeSource(source: PanelSource): Record<string, unknown> {
   return source.kind === "local"
     ? { kind: "local" }
-    : { kind: "remote", alias: source.alias, trustUnknown: true };
+    : { kind: "remote", alias: source.alias, trustUnknown: true, user: source.user ?? null };
 }
 
 /**

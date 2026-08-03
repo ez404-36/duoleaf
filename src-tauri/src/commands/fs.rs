@@ -188,6 +188,13 @@ pub fn fs_home_dir() -> Option<String> {
     local_fs::home_dir().map(|p| p.to_string_lossy().into_owned())
 }
 
+/// Возвращает имя текущего ОС-пользователя — инфо-индикатор `UserSelector`
+/// на local-источнике (см. `local_fs::username`).
+#[tauri::command]
+pub fn fs_local_username() -> Option<String> {
+    local_fs::username()
+}
+
 /// Просмотр локального файла (F3).
 #[tauri::command]
 pub fn fs_local_view(path: String) -> Result<ViewContent, CommandError> {
@@ -228,13 +235,17 @@ pub fn keychain_password_provider_pub() -> PasswordProvider {
 /// Подключается к remote-хосту (или переиспользует сессию) и листит директорию.
 ///
 /// `trust_unknown` = true применяет trust-all-политику (после подтверждения
-/// пользователя в UI); иначе неизвестные ключи отклоняются.
+/// пользователя в UI); иначе неизвестные ключи отклоняются. `user`, если
+/// задан, переопределяет SSH-пользователя сессии (см. `ssh_connect`) — панель
+/// с активным `UserSelector`-переключением обязана листить директорию именно
+/// той сессией, что показывает пользователю, а не дефолтной сессией alias.
 #[tauri::command]
 pub async fn fs_remote_list(
     state: tauri::State<'_, AppState>,
     alias: String,
     path: String,
     trust_unknown: bool,
+    user: Option<String>,
 ) -> Result<Vec<FileEntry>, CommandError> {
     let policy = if trust_unknown {
         trust_all_policy()
@@ -244,7 +255,7 @@ pub async fn fs_remote_list(
     let provider = keychain_password_provider();
     let session = state
         .manager
-        .connect(&alias, policy, &provider)
+        .connect(&alias, user.as_deref(), policy, &provider)
         .await
         // Сбой подключения (хост не найден, аутентификация, host-key) — не
         // файловая ошибка: кода из набора `FsErrorCode` у неё нет, а её
@@ -266,10 +277,11 @@ pub async fn fs_remote_lstat(
     state: tauri::State<'_, AppState>,
     alias: String,
     path: String,
+    user: Option<String>,
 ) -> Result<FileEntry, CommandError> {
     let session = state
         .manager
-        .get(&alias)
+        .get(&alias, user.as_deref())
         .await
         .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     session.sftp().lstat(&path).await.map_err(CommandError::from_err)
@@ -288,10 +300,11 @@ pub async fn fs_remote_lstat(
 pub async fn fs_remote_home_dir(
     state: tauri::State<'_, AppState>,
     alias: String,
+    user: Option<String>,
 ) -> Result<String, CommandError> {
     let session = state
         .manager
-        .get(&alias)
+        .get(&alias, user.as_deref())
         .await
         .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     session
@@ -309,10 +322,11 @@ pub async fn fs_remote_count_entries(
     state: tauri::State<'_, AppState>,
     alias: String,
     path: String,
+    user: Option<String>,
 ) -> Result<u64, CommandError> {
     let session = state
         .manager
-        .get(&alias)
+        .get(&alias, user.as_deref())
         .await
         .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     session
@@ -331,10 +345,11 @@ pub async fn fs_remote_disk_usage(
     state: tauri::State<'_, AppState>,
     alias: String,
     path: String,
+    user: Option<String>,
 ) -> Result<Option<DiskUsage>, CommandError> {
     let session = state
         .manager
-        .get(&alias)
+        .get(&alias, user.as_deref())
         .await
         .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     session
@@ -350,10 +365,11 @@ pub async fn fs_remote_mkdir(
     state: tauri::State<'_, AppState>,
     alias: String,
     path: String,
+    user: Option<String>,
 ) -> Result<(), CommandError> {
     let session = state
         .manager
-        .get(&alias)
+        .get(&alias, user.as_deref())
         .await
         .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     session.sftp().mkdir(&path).await.map_err(CommandError::from_err)
@@ -366,10 +382,11 @@ pub async fn fs_remote_rename(
     alias: String,
     from: String,
     to: String,
+    user: Option<String>,
 ) -> Result<(), CommandError> {
     let session = state
         .manager
-        .get(&alias)
+        .get(&alias, user.as_deref())
         .await
         .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     session
@@ -386,10 +403,11 @@ pub async fn fs_remote_delete(
     alias: String,
     path: String,
     is_dir: bool,
+    user: Option<String>,
 ) -> Result<(), CommandError> {
     let session = state
         .manager
-        .get(&alias)
+        .get(&alias, user.as_deref())
         .await
         .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     if is_dir {
@@ -417,10 +435,11 @@ pub async fn fs_remote_set_attrs(
     alias: String,
     path: String,
     change: AttrChange,
+    user: Option<String>,
 ) -> Result<(), CommandError> {
     let session = state
         .manager
-        .get(&alias)
+        .get(&alias, user.as_deref())
         .await
         .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     session
@@ -436,10 +455,11 @@ pub async fn fs_remote_read_link(
     state: tauri::State<'_, AppState>,
     alias: String,
     path: String,
+    user: Option<String>,
 ) -> Result<String, CommandError> {
     let session = state
         .manager
-        .get(&alias)
+        .get(&alias, user.as_deref())
         .await
         .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     session
@@ -476,8 +496,15 @@ pub async fn fs_disconnect(
 pub enum EndpointSpec {
     /// Локальный путь к файлу.
     Local { path: String },
-    /// Remote-путь по alias.
-    Remote { alias: String, path: String },
+    /// Remote-путь по alias. `user` — эффективный SSH-пользователь сессии
+    /// (см. `ssh_connect`/`TransportManager` — составной ключ пула);
+    /// `None` — сессия по умолчанию (без `UserSelector`-override).
+    Remote {
+        alias: String,
+        path: String,
+        #[serde(default)]
+        user: Option<String>,
+    },
 }
 
 /// Копирует (или перемещает) один файл между конечными точками. Поддерживает
@@ -506,10 +533,13 @@ pub async fn fs_copy_entry(
                     .map_err(CommandError::from_err)?;
             }
         }
-        (EndpointSpec::Local { path: src }, EndpointSpec::Remote { alias, path: dst }) => {
+        (
+            EndpointSpec::Local { path: src },
+            EndpointSpec::Remote { alias, path: dst, user },
+        ) => {
             let session = state
                 .manager
-                .get(alias)
+                .get(alias, user.as_deref())
                 .await
                 .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
             fileops::copy_local_to_remote(session.sftp(), &PathBuf::from(src), dst, None, &cancel, noop)
@@ -519,10 +549,13 @@ pub async fn fs_copy_entry(
                 std::fs::remove_file(src).map_err(CommandError::from_err)?;
             }
         }
-        (EndpointSpec::Remote { alias, path: src }, EndpointSpec::Local { path: dst }) => {
+        (
+            EndpointSpec::Remote { alias, path: src, user },
+            EndpointSpec::Local { path: dst },
+        ) => {
             let session = state
                 .manager
-                .get(alias)
+                .get(alias, user.as_deref())
                 .await
                 .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
             fileops::copy_remote_to_local(session.sftp(), src, &PathBuf::from(dst), &cancel, noop)
@@ -540,20 +573,22 @@ pub async fn fs_copy_entry(
             EndpointSpec::Remote {
                 alias: src_alias,
                 path: src,
+                user: src_user,
             },
             EndpointSpec::Remote {
                 alias: dst_alias,
                 path: dst,
+                user: dst_user,
             },
         ) => {
             let src_session = state
                 .manager
-                .get(src_alias)
+                .get(src_alias, src_user.as_deref())
                 .await
                 .ok_or_else(|| CommandError::other(format!("нет активной сессии для {src_alias}")))?;
             let dst_session = state
                 .manager
-                .get(dst_alias)
+                .get(dst_alias, dst_user.as_deref())
                 .await
                 .ok_or_else(|| CommandError::other(format!("нет активной сессии для {dst_alias}")))?;
             fileops::copy_remote_to_remote(
@@ -822,6 +857,12 @@ mod tests {
     fn home_dir_command() {
         // Может быть None в экзотическом окружении — не считаем провалом.
         let _ = fs_home_dir();
+    }
+
+    #[test]
+    fn local_username_command() {
+        // Может быть None в экзотическом окружении — не считаем провалом.
+        let _ = fs_local_username();
     }
 
     #[cfg(unix)]

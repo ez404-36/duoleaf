@@ -1,0 +1,103 @@
+.root {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* Декоративная иконка пользователя слева от триггера — не интерактивна,
+   только визуальный лейбл группы (тот же паттерн, что HostSelector.icon). */
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-muted);
+}
+
+.trigger {
+  max-width: 120px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-panel);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.trigger:hover {
+  border-color: var(--color-border-strong);
+}
+
+.trigger:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* Local-источник: инфо-индикатор ОС-пользователя, popover недоступен (нет
+   механизма локальной элевации прав) — визуально отличается от активного
+   remote-триггера. */
+.trigger:disabled {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.trigger:disabled:hover {
+  border-color: var(--color-border);
+}
+
+.menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  min-width: 120px;
+  max-height: 200px;
+  overflow: auto;
+  margin-top: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-panel);
+  box-shadow: var(--shadow-md);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  /* Прозрачная рамка в базовом состоянии — hover меняет только цвет, без
+     сдвига layout (см. .item:hover). */
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.item:hover {
+  border-color: var(--color-border-strong);
+}
+
+.itemActive {
+  background: var(--color-bg-selected);
+  font-weight: 600;
+}
+
+/* Override поверх `.item:hover` — иначе hover на выбранном пользователе
+   затирал бы акцентную подсветку бледным `--color-bg-hover` (см. аналогичный
+   fix в HostSelector/DiskSelector). */
+.itemActive:hover {
+  background: var(--color-bg-selected);
+}

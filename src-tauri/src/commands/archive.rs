@@ -138,6 +138,9 @@ async fn upload_tree(
 /// Создаёт архив на remote-хосте `alias` из remote-источников: скачивает их во
 /// temp, пакует локально, загружает архив обратно на remote-путь `dest`.
 ///
+/// `user`, если задан, выбирает сессию, открытую под конкретным SSH-
+/// пользователем (см. `ssh_connect`/`UserSelector` — составной ключ пула).
+///
 /// # Errors
 /// [`CommandError`] при отсутствии сессии/сбое передачи/архивации.
 #[tauri::command]
@@ -146,10 +149,11 @@ pub async fn archive_create_remote(
     alias: String,
     dest: String,
     sources: Vec<ArchiveSource>,
+    user: Option<String>,
 ) -> Result<(), CommandError> {
     let session = state
         .manager
-        .get(&alias)
+        .get(&alias, user.as_deref())
         .await
         .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     let sftp = session.sftp();
@@ -198,6 +202,9 @@ pub async fn archive_create_remote(
 /// Распаковывает remote-архив: скачивает его во temp, распаковывает локально,
 /// загружает результат в remote-директорию `dest_dir`.
 ///
+/// `user`, если задан, выбирает сессию, открытую под конкретным SSH-
+/// пользователем (см. `ssh_connect`/`UserSelector` — составной ключ пула).
+///
 /// # Errors
 /// [`CommandError`] при отсутствии сессии/сбое передачи/распаковки.
 #[tauri::command]
@@ -206,10 +213,11 @@ pub async fn archive_extract_remote(
     alias: String,
     src: String,
     dest_dir: String,
+    user: Option<String>,
 ) -> Result<(), CommandError> {
     let session = state
         .manager
-        .get(&alias)
+        .get(&alias, user.as_deref())
         .await
         .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     let sftp = session.sftp();

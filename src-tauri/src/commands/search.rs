@@ -33,6 +33,10 @@ pub enum SearchSource {
         /// Доверять неизвестному host-key (после подтверждения в UI).
         #[serde(default, rename = "trustUnknown")]
         trust_unknown: bool,
+        /// Эффективный SSH-пользователь сессии (см. `ssh_connect`/`UserSelector`);
+        /// `None` — сессия по умолчанию.
+        #[serde(default)]
+        user: Option<String>,
     },
 }
 
@@ -105,6 +109,7 @@ pub async fn search_start(
         SearchSource::Remote {
             alias,
             trust_unknown,
+            user,
         } => {
             let policy = if trust_unknown {
                 trust_all_policy()
@@ -114,7 +119,7 @@ pub async fn search_start(
             let provider = keychain_password_provider_pub();
             let session = state
                 .manager
-                .connect(&alias, policy, &provider)
+                .connect(&alias, user.as_deref(), policy, &provider)
                 .await
                 .map_err(CommandError::from_err)?;
             let lister = SftpLister::new(session.sftp());
@@ -261,9 +266,11 @@ mod tests {
             SearchSource::Remote {
                 alias,
                 trust_unknown,
+                user,
             } => {
                 assert_eq!(alias, "web");
                 assert!(trust_unknown);
+                assert_eq!(user, None);
             }
             SearchSource::Local => panic!("ожидался remote"),
         }
@@ -275,6 +282,18 @@ mod tests {
             serde_json::from_str(r#"{"kind":"remote","alias":"web"}"#).unwrap();
         match remote {
             SearchSource::Remote { trust_unknown, .. } => assert!(!trust_unknown),
+            SearchSource::Local => panic!("ожидался remote"),
+        }
+    }
+
+    // Регрессия: `UserSelector` поиск должен идти той же составной сессией
+    // `(alias, user)`, что и листинг панели.
+    #[test]
+    fn remote_source_deserializes_user_override() {
+        let remote: SearchSource =
+            serde_json::from_str(r#"{"kind":"remote","alias":"web","user":"root"}"#).unwrap();
+        match remote {
+            SearchSource::Remote { user, .. } => assert_eq!(user.as_deref(), Some("root")),
             SearchSource::Local => panic!("ожидался remote"),
         }
     }

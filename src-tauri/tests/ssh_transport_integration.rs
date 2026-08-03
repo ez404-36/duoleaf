@@ -361,7 +361,7 @@ async fn transport_manager_connect_persists_tofu_key_to_known_hosts() {
     assert!(!known_hosts_path.exists());
 
     let session = mgr
-        .connect("testhost", trust_all_policy(), &provider)
+        .connect("testhost", None, trust_all_policy(), &provider)
         .await
         .expect("первый connect (TOFU Unknown, принят) должен пройти");
     assert!(matches!(
@@ -382,7 +382,7 @@ async fn transport_manager_connect_persists_tofu_key_to_known_hosts() {
         Some(known_hosts_path.clone()),
     );
     let session2 = mgr2
-        .connect("testhost", reject_unknown_policy(), &provider)
+        .connect("testhost", None, reject_unknown_policy(), &provider)
         .await
         .expect("второй connect должен пройти без вопроса (ключ уже trusted)");
     assert_eq!(

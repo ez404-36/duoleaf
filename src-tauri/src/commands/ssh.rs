@@ -121,6 +121,13 @@ pub struct ConnectResult {
 
 /// Подключается (или переиспользует существующую сессию) к хосту `alias`.
 ///
+/// `user_override`, если задан, переопределяет SSH-пользователя для ЭТОГО
+/// подключения без изменения `~/.ssh/config` (временное переключение из
+/// `UserSelector`, напр. на `root`). `None`/отсутствие — прежнее поведение:
+/// `User` хоста из инвентаря, а если не задан — `root`. Разные значения
+/// `user_override` для одного `alias` открывают НЕЗАВИСИМЫЕ сессии (см.
+/// `TransportManager` — составной ключ пула).
+///
 /// # Errors
 /// [`CommandError`] для сбоев, отличных от отклонения host-key и провала
 /// аутентификации (хост не найден, сетевая ошибка, сбой открытия SFTP) —
@@ -130,6 +137,7 @@ pub async fn ssh_connect(
     state: tauri::State<'_, AppState>,
     alias: String,
     trust_unknown: bool,
+    user_override: Option<String>,
 ) -> Result<ConnectResult, CommandError> {
     let policy = if trust_unknown {
         trust_all_policy()
@@ -137,7 +145,11 @@ pub async fn ssh_connect(
         reject_unknown_policy()
     };
     let provider = keychain_password_provider_pub();
-    match state.manager.connect(&alias, policy, &provider).await {
+    match state
+        .manager
+        .connect(&alias, user_override.as_deref(), policy, &provider)
+        .await
+    {
         Ok(_) => Ok(ConnectResult {
             connected: true,
             host_key_decision: None,

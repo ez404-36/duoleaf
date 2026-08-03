@@ -617,43 +617,6 @@ describe("FilePanel", () => {
     expect(screen.getByTestId("context-menu")).not.toHaveTextContent("Вставить");
   });
 
-  describe("индикатор свободного места", () => {
-    it("показывает «свободно X из Y», когда diskUsage вернул данные (RU)", async () => {
-      const diskUsage = vi.fn(() => Promise.resolve({ freeBytes: 10240, totalBytes: 20480 }));
-      renderWithProviders(
-        <FilePanel panel={makeController()} active onActivate={vi.fn()} diskUsage={diskUsage} />,
-      );
-      const el = await screen.findByTestId("disk-usage");
-      expect(el).toHaveTextContent("свободно 10 Кб из 20 Кб");
-      expect(diskUsage).toHaveBeenCalledWith("/home");
-    });
-
-    it("локализует метку (EN)", async () => {
-      const diskUsage = vi.fn(() => Promise.resolve({ freeBytes: 10240, totalBytes: 20480 }));
-      renderWithProviders(
-        <FilePanel panel={makeController()} active onActivate={vi.fn()} diskUsage={diskUsage} />,
-        { locale: "en" },
-      );
-      // formatSize не локализует единицы (всегда «Кб»); локализуется только шаблон.
-      const el = await screen.findByTestId("disk-usage");
-      expect(el).toHaveTextContent("10 Кб free of 20 Кб");
-    });
-
-    it("не рендерит индикатор, когда diskUsage вернул null", async () => {
-      const diskUsage = vi.fn(() => Promise.resolve(null));
-      renderWithProviders(
-        <FilePanel panel={makeController()} active onActivate={vi.fn()} diskUsage={diskUsage} />,
-      );
-      await waitFor(() => expect(diskUsage).toHaveBeenCalled());
-      expect(screen.queryByTestId("disk-usage")).not.toBeInTheDocument();
-    });
-
-    it("не рендерит индикатор без пропа diskUsage", () => {
-      renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />);
-      expect(screen.queryByTestId("disk-usage")).not.toBeInTheDocument();
-    });
-  });
-
   describe("inline-фильтр", () => {
     it("рендерит поле фильтра", () => {
       renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />);

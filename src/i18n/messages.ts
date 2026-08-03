@@ -313,6 +313,12 @@ export const ru = {
   "hostSelector.connecting": "Подключение к {alias}…",
   "hostSelector.connectError": "Не удалось подключиться к {alias}: {message}",
 
+  // Селектор пользователя панели (переключение SSH User для remote; local — заглушка)
+  "userSelector.label": "Пользователь сессии",
+  "userSelector.open": "Выбрать пользователя",
+  "userSelector.unavailableLocal": "Смена пользователя локальной ФС недоступна",
+  "userSelector.root": "root",
+
   // Запрос пароля SSH-хоста (agent/ключ не сработали)
   "passwordPrompt.title": "Пароль для {host}",
   "passwordPrompt.hint":
@@ -632,6 +638,11 @@ export const en: Record<MessageKey, string> = {
   "hostSelector.empty": "No SSH hosts — add an entry to ~/.ssh/config.",
   "hostSelector.connecting": "Connecting to {alias}…",
   "hostSelector.connectError": "Failed to connect to {alias}: {message}",
+
+  "userSelector.label": "Session user",
+  "userSelector.open": "Choose user",
+  "userSelector.unavailableLocal": "Switching local FS user is unavailable",
+  "userSelector.root": "root",
 
   "passwordPrompt.title": "Password for {host}",
   "passwordPrompt.hint":

@@ -62,6 +62,7 @@ describe("listDir", () => {
       alias: "web",
       path: "/srv",
       trustUnknown: true,
+      user: null,
     });
   });
 
@@ -89,6 +90,7 @@ describe("countEntries", () => {
     expect(invokeMock).toHaveBeenCalledWith("fs_remote_count_entries", {
       alias: "web",
       path: "/srv",
+      user: null,
     });
   });
 
@@ -116,6 +118,7 @@ describe("diskUsage", () => {
     expect(invokeMock).toHaveBeenCalledWith("fs_remote_disk_usage", {
       alias: "web",
       path: "/srv",
+      user: null,
     });
   });
 
@@ -314,7 +317,7 @@ describe("mutating commands", () => {
     await makeDir(local, "/d");
     expect(invokeMock).toHaveBeenCalledWith("fs_local_mkdir", { path: "/d" });
     await makeDir(remote, "/d");
-    expect(invokeMock).toHaveBeenCalledWith("fs_remote_mkdir", { alias: "web", path: "/d" });
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_mkdir", { alias: "web", path: "/d", user: null });
   });
 
   it("createFile", async () => {
@@ -341,6 +344,7 @@ describe("mutating commands", () => {
       alias: "web",
       from: "/a",
       to: "/b",
+      user: null,
     });
   });
 
@@ -353,6 +357,7 @@ describe("mutating commands", () => {
       alias: "web",
       path: "/d",
       isDir: true,
+      user: null,
     });
   });
 
@@ -396,7 +401,7 @@ describe("remoteHomeDir", () => {
   it("вызывает fs_remote_home_dir с alias и возвращает строку", async () => {
     invokeMock.mockResolvedValueOnce("/home/e.zenkin");
     await expect(remoteHomeDir("eist_cruiser")).resolves.toBe("/home/e.zenkin");
-    expect(invokeMock).toHaveBeenCalledWith("fs_remote_home_dir", { alias: "eist_cruiser" });
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_home_dir", { alias: "eist_cruiser", user: null });
   });
 
   it("бросает при не-строке", async () => {
@@ -427,6 +432,7 @@ describe("setAttrs", () => {
       alias: "web",
       path: "/f",
       change: { uid: 0 },
+      user: null,
     });
   });
 });
@@ -444,6 +450,7 @@ describe("readLink", () => {
     expect(invokeMock).toHaveBeenCalledWith("fs_remote_read_link", {
       alias: "web",
       path: "/link",
+      user: null,
     });
   });
 
@@ -466,6 +473,7 @@ describe("statPath", () => {
     expect(invokeMock).toHaveBeenCalledWith("fs_remote_lstat", {
       alias: "web",
       path: "/f",
+      user: null,
     });
   });
 
