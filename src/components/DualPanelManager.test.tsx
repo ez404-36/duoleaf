@@ -1420,7 +1420,7 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
 describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-подключение", () => {
   // HostSelector использует дефолтные зависимости (services/sshInventory →
   // invoke("ssh_list_hosts")), не пробрасываемые через DualPanelDeps — мокаем
-  // Tauri IPC напрямую (как и BookmarksBar в других тестах этого файла).
+  // Tauri IPC напрямую.
   beforeEach(() => {
     vi.mocked(invoke).mockImplementation((cmd: string) =>
       Promise.resolve(

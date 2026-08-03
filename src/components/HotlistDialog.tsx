@@ -103,8 +103,7 @@ const TAB_LABEL_KEY: Record<
  * Только чтение: диалог не управляет списком закладок (нет добавления/
  * удаления) — управление закладками вынесено в контекстное меню записи
  * панели (ПКМ по директории). Данные читаются напрямую через
- * `services/bookmarks`/`services/history`, не через компонент `BookmarksBar`
- * (тот нигде не рендерится).
+ * `services/bookmarks`/`services/history`.
  */
 export function HotlistDialog({
   onOpen,
