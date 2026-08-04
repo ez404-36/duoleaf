@@ -43,6 +43,7 @@ export const ru = {
   "settings.language.en": "English",
   "settings.showHidden": "Отображать скрытые папки и файлы",
   "settings.foldersFirst": "Папки всегда сверху",
+  "settings.restoreTabsOnStartup": "Сохранять открытые вкладки после перезапуска",
   "settings.close": "Закрыть",
 
   // Настройки — горячие клавиши (таб «Shortcuts»)
@@ -101,6 +102,7 @@ export const ru = {
   "panel.trash.unsupported":
     "Корзина недоступна на этой платформе/окружении: {message}. Используйте безвозвратное удаление (F8).",
   "panel.empty": "Директория пуста.",
+  "panel.reconnect": "Подключиться",
 
   // Свободное/общее место ФС источника (показатель в шапке панели)
   "disk.usage": "свободно {free} из {total}",
@@ -122,6 +124,9 @@ export const ru = {
   // Вкладки директорий (folder tabs)
   "tabs.new": "Новая вкладка",
   "tabs.close": "Закрыть вкладку",
+  "tabs.pin": "Закрепить вкладку",
+  "tabs.unpin": "Открепить вкладку",
+  "tabs.duplicate": "Дублировать вкладку",
 
   // Функциональные кнопки панели
   "actions.back": "Назад",
@@ -393,6 +398,7 @@ export const en: Record<MessageKey, string> = {
   "settings.language.en": "English",
   "settings.showHidden": "Show hidden files and folders",
   "settings.foldersFirst": "Always show folders first",
+  "settings.restoreTabsOnStartup": "Restore open tabs on restart",
   "settings.close": "Close",
 
   // Settings — keyboard shortcuts (Shortcuts tab)
@@ -449,6 +455,7 @@ export const en: Record<MessageKey, string> = {
   "panel.trash.unsupported":
     "Trash is unavailable on this platform/environment: {message}. Use permanent delete (F8) instead.",
   "panel.empty": "Directory is empty.",
+  "panel.reconnect": "Connect",
 
   "disk.usage": "{free} free of {total}",
 
@@ -466,6 +473,9 @@ export const en: Record<MessageKey, string> = {
 
   "tabs.new": "New tab",
   "tabs.close": "Close tab",
+  "tabs.pin": "Pin tab",
+  "tabs.unpin": "Unpin tab",
+  "tabs.duplicate": "Duplicate tab",
 
   "actions.back": "Back",
   "actions.forward": "Forward",

@@ -125,6 +125,16 @@ export interface FilePanelProps {
    * без него показывают только состояние загрузки).
    */
   readonly loadChildren?: LoadChildren;
+  /**
+   * Повторное подключение к remote-источнику панели после сбоя листинга
+   * (напр. сессия не была восстановлена после рестарта приложения при
+   * включённой настройке «Сохранять открытые вкладки после перезапуска» —
+   * см. `DualPanelManager.retryConnection`). Кнопка «Подключиться» рендерится
+   * в блоке ошибки только когда задан ЭТОТ колбэк И `panel.source.kind ===
+   * "remote"` И `panel.error !== null` — для local-источников кнопка не имеет
+   * смысла (ошибка листинга локальной ФС не лечится переподключением).
+   */
+  readonly onReconnect?: () => void;
 }
 
 const COLUMN_LABEL: Record<ColumnKey, MessageKey> = {
@@ -179,6 +189,7 @@ export function FilePanel({
   cutNames,
   countDir,
   loadChildren,
+  onReconnect,
 }: FilePanelProps): JSX.Element {
   const { t, viewMode } = useSettings();
   const columns = usePanelColumns(panel.source);
@@ -599,7 +610,17 @@ export function FilePanel({
 
       {panel.error !== null && (
         <div className={styles.error} role="alert">
-          {fsErrorText(panel.error, t)}
+          <span>{fsErrorText(panel.error, t)}</span>
+          {onReconnect !== undefined && panel.source.kind === "remote" && (
+            <button
+              type="button"
+              className={styles.reconnectButton}
+              data-testid="panel-reconnect"
+              onClick={onReconnect}
+            >
+              {t("panel.reconnect")}
+            </button>
+          )}
         </div>
       )}
 

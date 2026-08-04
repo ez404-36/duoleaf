@@ -8,6 +8,7 @@ import {
   saveFunctionKeyBarActions,
   saveKeymap,
   saveLocale,
+  saveRestoreTabsOnStartup,
   saveShowFunctionKeyBar,
   saveShowHidden,
   saveTheme,
@@ -92,6 +93,7 @@ describe("loadSettings", () => {
       keymap: DEFAULT_KEYMAP,
       showFunctionKeyBar: true,
       functionKeyBarActions: DEFAULT_FBAR_ACTIONS,
+      restoreTabsOnStartup: false,
     });
     expect(loadSettings(storage, "ru-RU")).toEqual({
       locale: "ru",
@@ -102,6 +104,7 @@ describe("loadSettings", () => {
       keymap: DEFAULT_KEYMAP,
       showFunctionKeyBar: true,
       functionKeyBarActions: DEFAULT_FBAR_ACTIONS,
+      restoreTabsOnStartup: false,
     });
   });
 
@@ -113,6 +116,7 @@ describe("loadSettings", () => {
     saveFoldersFirst(storage, false);
     saveShowFunctionKeyBar(storage, false);
     saveFunctionKeyBarActions(storage, ["refresh", "search"]);
+    saveRestoreTabsOnStartup(storage, true);
     expect(loadSettings(storage, "ru-RU")).toEqual({
       locale: "en",
       theme: "dark",
@@ -122,6 +126,7 @@ describe("loadSettings", () => {
       keymap: DEFAULT_KEYMAP,
       showFunctionKeyBar: false,
       functionKeyBarActions: ["refresh", "search"],
+      restoreTabsOnStartup: true,
     });
   });
 
@@ -133,6 +138,7 @@ describe("loadSettings", () => {
     storage.setItem("duoleaf.foldersFirst", "nope");
     storage.setItem("duoleaf.showFunctionKeyBar", "nope");
     storage.setItem("duoleaf.functionKeyBarActions", "not json");
+    storage.setItem("duoleaf.restoreTabsOnStartup", "nope");
     expect(loadSettings(storage, "ru-RU")).toEqual({
       locale: "ru",
       theme: "light",
@@ -142,6 +148,7 @@ describe("loadSettings", () => {
       keymap: DEFAULT_KEYMAP,
       showFunctionKeyBar: true,
       functionKeyBarActions: DEFAULT_FBAR_ACTIONS,
+      restoreTabsOnStartup: false,
     });
   });
 
@@ -155,6 +162,7 @@ describe("loadSettings", () => {
       keymap: DEFAULT_KEYMAP,
       showFunctionKeyBar: true,
       functionKeyBarActions: DEFAULT_FBAR_ACTIONS,
+      restoreTabsOnStartup: false,
     });
   });
 
@@ -169,6 +177,7 @@ describe("loadSettings", () => {
       keymap: DEFAULT_KEYMAP,
       showFunctionKeyBar: true,
       functionKeyBarActions: DEFAULT_FBAR_ACTIONS,
+      restoreTabsOnStartup: false,
     });
   });
 
@@ -328,5 +337,20 @@ describe("saveShowFunctionKeyBar", () => {
     const throwing = new ThrowingStorage();
     expect(() => saveShowFunctionKeyBar(undefined, true)).not.toThrow();
     expect(() => saveShowFunctionKeyBar(throwing, true)).not.toThrow();
+  });
+});
+
+describe("saveRestoreTabsOnStartup", () => {
+  it("персистит значение", () => {
+    saveRestoreTabsOnStartup(storage, true);
+    expect(storage.getItem("duoleaf.restoreTabsOnStartup")).toBe("true");
+    saveRestoreTabsOnStartup(storage, false);
+    expect(storage.getItem("duoleaf.restoreTabsOnStartup")).toBe("false");
+  });
+
+  it("не бросает при undefined-хранилище/сбое записи", () => {
+    const throwing = new ThrowingStorage();
+    expect(() => saveRestoreTabsOnStartup(undefined, true)).not.toThrow();
+    expect(() => saveRestoreTabsOnStartup(throwing, true)).not.toThrow();
   });
 });

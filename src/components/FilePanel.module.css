@@ -228,5 +228,30 @@
 }
 
 .error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   color: var(--color-danger);
+}
+
+/*
+ * Кнопка «Подключиться» в блоке ошибки листинга remote-панели (сессия не
+ * пережила перезапуск приложения — см. `DualPanelManager.retryConnection`).
+ * Акцентный стиль (как `.primary` в модалках PasswordPrompt/HostKeyPrompt) —
+ * это единственное действие, которое реально решает проблему блока.
+ */
+.reconnectButton {
+  flex: none;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent);
+  color: var(--color-text-inverse);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.reconnectButton:hover {
+  background: var(--color-accent-hover);
 }

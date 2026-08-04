@@ -6,6 +6,7 @@ import type { PanelSource } from "@/types/panel";
 import type { LoadDir } from "./usePanel";
 import { usePanel } from "./usePanel";
 import { tabLabel, usePanelTabs } from "./usePanelTabs";
+import type { SavedPanelSession } from "@/settings/sessionStore";
 
 const local: PanelSource = { kind: "local" };
 
@@ -723,6 +724,343 @@ describe("usePanelTabs", () => {
       // useTabsHarness не передаёт disks (дефолт []) — фильтрация по диску
       // не работает, но обе вкладки local всё равно видны (общий ключ).
       expect(result.current.tabs.tabs).toHaveLength(2);
+    });
+  });
+
+  describe("togglePin", () => {
+    it("новая вкладка стартует откреплённой", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      expect(result.current.tabs.tabs[0]!.pinned).toBe(false);
+    });
+
+    it("переключает pinned вкладки туда-обратно", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      act(() => {
+        result.current.tabs.togglePin("0");
+      });
+      expect(result.current.tabs.tabs[0]!.pinned).toBe(true);
+      act(() => {
+        result.current.tabs.togglePin("0");
+      });
+      expect(result.current.tabs.tabs[0]!.pinned).toBe(false);
+    });
+
+    it("не затрагивает pinned других вкладок", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      const secondId = result.current.tabs.activeTabId;
+      act(() => {
+        result.current.tabs.togglePin(secondId);
+      });
+      expect(result.current.tabs.tabs.find((tt) => tt.id === "0")!.pinned).toBe(false);
+      expect(result.current.tabs.tabs.find((tt) => tt.id === secondId)!.pinned).toBe(true);
+    });
+
+    it("togglePin несуществующей вкладки — no-op", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      act(() => {
+        result.current.tabs.togglePin("nope");
+      });
+      expect(result.current.tabs.tabs).toHaveLength(1);
+      expect(result.current.tabs.tabs[0]!.pinned).toBe(false);
+    });
+
+    it("pinned сохраняется в снимке при переключении вкладок", async () => {
+      const load = makeLoader({ "/home": [file("a")], "/other": [file("x")] });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      act(() => {
+        result.current.tabs.togglePin("0");
+      });
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      const secondId = result.current.tabs.activeTabId;
+      await act(async () => {
+        await result.current.panel.navigateTo("/other");
+      });
+      act(() => {
+        result.current.tabs.selectTab("0");
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/home"));
+      expect(result.current.tabs.tabs.find((tt) => tt.id === "0")!.pinned).toBe(true);
+      act(() => {
+        result.current.tabs.selectTab(secondId);
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/other"));
+      expect(result.current.tabs.tabs.find((tt) => tt.id === secondId)!.pinned).toBe(false);
+    });
+  });
+
+  describe("duplicateTab", () => {
+    it("создаёт копию вкладки на том же пути и делает её активной", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      act(() => {
+        result.current.tabs.duplicateTab("0");
+      });
+      expect(result.current.tabs.tabs).toHaveLength(2);
+      const newId = result.current.tabs.activeTabId;
+      expect(newId).not.toBe("0");
+      await waitFor(() => expect(result.current.panel.path).toBe("/home"));
+    });
+
+    it("дубль вставляется сразу после оригинала", async () => {
+      const load = makeLoader({ "/home": [file("a")], "/other": [file("x")] });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      await act(async () => {
+        await result.current.panel.navigateTo("/other");
+      });
+      // Дублируем вкладку "0" (не активную сейчас) — вставляется сразу за ней,
+      // то есть между "0" и второй вкладкой (/other).
+      act(() => {
+        result.current.tabs.duplicateTab("0");
+      });
+      const ids = result.current.tabs.tabs.map((tt) => tt.id);
+      expect(ids[0]).toBe("0");
+      expect(ids[1]).toBe(result.current.tabs.activeTabId);
+      expect(ids).toHaveLength(3);
+    });
+
+    it("дубль — чистый вид (без выделения/курсора/фильтра/истории оригинала)", async () => {
+      const load = makeLoader({ "/home": [file("a"), file("b")] });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(2));
+      act(() => {
+        result.current.panel.selectOnly("a");
+      });
+      act(() => {
+        result.current.panel.setFilter("a");
+      });
+      act(() => {
+        result.current.tabs.duplicateTab("0");
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/home"));
+      expect([...result.current.panel.selected]).toEqual([]);
+      expect(result.current.panel.filter).toBe("");
+      expect(result.current.panel.cursor).toBeNull();
+    });
+
+    it("дубль стартует откреплённым, даже если оригинал был закреплён", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      act(() => {
+        result.current.tabs.togglePin("0");
+      });
+      act(() => {
+        result.current.tabs.duplicateTab("0");
+      });
+      const newId = result.current.tabs.activeTabId;
+      expect(result.current.tabs.tabs.find((tt) => tt.id === newId)!.pinned).toBe(false);
+      expect(result.current.tabs.tabs.find((tt) => tt.id === "0")!.pinned).toBe(true);
+    });
+
+    it("duplicateTab несуществующей вкладки — no-op", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      act(() => {
+        result.current.tabs.duplicateTab("nope");
+      });
+      expect(result.current.tabs.tabs).toHaveLength(1);
+      expect(result.current.tabs.activeTabId).toBe("0");
+    });
+
+    it("дублирование НЕактивной вкладки берёт путь из её снимка, сохраняя снимок текущей активной", async () => {
+      const load = makeLoader({
+        "/home": [file("a")],
+        "/other": [file("x")],
+      });
+      const { result } = renderHook(() => useTabsHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      // Вкладка 1 — /other, становится активной.
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      await act(async () => {
+        await result.current.panel.navigateTo("/other");
+      });
+      // Дублируем вкладку "0" (/home, сейчас неактивна и не отражена живой панелью).
+      act(() => {
+        result.current.tabs.duplicateTab("0");
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/home"));
+      // Возврат на вкладку 1 — её путь /other не был затронут дублированием.
+      const originalSecondId = result.current.tabs.tabs.find(
+        (tt) => tt.id !== "0" && tt.id !== result.current.tabs.activeTabId,
+      )!.id;
+      act(() => {
+        result.current.tabs.selectTab(originalSecondId);
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/other"));
+    });
+  });
+
+  describe("initialSession (restoreTabsOnStartup)", () => {
+    /** Хук с явным initialSession/onPersist — не переиспользует useTabsHarness. */
+    function useSessionHarness(
+      loader: LoadDir,
+      initialPath: string,
+      initialSession?: SavedPanelSession,
+      onPersist?: (session: SavedPanelSession) => void,
+    ): { panel: ReturnType<typeof usePanel>; tabs: ReturnType<typeof usePanelTabs> } {
+      const panel = usePanel(local, initialPath, loader);
+      const changeSourceToPath = vi.fn();
+      const tabs = usePanelTabs(
+        panel,
+        local,
+        changeSourceToPath,
+        undefined,
+        initialSession,
+        onPersist,
+      );
+      return { panel, tabs };
+    }
+
+    it("без initialSession стартует как обычно — одна hydrated вкладка", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => useSessionHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      expect(result.current.tabs.tabs).toHaveLength(1);
+      expect(result.current.tabs.tabs[0]!.hydrated).toBe(true);
+    });
+
+    it("с initialSession стартует со всеми сохранёнными вкладками, не hydrated", async () => {
+      const load = makeLoader({ "/home": [file("a")], "/tmp": [file("t")] });
+      const session: SavedPanelSession = {
+        tabs: [
+          { source: local, path: "/home", pinned: true },
+          { source: local, path: "/tmp", pinned: false },
+        ],
+        activeIndex: 0,
+      };
+      const { result } = renderHook(() => useSessionHarness(load, "/home", session));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      expect(result.current.tabs.tabs).toHaveLength(2);
+      expect(result.current.tabs.tabs[0]!.pinned).toBe(true);
+      expect(result.current.tabs.tabs[1]!.pinned).toBe(false);
+    });
+
+    it("активная вкладка сессии отражается displayTabs как hydrated (снимок — живая панель)", async () => {
+      // В реальном DualPanelManager путь активной вкладки сессии применяется к
+      // живой панели ДО инициализации usePanelTabs — через pendingPathRef/
+      // resolveInitialPath (см. DualPanelManager). usePanelTabs сама этим не
+      // управляет: она лишь строит список вкладок из сессии и подставляет
+      // живой path/source в снимок АКТИВНОЙ вкладки (displayTabs). Здесь
+      // эмулируем уже применённый путь через initialPath хука.
+      const load = makeLoader({ "/home": [file("a")], "/tmp": [file("t")] });
+      const session: SavedPanelSession = {
+        tabs: [
+          { source: local, path: "/home", pinned: false },
+          { source: local, path: "/tmp", pinned: false },
+        ],
+        activeIndex: 1,
+      };
+      const { result } = renderHook(() => useSessionHarness(load, "/tmp", session));
+      await waitFor(() => expect(result.current.panel.entries).toEqual([file("t")]));
+      expect(result.current.tabs.activeTabId).toBe("1");
+      expect(result.current.tabs.tabs.find((tt) => tt.id === "1")!.snapshot.path).toBe("/tmp");
+    });
+
+    it("восстановленная неактивная вкладка (hydrated: false) при переключении на неё грузит реальный листинг", async () => {
+      const load = makeLoader({ "/home": [file("a")], "/tmp": [file("t")] });
+      const session: SavedPanelSession = {
+        tabs: [
+          { source: local, path: "/home", pinned: false },
+          { source: local, path: "/tmp", pinned: false },
+        ],
+        activeIndex: 0,
+      };
+      const { result } = renderHook(() => useSessionHarness(load, "/home", session));
+      await waitFor(() => expect(result.current.panel.path).toBe("/home"));
+      expect(result.current.tabs.tabs[1]!.hydrated).toBe(false);
+      // Переключаемся на вкладку 1 (/tmp, hydrated: false) — должен реально
+      // загрузиться листинг (navigateFresh), а не показать пустой снимок.
+      act(() => {
+        result.current.tabs.selectTab("1");
+      });
+      await waitFor(() => expect(result.current.panel.path).toBe("/tmp"));
+      expect(result.current.panel.entries).toEqual([file("t")]);
+    });
+
+    it("activeIndex вне диапазона live-массива (0) — активной становится первая вкладка", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const session: SavedPanelSession = {
+        tabs: [{ source: local, path: "/home", pinned: false }],
+        activeIndex: 0,
+      };
+      const { result } = renderHook(() => useSessionHarness(load, "/home", session));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      expect(result.current.tabs.activeTabId).toBe("0");
+    });
+
+    it("onPersist вызывается при изменении вкладок (newTab)", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const onPersist = vi.fn();
+      const { result } = renderHook(() => useSessionHarness(load, "/home", undefined, onPersist));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      onPersist.mockClear();
+      act(() => {
+        result.current.tabs.newTab();
+      });
+      expect(onPersist).toHaveBeenCalled();
+      const lastCall = onPersist.mock.calls.at(-1)![0] as SavedPanelSession;
+      expect(lastCall.tabs).toHaveLength(2);
+      expect(lastCall.activeIndex).toBe(1);
+    });
+
+    it("onPersist вызывается с pinned/path/source вкладок в актуальном состоянии", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const onPersist = vi.fn();
+      const { result } = renderHook(() => useSessionHarness(load, "/home", undefined, onPersist));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      act(() => {
+        result.current.tabs.togglePin("0");
+      });
+      const lastCall = onPersist.mock.calls.at(-1)![0] as SavedPanelSession;
+      expect(lastCall).toEqual({
+        tabs: [{ source: local, path: "/home", pinned: true }],
+        activeIndex: 0,
+      });
+    });
+
+    it("onPersist отражает навигацию внутри активной вкладки (path обновляется)", async () => {
+      const load = makeLoader({ "/home": [file("sub", "directory")], "/home/sub": [file("x")] });
+      const onPersist = vi.fn();
+      const { result } = renderHook(() => useSessionHarness(load, "/home", undefined, onPersist));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      await act(async () => {
+        await result.current.panel.navigateTo("/home/sub");
+      });
+      const lastCall = onPersist.mock.calls.at(-1)![0] as SavedPanelSession;
+      expect(lastCall.tabs[0]!.path).toBe("/home/sub");
+    });
+
+    it("без onPersist (undefined) — изменения вкладок не бросают и не вызывают ничего", async () => {
+      const load = makeLoader({ "/home": [file("a")] });
+      const { result } = renderHook(() => useSessionHarness(load, "/home"));
+      await waitFor(() => expect(result.current.panel.entries).toHaveLength(1));
+      expect(() => {
+        act(() => {
+          result.current.tabs.newTab();
+        });
+      }).not.toThrow();
     });
   });
 });

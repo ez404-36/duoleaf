@@ -165,7 +165,8 @@ export interface PanelController {
   selectedEntries: () => FileEntry[];
 }
 
-const DEFAULT_SORT: SortState = { key: "name", dir: "asc" };
+/** Сортировка по умолчанию для свежей/восстановленной без снимка вкладки. */
+export const DEFAULT_SORT: SortState = { key: "name", dir: "asc" };
 
 export function usePanel(
   source: PanelSource,

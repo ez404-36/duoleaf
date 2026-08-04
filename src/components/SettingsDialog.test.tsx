@@ -70,6 +70,22 @@ describe("SettingsDialog", () => {
     expect(screen.getByTestId("settings-folders-first-input")).not.toBeChecked();
   });
 
+  it("General: показывает переключатель сохранения вкладок после перезапуска", () => {
+    renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
+    expect(screen.getByTestId("settings-restore-tabs")).toHaveTextContent(
+      "Сохранять открытые вкладки после перезапуска",
+    );
+    expect(screen.getByTestId("settings-restore-tabs-input")).not.toBeChecked();
+  });
+
+  it("переключатель сохранения вкладок вызывает setRestoreTabsOnStartup", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
+    await user.click(screen.getByTestId("settings-restore-tabs-input"));
+    expect(screen.getByTestId("settings-restore-tabs-input")).toBeChecked();
+    expect(localStorage.getItem("duoleaf.restoreTabsOnStartup")).toBe("true");
+  });
+
   it("селектор языка отражает текущую локаль", () => {
     renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
     expect(screen.getByTestId("settings-locale-select-trigger")).toHaveTextContent("Русский");

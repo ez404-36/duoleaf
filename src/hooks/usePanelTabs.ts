@@ -33,17 +33,47 @@
  * по id (включая кросс-group переключение, см. выше), а не UI-путь; сама
  * панель вкладок (`PanelTabsBar`) рендерит клик только для видимых вкладок.
  */
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PanelController, PanelSnapshot } from "@/hooks/usePanel";
+import { DEFAULT_SORT } from "@/hooks/usePanel";
 import type { PanelSource } from "@/types/panel";
 import type { MountPoint } from "@/services/fs";
 import { baseName } from "@/lib/fsPath";
-import { tabGroupKey } from "@/lib/diskRoot";
+import { findDiskForPath, isPrefixPath, tabGroupKey } from "@/lib/diskRoot";
+import type { SavedPanelSession, SavedTab } from "@/settings/sessionStore";
 
 /** Снимок одной вкладки директории: id + полное состояние панели. */
 export interface PanelTab {
   readonly id: string;
   readonly snapshot: PanelSnapshot;
+  /**
+   * Закреплённая вкладка (pinned tab, ПКМ → «Закрепить»/«Открепить»): скрывает
+   * «×» в {@link PanelTabsBar} (защита от случайного закрытия), помечается
+   * значком-булавкой слева от метки. Закрыть закреплённую вкладку всё же
+   * можно явно через пункт «Закрыть» её контекстного меню/`closeTab` —
+   * `pinned` влияет только на видимость кнопки «×», не на саму возможность
+   * закрытия (как в браузерах).
+   */
+  readonly pinned: boolean;
+  /**
+   * `false` только для вкладки, восстановленной из сохранённой сессии
+   * (`settings/sessionStore`, «Сохранять открытые вкладки после перезапуска»)
+   * и ещё НИ РАЗУ не посещённой в текущем запуске — её `snapshot.entries`
+   * пуст (реальный листинг никогда не загружался). Для всех остальных вкладок
+   * (обычных, дублей, только что открытых) — всегда `true`: их снимок либо
+   * взят из живой панели ({@link PanelController.snapshot}, реальные данные),
+   * либо будет загружен немедленно (`navigateFresh`).
+   *
+   * {@link restoreTab} использует флаг, чтобы отличить «мгновенно
+   * регидратировать из снимка» (обычный F2-путь) от «загрузить по-настоящему
+   * впервые» (иначе восстановленная вкладка молча показала бы пустой список
+   * вместо реального содержимого директории). Как только вкладка покидается
+   * ЖИВОЙ панелью хотя бы раз (любой из snapshot-writing путей —
+   * `selectTab`/`newTab`/`openPathInNewTab`/`duplicateTab`), в неё пишется
+   * снимок живой панели и флаг становится `true` — самокорректирующийся
+   * механизм, отдельно сбрасывать его не нужно.
+   */
+  readonly hydrated: boolean;
 }
 
 /** Публичное состояние и действия вкладок панели. */
@@ -66,6 +96,34 @@ export interface PanelTabsController {
   selectTab: (id: string) => void;
   /** Переключает на следующую вкладку по кругу (Ctrl+Tab). */
   nextTab: () => void;
+  /**
+   * Переключает флаг {@link PanelTab.pinned} вкладки `id` (ПКМ → «Закрепить»/
+   * «Открепить» в {@link PanelTabsBar}). Закреплённая вкладка скрывает «×» в
+   * UI, но остаётся закрываемой явно через пункт «Закрыть» контекстного меню.
+   */
+  togglePin: (id: string) => void;
+  /**
+   * Дублирует вкладку `id` (ПКМ → «Дублировать») — открывает копию её пути
+   * (текущий источник вкладки) в новой вкладке рядом с оригиналом и делает её
+   * активной. Как {@link newTab}/{@link openPathInNewTab} — чистый вид (без
+   * выделения/курсора/фильтра/истории), листинг грузится заново.
+   */
+  duplicateTab: (id: string) => void;
+  /**
+   * Переход на локальный диск с корнем `rootPath` через {@link DiskSelector}.
+   *
+   * Вкладки группируются по «хост + диск» (см. модульную документацию), поэтому
+   * смена диска — это смена ВИДИМОЙ ГРУППЫ вкладок, а не навигация текущей
+   * вкладки. Если у целевого диска уже есть вкладки, активируется та, с которой
+   * пользователь ушёл в прошлый раз (запоминается per-диск; фолбэк — последняя
+   * вкладка группы, если запомненная уже закрыта) — со СВОИМ путём (обычный
+   * {@link selectTab}); иначе открывается новая вкладка в корне диска. Простой
+   * `panel.navigateTo(rootPath)` здесь неверен: он утащил бы активную вкладку в
+   * другую группу, затерев её путь — вернувшись на прежний диск, пользователь
+   * получил бы вместо своей вкладки («Program Files») дубль корня диска.
+   * Переход на УЖЕ активный диск — no-op по той же причине.
+   */
+  switchToDisk: (rootPath: string) => void;
 }
 
 /**
@@ -92,6 +150,33 @@ function sameSource(a: PanelSource, b: PanelSource): boolean {
     return a.alias === b.alias;
   }
   return true;
+}
+
+/**
+ * Строит {@link PanelTab} из сохранённой вкладки сессии (`settings/sessionStore`,
+ * «Сохранять открытые вкладки после перезапуска»). `entries` всегда пустой —
+ * реальный листинг для этой вкладки ещё не загружался в текущем запуске
+ * (см. {@link PanelTab.hydrated}); `sort`/выделение/курсор/фильтр/история не
+ * персистятся, поэтому берутся дефолтными, как у любой «свежей» вкладки.
+ */
+function savedTabToPanelTab(saved: SavedTab, id: string, hydrated: boolean): PanelTab {
+  return {
+    id,
+    pinned: saved.pinned,
+    hydrated,
+    snapshot: {
+      source: saved.source,
+      path: saved.path,
+      entries: [],
+      sort: DEFAULT_SORT,
+      selected: new Set(),
+      cursor: null,
+      filter: "",
+      backStack: [],
+      forwardStack: [],
+      anchor: null,
+    },
+  };
 }
 
 /**
@@ -123,43 +208,73 @@ function effectiveGroupKey(
  *   диск» (см. модульную документацию). Пустой список (диски ещё не
  *   загружены/недоступны) — группировка local схлопывается в один общий ключ,
  *   т.е. фильтрация по диску деградирует в «показывать все local-вкладки».
+ * @param initialSession сохранённая сессия вкладок этой панели
+ *   (`settings/sessionStore`, «Сохранять открытые вкладки после
+ *   перезапуска»), если настройка включена и сессия найдена — начальный
+ *   список вкладок строится из неё (все `hydrated: false`, см.
+ *   {@link PanelTab.hydrated}), а не из единственной вкладки на `panel`.
+ *   `undefined`/не задан — обычный старт с одной вкладкой на текущем
+ *   состоянии живой панели (прежнее поведение).
+ * @param onPersist если задан — вызывается при каждом изменении состава/
+ *   порядка/`pinned` вкладок или активной вкладки/пути живой панели с полной
+ *   {@link SavedPanelSession} для записи в хранилище (`DualPanelManager`
+ *   подключает `settings/sessionStore.savePanelSession`, только когда
+ *   настройка «Сохранять открытые вкладки после перезапуска» включена).
+ *   `undefined` — персистентность отключена (обычный режим).
  */
 export function usePanelTabs(
   panel: PanelController,
   source: PanelSource,
   changeSourceToPath: ChangeSourceToPath,
   disks: readonly MountPoint[] = [],
+  initialSession?: SavedPanelSession,
+  onPersist?: (session: SavedPanelSession) => void,
 ): PanelTabsController {
   // Монотонный счётчик id вкладок (детерминирован для тестов, в отличие от
-  // crypto.randomUUID). Стартовая вкладка — id "0".
-  const nextIdRef = useRef(1);
+  // crypto.randomUUID). Стартовая вкладка — id "0" (или "0".."N-1" при
+  // восстановлении из сессии — по числу сохранённых вкладок).
+  const nextIdRef = useRef(initialSession?.tabs.length ?? 1);
   const makeId = useCallback((): string => {
     const id = String(nextIdRef.current);
     nextIdRef.current += 1;
     return id;
   }, []);
 
-  const [tabs, setTabs] = useState<readonly PanelTab[]>(() => [
-    { id: "0", snapshot: panel.snapshot() },
-  ]);
-  const [activeTabId, setActiveTabId] = useState("0");
+  const [tabs, setTabs] = useState<readonly PanelTab[]>(() => {
+    if (initialSession !== undefined) {
+      return initialSession.tabs.map((saved, i) => savedTabToPanelTab(saved, String(i), false));
+    }
+    return [{ id: "0", snapshot: panel.snapshot(), pinned: false, hydrated: true }];
+  });
+  const [activeTabId, setActiveTabId] = useState(() =>
+    initialSession !== undefined ? String(initialSession.activeIndex) : "0",
+  );
 
   // Полный снимок текущего состояния живой панели (для сохранения в уходящую
   // вкладку). Делегирует panel.snapshot() — selected копируется там.
   const liveSnapshot = useCallback((): PanelSnapshot => panel.snapshot(), [panel]);
 
-  // Приводит живую панель к снимку вкладки. Тот же источник → мгновенная
-  // регидратация без загрузки листинга (restore). Другой источник → смена
-  // источника с целевым путём (F1-деградация; выделение/история сбрасываются
-  // перезагрузкой). Сортировка в обоих случаях приходит из снимка (restore
-  // ставит её сам; для кросс-source — applySort после смены источника).
+  // Приводит живую панель к снимку вкладки. Тот же источник И вкладка уже
+  // посещалась в этом запуске ({@link PanelTab.hydrated}) → мгновенная
+  // регидратация без загрузки листинга (restore). Тот же источник, но вкладка
+  // восстановлена из сохранённой сессии и ЕЩЁ НЕ посещалась (`hydrated: false`,
+  // `snapshot.entries` пуст) → листинг грузится по-настоящему (navigateFresh),
+  // иначе вкладка молча показала бы пустой список вместо реального содержимого
+  // директории. Другой источник → смена источника с целевым путём
+  // (F1-деградация; выделение/история сбрасываются перезагрузкой) — грузит
+  // реальный листинг независимо от `hydrated` (существующий механизм
+  // `changeSourceToPath`/`resolveInitialPath` в `DualPanelManager`).
   const restoreTab = useCallback(
     (tab: PanelTab): void => {
-      if (sameSource(tab.snapshot.source, source)) {
-        panel.restore(tab.snapshot);
-      } else {
+      if (!sameSource(tab.snapshot.source, source)) {
         changeSourceToPath(tab.snapshot.source, tab.snapshot.path);
         panel.applySort(tab.snapshot.sort);
+        return;
+      }
+      if (tab.hydrated) {
+        panel.restore(tab.snapshot);
+      } else {
+        void panel.navigateFresh(tab.snapshot.path);
       }
     },
     [source, panel, changeSourceToPath],
@@ -174,10 +289,14 @@ export function usePanelTabs(
       if (target === undefined) {
         return;
       }
-      // Сохраняем полный снимок уходящей (сейчас активной) вкладки.
+      // Сохраняем полный снимок уходящей (сейчас активной) вкладки — теперь её
+      // снимок содержит РЕАЛЬНЫЕ данные живой панели, поэтому она становится
+      // hydrated (даже если была восстановлена из сессии и ещё не посещалась).
       const outgoing = liveSnapshot();
       setTabs((cur) =>
-        cur.map((tt) => (tt.id === activeTabId ? { ...tt, snapshot: outgoing } : tt)),
+        cur.map((tt) =>
+          tt.id === activeTabId ? { ...tt, snapshot: outgoing, hydrated: true } : tt,
+        ),
       );
       setActiveTabId(id);
       restoreTab(target);
@@ -204,12 +323,13 @@ export function usePanelTabs(
       anchor: null,
     };
     // Перед добавлением фиксируем актуальный снимок уходящей вкладки (её
-    // состояние могло измениться с последнего переключения).
+    // состояние могло измениться с последнего переключения) — теперь она
+    // hydrated (снимок содержит реальные данные живой панели).
     setTabs((cur) => {
       const snapped = cur.map((tt) =>
-        tt.id === activeTabId ? { ...tt, snapshot: current } : tt,
+        tt.id === activeTabId ? { ...tt, snapshot: current, hydrated: true } : tt,
       );
-      return [...snapped, { id, snapshot: fresh }];
+      return [...snapped, { id, snapshot: fresh, pinned: false, hydrated: true }];
     });
     setActiveTabId(id);
     // Живая панель уже на нужном пути (дубль текущего). Чтобы новая вкладка была
@@ -244,9 +364,9 @@ export function usePanelTabs(
       };
       setTabs((cur) => {
         const snapped = cur.map((tt) =>
-          tt.id === activeTabId ? { ...tt, snapshot: current } : tt,
+          tt.id === activeTabId ? { ...tt, snapshot: current, hydrated: true } : tt,
         );
-        return [...snapped, { id, snapshot: fresh }];
+        return [...snapped, { id, snapshot: fresh, pinned: false, hydrated: true }];
       });
       setActiveTabId(id);
       void panel.navigateFresh(path);
@@ -327,6 +447,134 @@ export function usePanelTabs(
     }
   }, [groupTabs, activeTabId, selectTab]);
 
+  const togglePin = useCallback((id: string): void => {
+    setTabs((cur) => cur.map((tt) => (tt.id === id ? { ...tt, pinned: !tt.pinned } : tt)));
+  }, []);
+
+  // Дублирует вкладку `id` — новая вкладка (чистый вид, без выделения/курсора/
+  // фильтра/истории) сразу после оригинала в списке, становится активной.
+  // Источник/путь берутся из ЖИВОЙ панели, если `id` — активная вкладка (её
+  // снимок в `tabs`-state может быть устаревшим), иначе — из снимка вкладки.
+  const duplicateTab = useCallback(
+    (id: string): void => {
+      const target = tabs.find((tt) => tt.id === id);
+      if (target === undefined) {
+        return;
+      }
+      const newId = makeId();
+      const currentLive = liveSnapshot();
+      const base = id === activeTabId ? currentLive : target.snapshot;
+      // Дубль наследует РЕАЛЬНЫЕ данные (entries) только если источник —
+      // активная вкладка (живая панель) или уже посещённая (hydrated) вкладка.
+      // Дублирование ЕЩЁ НЕ посещённой восстановленной из сессии вкладки
+      // (`hydrated: false`, `base.entries` пуст) не должно унаследовать пустой
+      // список навсегда — дубль остаётся `hydrated: false` и подхватывает
+      // реальный листинг через `restoreTab` (`navigateFresh`) ниже.
+      const baseHydrated = id === activeTabId || target.hydrated;
+      const fresh: PanelSnapshot = {
+        source: base.source,
+        path: base.path,
+        entries: base.entries,
+        sort: base.sort,
+        selected: new Set(),
+        cursor: null,
+        filter: "",
+        backStack: [],
+        forwardStack: [],
+        anchor: null,
+      };
+      const newTabEntry: PanelTab = {
+        id: newId,
+        snapshot: fresh,
+        pinned: false,
+        hydrated: baseHydrated,
+      };
+      setTabs((cur) => {
+        // Фиксируем актуальный снимок уходящей (сейчас активной) вкладки перед
+        // переключением на дубль — как в newTab/openPathInNewTab.
+        const snapped = cur.map((tt) =>
+          tt.id === activeTabId ? { ...tt, snapshot: currentLive, hydrated: true } : tt,
+        );
+        const idx = snapped.findIndex((tt) => tt.id === id);
+        if (idx === -1) {
+          return [...snapped, newTabEntry];
+        }
+        return [...snapped.slice(0, idx + 1), newTabEntry, ...snapped.slice(idx + 1)];
+      });
+      setActiveTabId(newId);
+      restoreTab(newTabEntry);
+    },
+    [tabs, makeId, activeTabId, liveSnapshot, restoreTab],
+  );
+
+  // Последняя активная вкладка каждого локального диска (ключ — корень диска),
+  // чтобы возврат на диск через `switchToDisk` открывал ту же вкладку, с
+  // которой пользователь ушёл. Ref, а не state: значение читается только в
+  // обработчике переключения и не влияет на рендер.
+  const lastActiveByDiskRef = useRef<Record<string, string>>({});
+
+  // Переход на другой локальный диск (DiskSelector) — смена видимой ГРУППЫ
+  // вкладок, а не навигация текущей вкладки (см. документацию `switchToDisk`).
+  const switchToDisk = useCallback(
+    (rootPath: string): void => {
+      // Диск-владелец пути ищется по САМОМУ ДЛИННОМУ совпадающему префиксу
+      // (`findDiskForPath`), а не простым `isPrefixPath(rootPath, path)`:
+      // корень `/` — префикс вообще любого пути, и наивная проверка сочла бы
+      // `/media/user/USB` принадлежащим корневому диску.
+      //
+      // Fallback на прямой префикс нужен для ТОЛЬКО ЧТО смонтированного диска
+      // (пункт «Смонтировать» контекстного меню `DiskSelector`): его ещё нет в
+      // `disks` — список перезагружается уже ПОСЛЕ перехода, и `findDiskForPath`
+      // вернул бы корневой диск вместо нового.
+      const onTargetDisk = (src: PanelSource, path: string): boolean => {
+        if (src.kind !== "local") {
+          return false;
+        }
+        const owner = findDiskForPath(disks, path);
+        return owner === null ? isPrefixPath(rootPath, path) : owner.path === rootPath;
+      };
+      // Уже на этом диске — ничего не делаем: иначе клик по текущему диску
+      // сбрасывал бы путь активной вкладки в корень.
+      if (onTargetDisk(source, panel.path)) {
+        return;
+      }
+      // Запоминаем покидаемую вкладку за её диском — чтобы вернуться именно на
+      // неё. Момент выбран здесь, а не в эффекте на смену `activeTabId`: между
+      // сменой активной вкладки и загрузкой её пути есть промежуточный рендер
+      // (id уже новый, `panel.path` ещё старый), и эффект записал бы НОВУЮ
+      // вкладку за СТАРЫМ диском.
+      if (source.kind === "local") {
+        const leavingDisk = findDiskForPath(disks, panel.path);
+        if (leavingDisk !== null) {
+          lastActiveByDiskRef.current[leavingDisk.path] = activeTabId;
+        }
+      }
+      // Вкладки целевого диска (для активной берётся живой путь — её снимок в
+      // `tabs`-state может быть устаревшим, см. `displayTabs`).
+      const matching = tabs.filter((tt) =>
+        tt.id === activeTabId
+          ? onTargetDisk(source, panel.path)
+          : onTargetDisk(tt.snapshot.source, tt.snapshot.path),
+      );
+      if (matching.length === 0) {
+        openPathInNewTab(rootPath);
+        return;
+      }
+      // Возвращаемся на ТУ вкладку диска, с которой ушли (`lastActiveByDiskRef`),
+      // а не просто на последнюю в списке: при нескольких вкладках одного диска
+      // пользователь ожидает вернуться туда, где был. Если запомненная вкладка
+      // уже закрыта — фолбэк на последнюю вкладку группы.
+      const remembered = lastActiveByDiskRef.current[rootPath];
+      const target = matching.find((tt) => tt.id === remembered) ?? matching.at(-1);
+      if (target !== undefined) {
+        selectTab(target.id);
+      }
+    },
+    [tabs, activeTabId, source, panel.path, disks, selectTab, openPathInNewTab],
+  );
+
+
+
   // Отображаемые вкладки: снимок в `tabs`-state актуализируется лишь при
   // переключении/newTab, поэтому метка АКТИВНОЙ вкладки без этого «застывала»
   // на старом пути при навигации по папкам. Для UI подставляем в активную
@@ -345,6 +593,51 @@ export function usePanelTabs(
     [groupTabs, activeTabId, panel.path, source],
   );
 
+  // Персистит сессию вкладок при каждом изменении состава/`pinned`/активной
+  // вкладки или пути живой панели (навигация внутри активной вкладки должна
+  // тоже обновлять сохранённый путь — иначе после рестарта восстановился бы
+  // путь на момент ПРЕДЫДУЩЕГО переключения вкладки, а не текущий). Пишет
+  // ВЕСЬ (не только видимую группу) список `tabs` — сохранённая сессия должна
+  // покрывать вкладки всех хостов/дисков панели, а не только группу активной.
+  // Активная вкладка сериализуется как её ИНДЕКС в `tabs` (id не переживают
+  // рестарт — `nextIdRef` не персистится). `onPersist === undefined`
+  // (настройка выключена) — эффект не подписывается на `tabs`/`panel.path` и
+  // не выполняет лишнюю работу при каждом изменении состояния.
+  useEffect(() => {
+    if (onPersist === undefined) {
+      return;
+    }
+    const activeIndex = tabs.findIndex((tt) => tt.id === activeTabId);
+    if (activeIndex === -1) {
+      return;
+    }
+    const active = tabs[activeIndex];
+    // Пока восстановленная из сессии вкладка не загрузилась хотя бы раз
+    // (`hydrated: false`), `panel.path` может НЕ отражать её сохранённый путь:
+    // `usePanel` коммитит путь только на УСПЕШНУЮ загрузку, поэтому при сбое
+    // (диск ещё не смонтирован, каталог удалён, remote-сессия не подтверждена)
+    // он остаётся равным стартовому `initialPath`. Записать его сюда — значит
+    // молча затереть сохранённый путь вкладки: следующий запуск открыл бы
+    // стартовый каталог другого диска, и вкладки восстановленной группы «хост +
+    // диск» пропали бы из виду (регрессия «после перезагрузки сбросился
+    // выбранный диск»). Поэтому у такой вкладки живой путь принимается, только
+    // если панель реально дошла до её источника И вложена в её сохранённый путь
+    // (успешная загрузка либо навигация вглубь неё); иначе персистится
+    // сохранённый путь — до первой успешной загрузки.
+    const restoring =
+      active !== undefined &&
+      !active.hydrated &&
+      !(sameSource(active.snapshot.source, source) && isPrefixPath(active.snapshot.path, panel.path));
+    const activePath = restoring ? active.snapshot.path : panel.path;
+    const activeSource = restoring ? active.snapshot.source : source;
+    const savedTabs: SavedTab[] = tabs.map((tt) =>
+      tt.id === activeTabId
+        ? { source: activeSource, path: activePath, pinned: tt.pinned }
+        : { source: tt.snapshot.source, path: tt.snapshot.path, pinned: tt.pinned },
+    );
+    onPersist({ tabs: savedTabs, activeIndex });
+  }, [tabs, activeTabId, source, panel.path, onPersist]);
+
   return {
     tabs: displayTabs,
     activeTabId,
@@ -353,5 +646,8 @@ export function usePanelTabs(
     closeTab,
     selectTab,
     nextTab,
+    togglePin,
+    duplicateTab,
+    switchToDisk,
   };
 }

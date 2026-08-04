@@ -8,6 +8,7 @@
  */
 import type { FileKind } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
+import { isPanelSource } from "@/types/panel";
 
 /** Приватный MIME-тип для внутреннего DnD Duoleaf. */
 export const DRAG_MIME = "application/x-duoleaf-entries";
@@ -36,17 +37,6 @@ function isDragEntry(value: unknown): value is DragEntry {
   }
   const v = value as Record<string, unknown>;
   return typeof v.name === "string" && (KINDS as readonly string[]).includes(v.kind as string);
-}
-
-function isPanelSource(value: unknown): value is PanelSource {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-  const v = value as Record<string, unknown>;
-  if (v.kind === "local") {
-    return true;
-  }
-  return v.kind === "remote" && typeof v.alias === "string";
 }
 
 /** Сериализует payload в строку для `dataTransfer.setData`. */

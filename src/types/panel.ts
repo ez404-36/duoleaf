@@ -25,6 +25,26 @@ export type PanelSource =
 export const LOCAL_SOURCE: PanelSource = { kind: "local" };
 
 /**
+ * Type guard для {@link PanelSource}, приходящего из недоверенного источника
+ * (напр. `dataTransfer` DnD или `localStorage` — см. `settings/sessionStore`).
+ * `user` необязателен даже для `remote` (сессия по умолчанию — см. документацию
+ * {@link PanelSource}), поэтому не проверяется отдельно от `typeof === "string"`.
+ */
+export function isPanelSource(value: unknown): value is PanelSource {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  if (v.kind === "local") {
+    return true;
+  }
+  if (v.kind !== "remote" || typeof v.alias !== "string") {
+    return false;
+  }
+  return v.user === undefined || typeof v.user === "string";
+}
+
+/**
  * Указывают ли два источника на одну и ту же ФС/сессию: local↔local, либо
  * remote с тем же alias И тем же эффективным `user` (см. документацию
  * {@link PanelSource} — разный `user` того же alias открывает отдельную

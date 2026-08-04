@@ -68,6 +68,8 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
     setTheme,
     setShowHidden,
     setFoldersFirst,
+    restoreTabsOnStartup,
+    setRestoreTabsOnStartup,
     setActionCombos,
     resetActionKeymap,
     resetKeymap,
@@ -207,6 +209,12 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
                       onChange={setFoldersFirst}
                       label={t("settings.foldersFirst")}
                       testId="settings-folders-first"
+                    />
+                    <ToggleSwitch
+                      checked={restoreTabsOnStartup}
+                      onChange={setRestoreTabsOnStartup}
+                      label={t("settings.restoreTabsOnStartup")}
+                      testId="settings-restore-tabs"
                     />
                   </div>
                 </section>

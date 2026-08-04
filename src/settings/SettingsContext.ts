@@ -53,6 +53,18 @@ export interface SettingsContextValue {
   readonly toggleFunctionKeyBarAction: (action: PanelAction) => void;
   /** Сбрасывает список действий F-bar к дефолту. */
   readonly resetFunctionKeyBarActions: () => void;
+  /**
+   * Сохранять ли открытые вкладки панелей между перезапусками (см.
+   * `settings/sessionStore`). Выключено по умолчанию (opt-in).
+   */
+  readonly restoreTabsOnStartup: boolean;
+  /**
+   * Меняет и сохраняет настройку. Выключение немедленно стирает уже
+   * сохранённые сессии вкладок ОБЕИХ панелей (нет смысла держать в
+   * `localStorage` данные, которыми пользователь только что запретил
+   * пользоваться).
+   */
+  readonly setRestoreTabsOnStartup: (value: boolean) => void;
 }
 
 export const SettingsContext = createContext<SettingsContextValue | null>(null);

@@ -31,6 +31,8 @@ export interface ProviderOptions {
   readonly showFunctionKeyBar?: boolean;
   /** Начальный список действий F-bar (по умолчанию — дефолтный). */
   readonly functionKeyBarActions?: readonly PanelAction[];
+  /** Начальная настройка сохранения вкладок после перезапуска (по умолчанию — выключена). */
+  readonly restoreTabsOnStartup?: boolean;
 }
 
 /** Оборачивает `ui` в провайдеры настроек и toast для теста. */
@@ -47,6 +49,7 @@ export function renderWithProviders(
     keymap,
     showFunctionKeyBar,
     functionKeyBarActions,
+    restoreTabsOnStartup,
     ...renderOptions
   } = options ?? {};
   function Wrapper({ children }: { children: ReactNode }): ReactElement {
@@ -63,6 +66,9 @@ export function renderWithProviders(
           : {})}
         {...(functionKeyBarActions !== undefined
           ? { initialFunctionKeyBarActions: functionKeyBarActions }
+          : {})}
+        {...(restoreTabsOnStartup !== undefined
+          ? { initialRestoreTabsOnStartup: restoreTabsOnStartup }
           : {})}
       >
         <ToastProvider>{children}</ToastProvider>

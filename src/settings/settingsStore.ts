@@ -33,6 +33,13 @@ export interface Settings {
   readonly showFunctionKeyBar: boolean;
   /** Настраиваемый список действий, отображаемых кнопками F-bar. */
   readonly functionKeyBarActions: readonly PanelAction[];
+  /**
+   * Сохранять ли открытые вкладки панелей (путь/источник/pinned каждой) между
+   * перезапусками приложения — см. `settings/sessionStore`. Выключено по
+   * умолчанию (opt-in): без явного согласия пользователь не должен получать
+   * неожиданные TOFU/парольные промпты remote-хостов сразу при старте.
+   */
+  readonly restoreTabsOnStartup: boolean;
 }
 
 const LOCALE_KEY = "duoleaf.locale";
@@ -43,6 +50,7 @@ const FOLDERS_FIRST_KEY = "duoleaf.foldersFirst";
 const KEYMAP_KEY = "duoleaf.keymap";
 const SHOW_FBAR_KEY = "duoleaf.showFunctionKeyBar";
 const FBAR_ACTIONS_KEY = "duoleaf.functionKeyBarActions";
+const RESTORE_TABS_KEY = "duoleaf.restoreTabsOnStartup";
 
 const THEME_VALUES: readonly ThemePreference[] = ["light", "dark"];
 
@@ -88,6 +96,7 @@ export function loadSettings(
   let keymap: Keymap = DEFAULT_KEYMAP;
   let showFunctionKeyBar = true;
   let functionKeyBarActions: readonly PanelAction[] = DEFAULT_FBAR_ACTIONS;
+  let restoreTabsOnStartup = false;
   if (storage !== undefined) {
     const storedLocale = safeGet(storage, LOCALE_KEY);
     if (isLocale(storedLocale)) {
@@ -115,6 +124,10 @@ export function loadSettings(
       showFunctionKeyBar = storedShowFbar;
     }
     functionKeyBarActions = loadFunctionKeyBarActions(storage);
+    const storedRestoreTabs = parseBoolean(safeGet(storage, RESTORE_TABS_KEY));
+    if (storedRestoreTabs !== null) {
+      restoreTabsOnStartup = storedRestoreTabs;
+    }
   }
   return {
     locale,
@@ -125,6 +138,7 @@ export function loadSettings(
     keymap,
     showFunctionKeyBar,
     functionKeyBarActions,
+    restoreTabsOnStartup,
   };
 }
 
@@ -206,6 +220,21 @@ export function saveShowHidden(storage: Storage | undefined, showHidden: boolean
 /** Сохраняет настройку группировки папок выше файлов (тихо игнорирует сбой записи). */
 export function saveFoldersFirst(storage: Storage | undefined, foldersFirst: boolean): void {
   safeSet(storage, FOLDERS_FIRST_KEY, String(foldersFirst));
+}
+
+/**
+ * Сохраняет настройку «Сохранять открытые вкладки после перезапуска» (тихо
+ * игнорирует сбой записи). Выключение настройки НЕ стирает уже сохранённые
+ * сессии вкладок само по себе — за это отвечает вызывающий код
+ * (`SettingsProvider.setRestoreTabsOnStartup`, см. `settings/sessionStore`
+ * `clearAllPanelSessions`), чтобы логика хранилища сессий не была размазана
+ * по двум модулям.
+ */
+export function saveRestoreTabsOnStartup(
+  storage: Storage | undefined,
+  restoreTabsOnStartup: boolean,
+): void {
+  safeSet(storage, RESTORE_TABS_KEY, String(restoreTabsOnStartup));
 }
 
 function safeGet(storage: Storage, key: string): string | null {

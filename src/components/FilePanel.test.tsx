@@ -203,6 +203,53 @@ describe("FilePanel", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("нет активной сессии для web");
   });
 
+  describe("кнопка «Подключиться» (onReconnect) при ошибке remote-панели", () => {
+    it("показывается для remote-источника с ошибкой, если onReconnect задан", () => {
+      const error = new FsError("other", "нет активной сессии для web");
+      const panel = makeController({ error, source: { kind: "remote", alias: "web" } });
+      renderWithProviders(
+        <FilePanel panel={panel} active onActivate={vi.fn()} onReconnect={vi.fn()} />,
+      );
+      expect(screen.getByTestId("panel-reconnect")).toHaveTextContent("Подключиться");
+    });
+
+    it("не показывается для local-источника, даже если onReconnect задан", () => {
+      const error = new FsError("other", "какая-то ошибка");
+      const panel = makeController({ error, source: { kind: "local" } });
+      renderWithProviders(
+        <FilePanel panel={panel} active onActivate={vi.fn()} onReconnect={vi.fn()} />,
+      );
+      expect(screen.queryByTestId("panel-reconnect")).not.toBeInTheDocument();
+    });
+
+    it("не показывается без onReconnect, даже для remote-источника с ошибкой", () => {
+      const error = new FsError("other", "нет активной сессии для web");
+      const panel = makeController({ error, source: { kind: "remote", alias: "web" } });
+      renderWithProviders(<FilePanel panel={panel} active onActivate={vi.fn()} />);
+      expect(screen.queryByTestId("panel-reconnect")).not.toBeInTheDocument();
+    });
+
+    it("не показывается без ошибки, даже для remote-источника с onReconnect", () => {
+      const panel = makeController({ error: null, source: { kind: "remote", alias: "web" } });
+      renderWithProviders(
+        <FilePanel panel={panel} active onActivate={vi.fn()} onReconnect={vi.fn()} />,
+      );
+      expect(screen.queryByTestId("panel-reconnect")).not.toBeInTheDocument();
+    });
+
+    it("клик по кнопке вызывает onReconnect", async () => {
+      const user = userEvent.setup();
+      const onReconnect = vi.fn();
+      const error = new FsError("other", "нет активной сессии для web");
+      const panel = makeController({ error, source: { kind: "remote", alias: "web" } });
+      renderWithProviders(
+        <FilePanel panel={panel} active onActivate={vi.fn()} onReconnect={onReconnect} />,
+      );
+      await user.click(screen.getByTestId("panel-reconnect"));
+      expect(onReconnect).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("обычный клик по записи заменяет выделение ею и ставит курсор", async () => {
     const user = userEvent.setup();
     const panel = makeController();

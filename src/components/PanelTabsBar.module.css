@@ -60,6 +60,18 @@
   text-overflow: ellipsis;
 }
 
+/* Значок закреплённой вкладки (pinned tab) слева от метки — не интерактивен. */
+.pinIcon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--color-text-muted);
+}
+
+.active .pinIcon {
+  color: var(--color-text);
+}
+
 .close,
 .new {
   display: inline-flex;
@@ -81,6 +93,13 @@
 .new:hover {
   background: var(--color-bg-hover);
   color: var(--color-text);
+}
+
+/* Закрытие вкладки — при наведении круглая красная подсветка (как в браузере/VS Code). */
+.close:hover {
+  border-radius: 50%;
+  background: var(--color-danger);
+  color: #fff;
 }
 
 /*

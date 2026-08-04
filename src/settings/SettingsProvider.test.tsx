@@ -173,6 +173,104 @@ describe("SettingsProvider", () => {
   });
 });
 
+/** Пробник настройки «Сохранять открытые вкладки после перезапуска». */
+function RestoreTabsProbe(): React.JSX.Element {
+  const { restoreTabsOnStartup, setRestoreTabsOnStartup } = useSettings();
+  return (
+    <div>
+      <span data-testid="restore-tabs">{String(restoreTabsOnStartup)}</span>
+      <button
+        type="button"
+        data-testid="toggle-restore-tabs"
+        onClick={() => setRestoreTabsOnStartup(!restoreTabsOnStartup)}
+      >
+        toggle
+      </button>
+    </div>
+  );
+}
+
+describe("SettingsProvider — сохранение вкладок после перезапуска", () => {
+  it("дефолт — выключено", () => {
+    render(
+      <SettingsProvider initialLocale="ru" initialTheme="light">
+        <RestoreTabsProbe />
+      </SettingsProvider>,
+    );
+    expect(screen.getByTestId("restore-tabs")).toHaveTextContent("false");
+  });
+
+  it("уважает initialRestoreTabsOnStartup", () => {
+    render(
+      <SettingsProvider
+        initialLocale="ru"
+        initialTheme="light"
+        initialRestoreTabsOnStartup={true}
+      >
+        <RestoreTabsProbe />
+      </SettingsProvider>,
+    );
+    expect(screen.getByTestId("restore-tabs")).toHaveTextContent("true");
+  });
+
+  it("setRestoreTabsOnStartup переключает и персистит значение", async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsProvider initialLocale="ru" initialTheme="light">
+        <RestoreTabsProbe />
+      </SettingsProvider>,
+    );
+    await user.click(screen.getByTestId("toggle-restore-tabs"));
+    expect(screen.getByTestId("restore-tabs")).toHaveTextContent("true");
+    expect(localStorage.getItem("duoleaf.restoreTabsOnStartup")).toBe("true");
+  });
+
+  it("выключение стирает сохранённые сессии вкладок ОБЕИХ панелей", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(
+      "duoleaf.session.left",
+      JSON.stringify({
+        tabs: [{ source: { kind: "local" }, path: "/home", pinned: false }],
+        activeIndex: 0,
+      }),
+    );
+    localStorage.setItem(
+      "duoleaf.session.right",
+      JSON.stringify({
+        tabs: [{ source: { kind: "local" }, path: "/tmp", pinned: false }],
+        activeIndex: 0,
+      }),
+    );
+    render(
+      <SettingsProvider
+        initialLocale="ru"
+        initialTheme="light"
+        initialRestoreTabsOnStartup={true}
+      >
+        <RestoreTabsProbe />
+      </SettingsProvider>,
+    );
+    await user.click(screen.getByTestId("toggle-restore-tabs"));
+    expect(screen.getByTestId("restore-tabs")).toHaveTextContent("false");
+    expect(localStorage.getItem("duoleaf.session.left")).toBeNull();
+    expect(localStorage.getItem("duoleaf.session.right")).toBeNull();
+  });
+
+  it("включение НЕ стирает сохранённые сессии (они появляются только при последующем сохранении)", async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsProvider initialLocale="ru" initialTheme="light">
+        <RestoreTabsProbe />
+      </SettingsProvider>,
+    );
+    await user.click(screen.getByTestId("toggle-restore-tabs"));
+    expect(screen.getByTestId("restore-tabs")).toHaveTextContent("true");
+    // Включение само по себе не должно бросать/трогать localStorage сессий —
+    // только флаг настройки.
+    expect(localStorage.getItem("duoleaf.session.left")).toBeNull();
+  });
+});
+
 /** Пробник раскладки: отображает комбинации copy и управляет ими. */
 function KeymapProbe(): React.JSX.Element {
   const { keymap, setActionCombos, resetActionKeymap, resetKeymap } = useSettings();

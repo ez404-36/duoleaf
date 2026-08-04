@@ -7,6 +7,7 @@ import type { ViewContent } from "@/types/fsView";
 import type { ToastVariant } from "@/toast/ToastContext";
 import type { AttrChange } from "@/types/attrs";
 import type { PanelId } from "@/types/panel";
+import { FsError } from "@/types/fsError";
 import type { LoadDir, PanelController } from "@/hooks/usePanel";
 import { usePanel } from "@/hooks/usePanel";
 import { usePanelTabs } from "@/hooks/usePanelTabs";
@@ -37,6 +38,8 @@ import { findBookmarkForTarget, sourceOfTarget, targetOf } from "@/types/bookmar
 import * as historyService from "@/services/history";
 import * as bookmarksService from "@/services/bookmarks";
 import * as recentFilesService from "@/services/recentFiles";
+import type { SavedPanelSession } from "@/settings/sessionStore";
+import { loadPanelSession, savePanelSession } from "@/settings/sessionStore";
 import { FilePanel } from "./FilePanel";
 import { FileViewer } from "./FileViewer";
 import { FileEditor } from "./FileEditor";
@@ -274,6 +277,74 @@ interface PropsState {
   readonly symlinkTarget: string | null;
 }
 
+/**
+ * Хранилище сессий вкладок панелей («Сохранять открытые вкладки после
+ * перезапуска», `settings/sessionStore`). `localStorage` недоступен вне
+ * браузера (SSR/некоторые тестовые окружения) — тот же паттерн деградации,
+ * что в `usePanelColumns`/`SettingsProvider`.
+ */
+function tabsStorage(): Storage | undefined {
+  return typeof localStorage === "undefined" ? undefined : localStorage;
+}
+
+/** Элемент bootstrap-очереди подключений при старте (см. `bootstrapQueueRef`). */
+interface BootstrapEntry {
+  readonly side: PanelId;
+  readonly source: PanelSource;
+  readonly path: string;
+}
+
+/**
+ * Строит bootstrap-элемент для панели `side` из активной вкладки сохранённой
+ * сессии, если она remote — иначе пустой массив (local не требует
+ * подключения/TOFU, `leftSource`/`rightSource` уже инициализированы её путём
+ * напрямую). Возвращает массив (не `| null`), чтобы вызывающий код мог просто
+ * `.concat()` без доп. фильтрации `null`.
+ */
+function bootstrapEntryFor(
+  side: PanelId,
+  session: SavedPanelSession | null,
+): readonly BootstrapEntry[] {
+  if (session === null) {
+    return [];
+  }
+  const tab = session.tabs[session.activeIndex];
+  if (tab === undefined || tab.source.kind !== "remote") {
+    return [];
+  }
+  return [{ side, source: tab.source, path: tab.path }];
+}
+
+/**
+ * Начальное состояние блокировки листинга панели (см. `unverifiedRemoteRef`):
+ * восстановленная из сессии remote-вкладка блокируется до подтверждённого
+ * подключения, вместе с её целевым путём. `null` — блокировки нет (local или
+ * сессии нет вовсе).
+ */
+function unverifiedRemoteFor(session: SavedPanelSession | null): { readonly path: string } | null {
+  if (session === null) {
+    return null;
+  }
+  const tab = session.tabs[session.activeIndex];
+  return tab !== undefined && tab.source.kind === "remote" ? { path: tab.path } : null;
+}
+
+/**
+ * Начальная запись `pendingPathRef` для панели: источник и путь активной
+ * вкладки сохранённой сессии, чтобы первая же загрузка панели пришла именно
+ * туда (а не на `initialPath`). `null` — сессии нет, используется обычный
+ * стартовый путь.
+ */
+function pendingPathFor(
+  session: SavedPanelSession | null,
+): { readonly source: PanelSource; readonly path: string } | null {
+  if (session === null) {
+    return null;
+  }
+  const tab = session.tabs[session.activeIndex];
+  return tab === undefined ? null : { source: tab.source, path: tab.path };
+}
+
 export function DualPanelManager({
   deps,
   leftSource: initialLeftSource = LOCAL_SOURCE,
@@ -282,19 +353,118 @@ export function DualPanelManager({
   onError,
   notify: notifyProp,
 }: DualPanelManagerProps): JSX.Element {
+  const {
+    t,
+    showHidden,
+    foldersFirst,
+    viewMode,
+    keymap,
+    showFunctionKeyBar,
+    functionKeyBarActions,
+    restoreTabsOnStartup,
+  } = useSettings();
+  const panelDisplayOptions = useMemo(
+    () => ({ showHidden, foldersFirst }),
+    [showHidden, foldersFirst],
+  );
+  // Сохранённые сессии вкладок обеих панелей («Сохранять открытые вкладки
+  // после перезапуска») — читаются РОВНО ОДИН РАЗ при монтировании (лениво
+  // через useState-инициализатор, до объявления `leftSource`/`rightSource`
+  // ниже — их начальное значение берётся из source активной вкладки сессии),
+  // а не реактивно на каждое изменение `restoreTabsOnStartup`: включение/
+  // выключение настройки посреди сессии не должно ретроактивно подгружать/
+  // выгружать уже открытые вкладки — это применяется только к БУДУЩИМ
+  // запускам приложения (см. `usePanelTabs` `onPersist`, который стартует/
+  // останавливает запись сразу вместе с тумблером). `tabsStorage()` — тот же
+  // паттерн деградации `localStorage`, что в `usePanelColumns`/`useSettings`
+  // (недоступен вне браузера/SSR); функция, а не ref — обращение к ref во
+  // время рендера запрещено (`react-hooks/refs`), а useState-инициализатор
+  // выполняется именно во время рендера.
+  const [leftInitialSession] = useState<SavedPanelSession | null>(() =>
+    restoreTabsOnStartup ? loadPanelSession(tabsStorage(), "left") : null,
+  );
+  const [rightInitialSession] = useState<SavedPanelSession | null>(() =>
+    restoreTabsOnStartup ? loadPanelSession(tabsStorage(), "right") : null,
+  );
   // Источник панели — изменяемое состояние (не фиксированный проп), чтобы
   // HostSelector мог переключать панель между local и SSH-хостами в рантайме.
   // usePanel сам перезагружает листинг при смене source (эффект внутри хука).
-  const [leftSource, setLeftSource] = useState<PanelSource>(initialLeftSource);
-  const [rightSource, setRightSource] = useState<PanelSource>(initialRightSource);
+  // Из сохранённой сессии источник активной вкладки применяется СРАЗУ — и для
+  // local, и для remote: панель должна восстановиться «как есть» (тот же хост,
+  // пользователь, путь, набор вкладок). Для remote при этом взводится
+  // `unverifiedRemoteRef` — до успешного bootstrap-подключения (см.
+  // `processBootstrapQueue`) реальная загрузка листинга блокируется в
+  // `loadDirFor`, иначе `trustUnknown: true` внутри `fs.listDir` принял бы
+  // любой ключ хоста в обход TOFU.
+  const [leftSource, setLeftSource] = useState<PanelSource>(
+    () => leftInitialSession?.tabs[leftInitialSession.activeIndex]?.source ?? initialLeftSource,
+  );
+  const [rightSource, setRightSource] = useState<PanelSource>(
+    () => rightInitialSession?.tabs[rightInitialSession.activeIndex]?.source ?? initialRightSource,
+  );
   // Целевой путь после смены источника для конкретной стороны (переключение
   // вкладки с другим источником — см. usePanelTabs/changeSourceToPath). Ref, а
-  // не state: значение потребляется один раз в resolveInitialPath на следующей
-  // загрузке источника и не должно вызывать ре-рендер. `null` — использовать
-  // обычный стартовый путь (home).
-  const pendingPathRef = useRef<{ left: string | null; right: string | null }>({
-    left: null,
-    right: null,
+  // не state: значение потребляется в resolveInitialPath на следующей загрузке
+  // источника и не должно вызывать ре-рендер. `null` — использовать обычный
+  // стартовый путь (home). Изначально — путь активной вкладки сохранённой
+  // сессии (для любого источника): даже если листинг заблокирован до
+  // подтверждения подключения, панель должна показывать ИМЕННО этот путь, а не
+  // home удалённого пользователя.
+  //
+  // Хранится вместе с `source`, для которого путь предназначен, и НЕ
+  // обнуляется при чтении: эффект смены источника в `usePanel` может
+  // выполниться для одного и того же source несколько раз (React StrictMode в
+  // dev монтирует компоненты дважды). При деструктивном чтении второй прогон
+  // получал бы `null` и уводил панель на `initialPath` — в частности, терялся
+  // диск восстановленной сессии, и список её вкладок пропадал из виду (группа
+  // «хост + диск» считалась уже для другого диска). Запись сбрасывается только
+  // при выдаче пути ДРУГОМУ источнику (см. `resolveInitialPathFor`).
+  const pendingPathRef = useRef<
+    Record<PanelId, { readonly source: PanelSource; readonly path: string } | null>
+  >({
+    left: pendingPathFor(leftInitialSession),
+    right: pendingPathFor(rightInitialSession),
+  });
+  // Очередь bootstrap-подключений к remote-источникам АКТИВНЫХ вкладок обеих
+  // панелей (заполняется один раз при монтировании, см. эффект ниже) —
+  // обрабатывается строго ПОСЛЕДОВАТЕЛЬНО (не более одного диалога
+  // HostKeyPrompt/PasswordPrompt одновременно: `pendingHostKey`/`pendingPassword`
+  // — синглтон-состояние, не массив). Максимум 2 элемента (по одному на
+  // панель) — только АКТИВНЫЕ вкладки бутстрапятся проактивно; остальные
+  // remote-вкладки той же сохранённой сессии подключаются лениво при
+  // переключении на них (как и раньше — F1-деградация `usePanelTabs.restoreTab`).
+  const bootstrapQueueRef = useRef<readonly BootstrapEntry[]>(
+    bootstrapEntryFor("left", leftInitialSession).concat(
+      bootstrapEntryFor("right", rightInitialSession),
+    ),
+  );
+  // Панели, чей ТЕКУЩИЙ remote-источник ещё не подтверждён подключением в этом
+  // запуске: пользователь отклонил host-key / отменил ввод пароля при
+  // восстановлении сохранённой сессии (см. `processBootstrapQueue`). Источник и
+  // путь такой панели восстанавливаются «как есть» (хост, пользователь, вкладки
+  // видны — этого требует UX восстановления сессии), но РЕАЛЬНЫЙ листинг
+  // грузить нельзя: `fs.listDir` всегда шлёт `trustUnknown: true` (см.
+  // services/fs.ts), и без установленной сессии это молча приняло бы любой (в
+  // т.ч. подменённый) ключ хоста — обход только что данного пользователем
+  // отказа. Поэтому загрузка перехватывается `loadDirFor` ниже и отклоняется с
+  // доменной ошибкой, а панель показывает её вместе с кнопкой «Подключиться»
+  // (`FilePanel.onReconnect` → `retryConnection`).
+  //
+  // Хранит ЦЕЛЕВОЙ путь восстановленной вкладки, а не просто флаг: при
+  // неуспешной загрузке `usePanel` НЕ коммитит путь (`loadPath` вызывает
+  // `setPath` только на успех), поэтому `panel.path` остаётся на стартовом
+  // `initialPath`, а не на восстановленном. Без сохранённого здесь пути
+  // повторное подключение (`retryConnection`) увело бы панель не туда.
+  //
+  // Ref, а не state: значение читается внутри `loadDirFor` в момент вызова и не
+  // должно менять идентичность колбэка (иначе `usePanel` пересоздавал бы
+  // `loadPath` и перезапускал загрузку на каждое изменение флага). Снятие
+  // блокировки всегда сопровождается сменой ССЫЛКИ `source` (см.
+  // `applySourceChange`), что и триггерит перезагрузку штатным эффектом
+  // `usePanel`.
+  const unverifiedRemoteRef = useRef<Record<PanelId, { readonly path: string } | null>>({
+    left: unverifiedRemoteFor(leftInitialSession),
+    right: unverifiedRemoteFor(rightInitialSession),
   });
   // Стартовый путь для нового source панели: для local — фиксированный
   // `initialPath` (домашняя директория текущего ОС-пользователя, вычисленная
@@ -302,14 +472,21 @@ export function DualPanelManager({
   // сервере (`deps.remoteHomeDir`), т.к. `initialPath` почти наверняка не
   // существует на удалённой машине. Без `deps.remoteHomeDir` (DI-тесты) —
   // фолбэк на `initialPath`, как раньше. Если для стороны задан pending-путь
-  // (переключение вкладки на другой источник), он имеет приоритет над home.
+  // (переключение вкладки на другой источник — либо, при первом маунте,
+  // восстановленный путь сохранённой сессии), он имеет приоритет над home.
   const resolveInitialPathFor = useCallback(
     (side: PanelId) =>
       (source: PanelSource): Promise<string> => {
         const pending = pendingPathRef.current[side];
+        // Запись действительна только для источника, которому предназначалась;
+        // для него она НЕ расходуется (см. документацию `pendingPathRef` —
+        // повторный прогон эффекта на том же источнике должен получить тот же
+        // путь). Как только источник сменился — запись устарела и стирается.
         if (pending !== null) {
+          if (sameSource(pending.source, source)) {
+            return Promise.resolve(pending.path);
+          }
           pendingPathRef.current[side] = null;
-          return Promise.resolve(pending);
         }
         if (source.kind === "local" || deps.remoteHomeDir === undefined) {
           return Promise.resolve(initialPath);
@@ -320,19 +497,29 @@ export function DualPanelManager({
   );
   const resolveLeftPath = useMemo(() => resolveInitialPathFor("left"), [resolveInitialPathFor]);
   const resolveRightPath = useMemo(() => resolveInitialPathFor("right"), [resolveInitialPathFor]);
-  const {
-    t,
-    showHidden,
-    foldersFirst,
-    viewMode,
-    keymap,
-    showFunctionKeyBar,
-    functionKeyBarActions,
-  } = useSettings();
-  const panelDisplayOptions = useMemo(
-    () => ({ showHidden, foldersFirst }),
-    [showHidden, foldersFirst],
+
+  // Загрузчик листинга панели `side` с guard-ом на неподтверждённый
+  // remote-источник (см. `unverifiedRemoteRef`): пока пользователь не прошёл
+  // TOFU/парольный флоу для восстановленного из сессии хоста, реальный
+  // `deps.loadDir` не вызывается — вместо этого промис отклоняется доменной
+  // ошибкой `sshAuthFailed`, и `usePanel` показывает её штатным путём
+  // (`panel.error` → блок ошибки `FilePanel` + кнопка «Подключиться»).
+  // Оборачивать нужно именно загрузчик, а не источник: панель обязана
+  // показывать восстановленные хост/пользователя/путь/вкладки «как есть».
+  const loadDirFor = useCallback(
+    (side: PanelId): LoadDir =>
+      (source, path) => {
+        if (source.kind === "remote" && unverifiedRemoteRef.current[side] !== null) {
+          return Promise.reject(
+            new FsError("sshAuthFailed", `нет подтверждённой сессии для ${source.alias}`),
+          );
+        }
+        return deps.loadDir(source, path);
+      },
+    [deps],
   );
+  const loadLeftDir = useMemo(() => loadDirFor("left"), [loadDirFor]);
+  const loadRightDir = useMemo(() => loadDirFor("right"), [loadDirFor]);
   // Best-effort запись истории посещений (Directory Hotlist, Ctrl+D) — не
   // блокирует и не роняет навигацию при сбое (напр. недоступен config_dir).
   // `usePanel` вызывает это только на успешный коммит ЯВНОЙ навигации (не на
@@ -356,7 +543,7 @@ export function DualPanelManager({
   const left = usePanel(
     leftSource,
     initialPath,
-    deps.loadDir,
+    loadLeftDir,
     resolveLeftPath,
     panelDisplayOptions,
     recordHistory,
@@ -364,7 +551,7 @@ export function DualPanelManager({
   const right = usePanel(
     rightSource,
     initialPath,
-    deps.loadDir,
+    loadRightDir,
     resolveRightPath,
     panelDisplayOptions,
     recordHistory,
@@ -405,6 +592,18 @@ export function DualPanelManager({
     readonly path?: string;
     /** SSH-пользователь сессии (см. `UserSelector`), если он переопределён. */
     readonly userOverride?: string;
+    /**
+     * Вызывается после ЛЮБОГО разрешения этого запроса (подтверждение,
+     * отклонение, или переход в PasswordPrompt) — используется bootstrap-
+     * очередью восстановления сохранённых remote-вкладок при старте
+     * (`processBootstrapQueue`), чтобы продолжить со следующим хостом в
+     * очереди независимо от исхода текущего. Тот же паттерн Promise-моста
+     * через колбэк в состоянии, что и `PendingPrompt.resolve`/
+     * `PendingConfirm.resolve` в этом же файле. `undefined` для обычного
+     * интерактивного флоу (HostSelector/Hotlist/закладки) — там продолжать
+     * нечего.
+     */
+    readonly onSettled?: () => void;
   } | null>(null);
   // Ожидающий ввода пароля запрос (agent/ключ не сработали) для смены
   // источника панели `side` на `alias`. `busy`/`error` — состояние текущей
@@ -418,6 +617,8 @@ export function DualPanelManager({
     readonly path?: string;
     /** SSH-пользователь сессии (см. `UserSelector`), если он переопределён. */
     readonly userOverride?: string;
+    /** См. документацию `pendingHostKey.onSettled` — тот же механизм для bootstrap-очереди. */
+    readonly onSettled?: () => void;
   } | null>(null);
   // Внутренний файловый буфер обмена (Ctrl+C/X/V). `null` — буфер пуст.
   const [clipboard, setClipboard] = useState<Clipboard | null>(null);
@@ -740,7 +941,7 @@ export function DualPanelManager({
   const changeSourceToPathFor = useCallback(
     (side: PanelId) =>
       (source: PanelSource, path: string): void => {
-        pendingPathRef.current[side] = path;
+        pendingPathRef.current[side] = { source, path };
         setSourceOf(side, source);
       },
     [setSourceOf],
@@ -760,12 +961,54 @@ export function DualPanelManager({
   // разных локальных дисках смешивались бы в одном списке.
   const localDisks = useLocalDisks(deps.listDisks);
 
+  // Персистенция сессии вкладок панели `side` (`settings/sessionStore`) — вызывается
+  // `usePanelTabs` при каждом изменении состава/pinned/активной вкладки. `undefined`
+  // (настройка выключена) отключает подписку эффекта внутри хука на изменения
+  // (см. документацию параметра `onPersist` в `usePanelTabs`). Стабилизировано через
+  // `useMemo` per-side (как `changeLeftSourceToPath`/`changeRightSourceToPath` ниже) —
+  // иначе `usePanelTabs` получал бы новую ссылку колбэка на каждый рендер и его
+  // persist-эффект перезапускался бы без реальной необходимости.
+  const onPersistSessionFor = useCallback(
+    (side: PanelId) =>
+      restoreTabsOnStartup
+        ? (session: SavedPanelSession): void => {
+            savePanelSession(tabsStorage(), side, session);
+          }
+        : undefined,
+    [restoreTabsOnStartup],
+  );
+  const onPersistLeftSession = useMemo(
+    () => onPersistSessionFor("left"),
+    [onPersistSessionFor],
+  );
+  const onPersistRightSession = useMemo(
+    () => onPersistSessionFor("right"),
+    [onPersistSessionFor],
+  );
+
   // Вкладки директорий (folder tabs) — по одной панели вкладок на сторону.
   // «Живой» usePanel отражает активную вкладку; usePanelTabs хранит снимки
   // остальных и приводит живую панель к выбранной вкладке (F1). Список видимых
   // вкладок фильтруется по группе «хост + диск» текущей активной вкладки.
-  const leftTabs = usePanelTabs(left, leftSource, changeLeftSourceToPath, localDisks);
-  const rightTabs = usePanelTabs(right, rightSource, changeRightSourceToPath, localDisks);
+  // `leftInitialSession`/`rightInitialSession` (см. выше) — при их наличии
+  // хук стартует НЕ с одной вкладки на `panel`, а с полным восстановленным
+  // списком (все `hydrated: false`, реальный листинг ещё не загружен).
+  const leftTabs = usePanelTabs(
+    left,
+    leftSource,
+    changeLeftSourceToPath,
+    localDisks,
+    leftInitialSession ?? undefined,
+    onPersistLeftSession,
+  );
+  const rightTabs = usePanelTabs(
+    right,
+    rightSource,
+    changeRightSourceToPath,
+    localDisks,
+    rightInitialSession ?? undefined,
+    onPersistRightSession,
+  );
   const tabsOf = useCallback(
     (id: PanelId) => (id === "left" ? leftTabs : rightTabs),
     [leftTabs, rightTabs],
@@ -792,6 +1035,11 @@ export function DualPanelManager({
   // (переход на home, как в HostSelector).
   const applySourceChange = useCallback(
     (side: PanelId, source: PanelSource, path?: string): void => {
+      // Источник применяется только после УСПЕШНОГО подключения (см.
+      // `changeSource`/`confirmPendingHostKey`/`submitPendingPassword`), поэтому
+      // здесь же снимается блокировка листинга, взведённая при восстановлении
+      // сессии или отказе от bootstrap-подключения (см. `unverifiedRemoteRef`).
+      unverifiedRemoteRef.current[side] = null;
       if (path !== undefined) {
         changeSourceToPathFor(side)(source, path);
       } else {
@@ -802,7 +1050,9 @@ export function DualPanelManager({
   );
 
   // Смена источника панели `side` через HostSelector/UserSelector (или
-  // Hotlist/закладки — см. `openBookmarkTarget`). Local — переключаем
+  // Hotlist/закладки — см. `openBookmarkTarget`; или bootstrap-очередь
+  // восстановления сохранённых remote-вкладок при старте, см.
+  // `processBootstrapQueue` — тогда передан `onSettled`). Local — переключаем
   // немедленно (не требует подключения). Remote — двухфазный TOFU-флоу: если
   // deps.connect не предоставлен (DI-тест), переключаем сразу без
   // подключения; иначе сначала пробуем с trustUnknown=false — если host-key
@@ -810,19 +1060,25 @@ export function DualPanelManager({
   // удалась (agent/ключ не сработали), показываем PasswordPrompt — прежде чем
   // менять источник панели. `path` (опционально) — целевой путь после смены
   // источника (для HostSelector не используется, только для
-  // Hotlist/закладок). `source.user` (см. `UserSelector`), если задан,
-  // передаётся как `userOverride` в `connect` — смена пользователя того же
-  // alias открывает НЕЗАВИСИМУЮ сессию (см. `TransportManager`).
+  // Hotlist/закладок/bootstrap). `source.user` (см. `UserSelector`), если
+  // задан, передаётся как `userOverride` в `connect` — смена пользователя
+  // того же alias открывает НЕЗАВИСИМУЮ сессию (см. `TransportManager`).
+  // `onSettled`, если задан, вызывается СРАЗУ при немедленном успехе/local
+  // (bootstrap продолжает со следующим элементом очереди без дожидания
+  // диалога) — при показе HostKeyPrompt/PasswordPrompt он переносится в их
+  // state и будет вызван позже, при разрешении конкретного диалога.
   const changeSource = useCallback(
-    async (side: PanelId, source: PanelSource, path?: string) => {
+    async (side: PanelId, source: PanelSource, path?: string, onSettled?: () => void) => {
       if (source.kind === "local" || deps.connect === undefined) {
         applySourceChange(side, source, path);
+        onSettled?.();
         return;
       }
       try {
         const result = await deps.connect(source.alias, false, source.user);
         if (result.connected) {
           applySourceChange(side, source, path);
+          onSettled?.();
           return;
         }
         if (result.hostKeyDecision !== null) {
@@ -832,6 +1088,7 @@ export function DualPanelManager({
             decision: result.hostKeyDecision,
             ...(path !== undefined ? { path } : {}),
             ...(source.user !== undefined ? { userOverride: source.user } : {}),
+            ...(onSettled !== undefined ? { onSettled } : {}),
           });
         } else if (result.needsPassword) {
           setPendingPassword({
@@ -841,10 +1098,18 @@ export function DualPanelManager({
             error: null,
             ...(path !== undefined ? { path } : {}),
             ...(source.user !== undefined ? { userOverride: source.user } : {}),
+            ...(onSettled !== undefined ? { onSettled } : {}),
           });
+        } else {
+          // Ни host-key-запроса, ни пароля не требуется, но и `connected`
+          // не `true` — неожиданная форма результата (защитный случай);
+          // продолжаем очередь, чтобы одна аномалия не заблокировала
+          // остальные bootstrap-подключения навсегда.
+          onSettled?.();
         }
       } catch (e) {
         reportError(e);
+        onSettled?.();
       }
     },
     [deps, applySourceChange, reportError],
@@ -868,17 +1133,53 @@ export function DualPanelManager({
     [changeSource],
   );
 
+  // Повторное подключение к remote-источнику панели `side` после сбоя
+  // листинга (кнопка «Подключиться» в блоке ошибки {@link FilePanel} — см.
+  // `FilePanel.onReconnect`). Типичный кейс: сессия сохранённой remote-вкладки
+  // не пережила перезапуск приложения — пользователь отклонил/отменил
+  // bootstrap-подключение при старте, и вкладка восстановлена «как есть»
+  // (хост/пользователь/путь/pinned видны), но листинг заблокирован
+  // (`unverifiedRemoteRef`) и вместо него показана ошибка.
+  //
+  // Прогоняет ТЕКУЩИЙ источник панели через обычный двухфазный
+  // TOFU/password-флоу `changeSource`, передавая ТЕКУЩИЙ путь панели как
+  // целевой: без него `resolveInitialPath` увёл бы панель на домашнюю
+  // директорию удалённого пользователя, потеряв восстановленный путь вкладки.
+  // Источник передаётся НОВЫМ объектом — та же ссылка не изменила бы state, и
+  // эффект перезагрузки листинга в `usePanel` не сработал бы. No-op для
+  // local-источника (кнопка для него не рендерится — defensive guard).
+  const retryConnection = useCallback(
+    (side: PanelId): void => {
+      const panel = panelOf(side);
+      const source = panel.source;
+      if (source.kind !== "remote") {
+        return;
+      }
+      // Целевой путь берётся из состояния блокировки, если оно есть: при
+      // неуспешной загрузке `usePanel` не коммитит путь, и `panel.path` всё ещё
+      // указывает на стартовый `initialPath`, а не на восстановленный путь
+      // вкладки (см. документацию `unverifiedRemoteRef`).
+      const blocked = unverifiedRemoteRef.current[side];
+      void changeSource(side, { ...source }, blocked?.path ?? panel.path);
+    },
+    [panelOf, changeSource],
+  );
+
   // Пользователь подтвердил TOFU-запрос (unknown/changed) — повторяем
   // подключение с trustUnknown=true (принимает и сохраняет ключ в
   // known_hosts). При успехе переключаем источник панели (на `path`, если
   // задан); если host-key принят, но аутентификация не удалась — показываем
-  // PasswordPrompt.
+  // PasswordPrompt. `onSettled` (см. `pendingHostKey.onSettled`) вызывается в
+  // КАЖДОЙ финальной ветке (успех/переход в PasswordPrompt/ошибка) — но НЕ
+  // при переходе в PasswordPrompt, если она сама уже несёт тот же
+  // `onSettled` дальше (иначе bootstrap-очередь продолжилась бы ДО того, как
+  // пользователь реально закончит с PasswordPrompt).
   const confirmPendingHostKey = useCallback(async () => {
     if (pendingHostKey === null || deps.connect === undefined) {
       setPendingHostKey(null);
       return;
     }
-    const { side, alias, path, userOverride } = pendingHostKey;
+    const { side, alias, path, userOverride, onSettled } = pendingHostKey;
     setPendingHostKey(null);
     try {
       const result = await deps.connect(alias, true, userOverride);
@@ -888,6 +1189,7 @@ export function DualPanelManager({
           { kind: "remote", alias, ...(userOverride !== undefined ? { user: userOverride } : {}) },
           path,
         );
+        onSettled?.();
       } else if (result.needsPassword) {
         setPendingPassword({
           side,
@@ -896,30 +1198,38 @@ export function DualPanelManager({
           error: null,
           ...(path !== undefined ? { path } : {}),
           ...(userOverride !== undefined ? { userOverride } : {}),
+          ...(onSettled !== undefined ? { onSettled } : {}),
         });
+      } else {
+        onSettled?.();
       }
     } catch (e) {
       reportError(e);
+      onSettled?.();
     }
   }, [pendingHostKey, deps, applySourceChange, reportError]);
 
   const rejectPendingHostKey = useCallback(() => {
+    pendingHostKey?.onSettled?.();
     setPendingHostKey(null);
-  }, []);
+  }, [pendingHostKey]);
 
   // Пользователь ввёл пароль в PasswordPrompt: сохраняем его в keychain
   // (deps.setPassword), затем повторяем connect с trustUnknown=true (host-key
   // для этого alias уже был принят на предыдущем шаге — Password-метод
   // цепочки теперь найдёт сохранённый пароль). Неверный пароль — сервер
   // снова вернёт needsPassword: true, диалог остаётся открытым с ошибкой
-  // (позволяя попробовать другой пароль), а не закрывается с toast.
+  // (позволяя попробовать другой пароль), а не закрывается с toast — поэтому
+  // `onSettled` здесь НЕ вызывается при `needsPassword` (пользователь ещё не
+  // закончил с этим диалогом), только при финальном исходе (успех/сбой/новый
+  // host-key-запрос).
   const submitPendingPassword = useCallback(
     async (password: string) => {
       if (pendingPassword === null || deps.connect === undefined) {
         setPendingPassword(null);
         return;
       }
-      const { side, alias, path, userOverride } = pendingPassword;
+      const { side, alias, path, userOverride, onSettled } = pendingPassword;
       setPendingPassword((cur) => (cur === null ? null : { ...cur, busy: true, error: null }));
       try {
         if (deps.setPassword !== undefined) {
@@ -933,6 +1243,7 @@ export function DualPanelManager({
             path,
           );
           setPendingPassword(null);
+          onSettled?.();
           return;
         }
         if (result.needsPassword) {
@@ -943,6 +1254,7 @@ export function DualPanelManager({
             error: t("passwordPrompt.authFailed"),
             ...(path !== undefined ? { path } : {}),
             ...(userOverride !== undefined ? { userOverride } : {}),
+            ...(onSettled !== undefined ? { onSettled } : {}),
           });
           return;
         }
@@ -956,12 +1268,16 @@ export function DualPanelManager({
             decision: result.hostKeyDecision,
             ...(path !== undefined ? { path } : {}),
             ...(userOverride !== undefined ? { userOverride } : {}),
+            ...(onSettled !== undefined ? { onSettled } : {}),
           });
+        } else {
+          onSettled?.();
         }
       } catch (e) {
         // Сбой сохранения пароля / повторного подключения переводится по коду
         // (`sshAuthFailed`, `sshHostNotFound`, ошибки ФС), а не показывается
-        // техническим текстом от ОС/чужой библиотеки.
+        // техническим текстом от ОС/чужой библиотеки. Диалог остаётся открытым
+        // с ошибкой (как и needsPassword) — onSettled НЕ вызывается здесь.
         setPendingPassword({
           side,
           alias,
@@ -969,6 +1285,7 @@ export function DualPanelManager({
           error: fsErrorText(e, t),
           ...(path !== undefined ? { path } : {}),
           ...(userOverride !== undefined ? { userOverride } : {}),
+          ...(onSettled !== undefined ? { onSettled } : {}),
         });
       }
     },
@@ -976,7 +1293,61 @@ export function DualPanelManager({
   );
 
   const cancelPendingPassword = useCallback(() => {
+    pendingPassword?.onSettled?.();
     setPendingPassword(null);
+  }, [pendingPassword]);
+
+  // Ref на актуальную версию `processBootstrapQueue` — нужен, чтобы функция
+  // могла рекурсивно вызвать САМА СЕБЯ через `onSettled`-колбэк, переданный в
+  // `changeSource`, не создавая цикл объявления (`processBootstrapQueue`
+  // не может ссылаться на переменную с тем же именем до её объявления).
+  // Обновляется эффектом (не в теле рендера — мутация ref во время рендера
+  // запрещена, `react-hooks/refs`), поэтому колбэк, зафиксированный в
+  // замыкании `onSettled` до обновления ref, всё равно вызовет актуальную
+  // версию к моменту фактического обращения (после await внутри `changeSource`).
+  const processBootstrapQueueRef = useRef<() => void>(() => {});
+
+  // Обрабатывает СЛЕДУЮЩИЙ элемент bootstrap-очереди (`bootstrapQueueRef`,
+  // заполненной один раз при монтировании из активных вкладок сохранённых
+  // сессий — см. документацию `bootstrapQueueRef` выше). Строго
+  // последовательно: `pendingHostKey`/`pendingPassword` — синглтон-состояние,
+  // поэтому одновременно может обрабатываться только один хост (максимум 2
+  // диалога подряд — по одному на панель). Каждый элемент прогоняется через
+  // ОБЫЧНЫЙ `changeSource` (тот же двухфазный TOFU/password-флоу, что и
+  // HostSelector) с `path` элемента и колбэком `onSettled`, который убирает
+  // текущий элемент из очереди и рекурсивно обрабатывает следующий —
+  // независимо от исхода (успех/отклонение/ошибка), см. документацию
+  // `changeSource`'s `onSettled` параметра и `pendingHostKey.onSettled`.
+  const processBootstrapQueue = useCallback((): void => {
+    const [next, ...rest] = bootstrapQueueRef.current;
+    if (next === undefined) {
+      return;
+    }
+    bootstrapQueueRef.current = rest;
+    // Копия объекта источника, а не та же ссылка: `leftSource`/`rightSource`
+    // уже инициализированы ИМЕННО этим объектом (из сохранённой сессии), и
+    // `setSourceOf` с той же ссылкой не изменил бы state — эффект перезагрузки
+    // листинга в `usePanel` не сработал бы, и панель осталась бы с ошибкой
+    // блокировки, несмотря на успешно установленную сессию.
+    void changeSource(next.side, { ...next.source }, next.path, () =>
+      processBootstrapQueueRef.current(),
+    );
+  }, [changeSource]);
+
+  useEffect(() => {
+    processBootstrapQueueRef.current = processBootstrapQueue;
+  }, [processBootstrapQueue]);
+
+  // Запускает bootstrap-очередь РОВНО ОДИН РАЗ при монтировании (пустой массив
+  // зависимостей корректен: обращение идёт через `processBootstrapQueueRef`,
+  // а не напрямую к `processBootstrapQueue` — линтер не требует его в deps.
+  // Повторный запуск очереди при смене `changeSource`/`deps` был бы неверен —
+  // очередь уже частично/полностью обработана к этому моменту,
+  // `bootstrapQueueRef.current` — источник истины о том, что осталось).
+  // Эффект, а не вызов в теле рендера — synchronization с внешней системой
+  // (открытие SSH-сессий), допустимое использование эффекта.
+  useEffect(() => {
+    processBootstrapQueueRef.current();
   }, []);
 
   // Открывает запись Hotlist/закладки (`target`) в АКТИВНОЙ панели —
@@ -1977,7 +2348,10 @@ export function DualPanelManager({
           {left.source.kind === "local" && deps.listDisks !== undefined && (
             <DiskSelector
               currentPath={left.path}
-              onSelect={(target) => void left.navigateTo(target)}
+              onSelect={(target) => {
+                setActiveId("left");
+                leftTabs.switchToDisk(target);
+              }}
               deps={{
                 listDisks: deps.listDisks,
                 ...(deps.mountDisk !== undefined ? { mountDisk: deps.mountDisk } : {}),
@@ -2007,6 +2381,11 @@ export function DualPanelManager({
             setActiveId("left");
             leftTabs.newTab();
           }}
+          onTogglePin={leftTabs.togglePin}
+          onDuplicate={(id) => {
+            setActiveId("left");
+            leftTabs.duplicateTab(id);
+          }}
           idSuffix="left"
         />
         <FilePanel
@@ -2024,6 +2403,7 @@ export function DualPanelManager({
           backgroundContextMenuItems={backgroundContextMenuItemsFor("left")}
           cutNames={leftCutNames}
           {...(leftCountDir !== undefined ? { countDir: leftCountDir } : {})}
+          onReconnect={() => retryConnection("left")}
         />
       </div>
       <div className={styles.panelColumn}>
@@ -2036,7 +2416,10 @@ export function DualPanelManager({
           {right.source.kind === "local" && deps.listDisks !== undefined && (
             <DiskSelector
               currentPath={right.path}
-              onSelect={(target) => void right.navigateTo(target)}
+              onSelect={(target) => {
+                setActiveId("right");
+                rightTabs.switchToDisk(target);
+              }}
               deps={{
                 listDisks: deps.listDisks,
                 ...(deps.mountDisk !== undefined ? { mountDisk: deps.mountDisk } : {}),
@@ -2066,6 +2449,11 @@ export function DualPanelManager({
             setActiveId("right");
             rightTabs.newTab();
           }}
+          onTogglePin={rightTabs.togglePin}
+          onDuplicate={(id) => {
+            setActiveId("right");
+            rightTabs.duplicateTab(id);
+          }}
           idSuffix="right"
         />
         <FilePanel
@@ -2083,6 +2471,7 @@ export function DualPanelManager({
           backgroundContextMenuItems={backgroundContextMenuItemsFor("right")}
           cutNames={rightCutNames}
           {...(rightCountDir !== undefined ? { countDir: rightCountDir } : {})}
+          onReconnect={() => retryConnection("right")}
         />
       </div>
       <div className={styles.functionKeys}>

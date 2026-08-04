@@ -18,11 +18,13 @@ import {
   saveFunctionKeyBarActions,
   saveKeymap,
   saveLocale,
+  saveRestoreTabsOnStartup,
   saveShowFunctionKeyBar,
   saveShowHidden,
   saveTheme,
   saveViewMode,
 } from "./settingsStore";
+import { clearAllPanelSessions } from "./sessionStore";
 
 export interface SettingsProviderProps {
   readonly children: ReactNode;
@@ -42,6 +44,8 @@ export interface SettingsProviderProps {
   readonly initialShowFunctionKeyBar?: boolean;
   /** Переопределение начального списка действий F-bar (тесты). */
   readonly initialFunctionKeyBarActions?: readonly PanelAction[];
+  /** Переопределение начальной настройки сохранения вкладок (тесты). */
+  readonly initialRestoreTabsOnStartup?: boolean;
 }
 
 /** Безопасно возвращает `localStorage` (или `undefined` вне браузера). */
@@ -68,6 +72,7 @@ export function SettingsProvider({
   initialKeymap,
   initialShowFunctionKeyBar,
   initialFunctionKeyBarActions,
+  initialRestoreTabsOnStartup,
 }: SettingsProviderProps): JSX.Element {
   const storage = getStorage();
 
@@ -127,6 +132,13 @@ export function SettingsProvider({
       return initialFunctionKeyBarActions;
     }
     return loadFunctionKeyBarActions(storage);
+  });
+
+  const [restoreTabsOnStartup, setRestoreTabsOnStartupState] = useState<boolean>(() => {
+    if (initialRestoreTabsOnStartup !== undefined) {
+      return initialRestoreTabsOnStartup;
+    }
+    return loadSettings(storage, globalThis.navigator?.language).restoreTabsOnStartup;
   });
 
   // Применяем тему к корню документа.
@@ -233,6 +245,21 @@ export function SettingsProvider({
     saveFunctionKeyBarActions(storage, DEFAULT_FBAR_ACTIONS);
   }, [storage]);
 
+  // Выключение немедленно стирает уже сохранённые сессии вкладок ОБЕИХ
+  // панелей — нет смысла держать в localStorage данные, пользоваться которыми
+  // пользователь только что запретил (та же логика, что «удалить пароль из
+  // keychain при отвязке хоста» в других местах проекта).
+  const setRestoreTabsOnStartup = useCallback(
+    (next: boolean) => {
+      setRestoreTabsOnStartupState(next);
+      saveRestoreTabsOnStartup(storage, next);
+      if (!next) {
+        clearAllPanelSessions(storage);
+      }
+    },
+    [storage],
+  );
+
   const t = useCallback(
     (key: MessageKey, params?: TranslateParams) => translate(locale, key, params),
     [locale],
@@ -260,6 +287,8 @@ export function SettingsProvider({
       functionKeyBarActions,
       toggleFunctionKeyBarAction,
       resetFunctionKeyBarActions,
+      restoreTabsOnStartup,
+      setRestoreTabsOnStartup,
     }),
     [
       locale,
@@ -282,6 +311,8 @@ export function SettingsProvider({
       functionKeyBarActions,
       toggleFunctionKeyBarAction,
       resetFunctionKeyBarActions,
+      restoreTabsOnStartup,
+      setRestoreTabsOnStartup,
     ],
   );
 

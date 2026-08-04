@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { StrictMode } from "react";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders as render } from "@/test/renderWithProviders";
@@ -2502,7 +2503,10 @@ describe("DualPanelManager — вкладки фильтруются по гру
       listDisks: vi.fn(() => Promise.resolve(disks)),
       loadDir: vi.fn((_src: PanelSource, path: string) => {
         if (path === "/media/user/USB") {
-          return Promise.resolve([file("usb-file")]);
+          return Promise.resolve([file("usb-file"), file("usb-dir", "directory")]);
+        }
+        if (path === "/media/user/USB/usb-dir") {
+          return Promise.resolve([file("inner.txt")]);
         }
         return Promise.resolve([file("a.txt"), file("dir", "directory")]);
       }),
@@ -2515,7 +2519,7 @@ describe("DualPanelManager — вкладки фильтруются по гру
     await user.click(screen.getAllByTestId("disk-selector-trigger")[side]!);
   }
 
-  it("вкладка, открытая на другом локальном диске, скрывает вкладки исходного диска", async () => {
+  it("переход на другой локальный диск открывает ЕГО вкладку и скрывает вкладки исходного диска", async () => {
     const user = userEvent.setup();
     await renderReady(makeDisksDeps());
     await screen.findAllByTestId("disk-selector");
@@ -2527,12 +2531,15 @@ describe("DualPanelManager — вкладки фильтруются по гру
     await user.click(screen.getAllByTestId("disk-selector-/media/user/USB")[0]!);
     await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/"));
 
-    // Вкладка 0 (диск "/") больше не отображается — только текущая (USB).
+    // Вкладки диска "/" (0 и 1) скрыты — видна только НОВАЯ вкладка USB-диска.
+    // Смена диска не утаскивает текущую вкладку в другую группу (иначе её путь
+    // был бы затёрт корнем нового диска), а открывает отдельную вкладку.
     expect(screen.queryByTestId("panel-tab-left-0")).not.toBeInTheDocument();
-    expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument();
+    expect(screen.queryByTestId("panel-tab-left-1")).not.toBeInTheDocument();
+    expect(screen.getByTestId("panel-tab-left-2")).toBeInTheDocument();
   });
 
-  it("возврат на диск исходной вкладки снова показывает её вкладки", async () => {
+  it("возврат на диск исходной вкладки снова показывает её вкладки с их путями", async () => {
     const user = userEvent.setup();
     await renderReady(makeDisksDeps());
     await screen.findAllByTestId("disk-selector");
@@ -2544,11 +2551,152 @@ describe("DualPanelManager — вкладки фильтруются по гру
     await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/"));
     expect(screen.queryByTestId("panel-tab-left-0")).not.toBeInTheDocument();
 
-    // Возврат на диск "/" через селектор дисков.
+    // Возврат на диск "/" через селектор дисков: активируется существующая
+    // вкладка этого диска со СВОИМ путём (/home), а не корень диска.
     await openDiskMenu(user, 0);
     await user.click(screen.getAllByTestId("disk-selector-/")[0]!);
-    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/"));
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/"));
     expect(screen.getByTestId("panel-tab-left-0")).toBeInTheDocument();
+    expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument();
+    // Вкладка USB-диска снова скрыта (она в другой группе).
+    expect(screen.queryByTestId("panel-tab-left-2")).not.toBeInTheDocument();
+  });
+
+  it("возврат на диск сохраняет ПУТИ его вкладок (вкладка не превращается в дубль корня)", async () => {
+    // Регрессия: смена диска через DiskSelector делала `panel.navigateTo(root)`
+    // на ЖИВОЙ панели, утаскивая активную вкладку в группу другого диска и
+    // затирая её путь корнем. Вернувшись на исходный диск, пользователь видел
+    // вместо вкладки «Program Files» второй дубль корня диска.
+    const user = userEvent.setup();
+    await renderReady(makeDisksDeps());
+    await screen.findAllByTestId("disk-selector");
+
+    // Уходим на USB-диск и открываем там вложенную директорию во второй вкладке.
+    await openDiskMenu(user, 0);
+    await user.click(screen.getAllByTestId("disk-selector-/media/user/USB")[0]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/"));
+    await user.click(screen.getByTestId("panel-tab-new-left"));
+    await user.dblClick(await screen.findByTestId("panel-row-usb-dir"));
+    await waitFor(() =>
+      expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/usb-dir/"),
+    );
+
+    // Уходим на корневой диск и возвращаемся обратно на USB.
+    await openDiskMenu(user, 0);
+    await user.click(screen.getAllByTestId("disk-selector-/")[0]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/"));
+    await openDiskMenu(user, 0);
+    await user.click(screen.getAllByTestId("disk-selector-/media/user/USB")[0]!);
+
+    // Вкладка вернулась на СВОЙ путь, а не на корень диска, и метки вкладок
+    // USB-диска различаются (нет двух одинаковых «USB»).
+    await waitFor(() =>
+      expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/usb-dir/"),
+    );
+    const labels = [...screen.getByTestId("panel-tabs-left").querySelectorAll("[role=tab]")].map(
+      (el) => el.textContent ?? "",
+    );
+    expect(labels.some((l) => l.includes("usb-dir"))).toBe(true);
+  });
+
+  it("возврат на диск активирует ТУ вкладку, с которой ушли (а не последнюю в списке)", async () => {
+    // При нескольких вкладках одного диска пользователь ожидает вернуться
+    // туда, где был, а не на последнюю созданную вкладку этого диска.
+    const user = userEvent.setup();
+    await renderReady(makeDisksDeps());
+    await screen.findAllByTestId("disk-selector");
+
+    // Диск "/": вкладка0=/home (оставим её активной), вкладка1=/home/dir.
+    // `panel-row-dir` есть в обеих панелях — берём строку именно левой.
+    await user.click(screen.getByTestId("panel-tab-new-left"));
+    await user.dblClick(
+      screen.getByTestId("panel-list-left").querySelector('[data-testid="panel-row-dir"]')!,
+    );
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/dir/"));
+    await user.click(screen.getByTestId("panel-tab-left-0"));
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/"));
+
+    // Уходим на USB и возвращаемся — должны попасть на вкладку0 (/home).
+    await openDiskMenu(user, 0);
+    await user.click(screen.getAllByTestId("disk-selector-/media/user/USB")[0]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/"));
+    await openDiskMenu(user, 0);
+    await user.click(screen.getAllByTestId("disk-selector-/")[0]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/"));
+    expect(screen.getByTestId("panel-tab-left-0")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("три диска: каждая группа помнит свою вкладку, пути не смешиваются", async () => {
+    const user = userEvent.setup();
+    const threeDisks = [
+      { name: "/", path: "/", mounted: true, device: "/dev/sda1" },
+      { name: "USB", path: "/media/user/USB", mounted: true, device: "/dev/sdb1" },
+      { name: "NTFS", path: "/media/user/NTFS", mounted: true, device: "/dev/sdc1" },
+    ];
+    await renderReady(
+      makeDisksDeps({
+        listDisks: vi.fn(() => Promise.resolve(threeDisks)),
+        loadDir: vi.fn((_src: PanelSource, path: string) =>
+          Promise.resolve(
+            path.startsWith("/media/user/NTFS")
+              ? [file("ntfs-dir", "directory")]
+              : path.startsWith("/media/user/USB")
+                ? [file("usb-dir", "directory")]
+                : [file("a.txt"), file("dir", "directory")],
+          ),
+        ),
+      }),
+    );
+    await screen.findAllByTestId("disk-selector");
+
+    // USB: углубляемся в usb-dir.
+    await openDiskMenu(user, 0);
+    await user.click(screen.getAllByTestId("disk-selector-/media/user/USB")[0]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/"));
+    await user.dblClick(await screen.findByTestId("panel-row-usb-dir"));
+    await waitFor(() =>
+      expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/usb-dir/"),
+    );
+
+    // NTFS: углубляемся в ntfs-dir.
+    await openDiskMenu(user, 0);
+    await user.click(screen.getAllByTestId("disk-selector-/media/user/NTFS")[0]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/NTFS/"));
+    await user.dblClick(await screen.findByTestId("panel-row-ntfs-dir"));
+    await waitFor(() =>
+      expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/NTFS/ntfs-dir/"),
+    );
+
+    // Обход всех трёх дисков — каждый возвращает СВОЙ путь.
+    await openDiskMenu(user, 0);
+    await user.click(screen.getAllByTestId("disk-selector-/")[0]!);
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/"));
+    await openDiskMenu(user, 0);
+    await user.click(screen.getAllByTestId("disk-selector-/media/user/USB")[0]!);
+    await waitFor(() =>
+      expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/USB/usb-dir/"),
+    );
+    await openDiskMenu(user, 0);
+    await user.click(screen.getAllByTestId("disk-selector-/media/user/NTFS")[0]!);
+    await waitFor(() =>
+      expect(screen.getByTestId("path-input-left")).toHaveValue("/media/user/NTFS/ntfs-dir/"),
+    );
+    // В группе NTFS видна ровно одна вкладка — вкладки других дисков скрыты.
+    expect(
+      screen.getByTestId("panel-tabs-left").querySelectorAll("[role=tab]"),
+    ).toHaveLength(1);
+  });
+
+  it("повторный клик по УЖЕ активному диску не сбрасывает путь вкладки в корень", async () => {
+    const user = userEvent.setup();
+    await renderReady(makeDisksDeps());
+    await screen.findAllByTestId("disk-selector");
+    expect(screen.getByTestId("path-input-left")).toHaveValue("/home/");
+
+    await openDiskMenu(user, 0);
+    await user.click(screen.getAllByTestId("disk-selector-/")[0]!);
+    // Панель осталась в /home — клик по текущему диску не «схлопывает» путь.
+    expect(screen.getByTestId("path-input-left")).toHaveValue("/home/");
   });
 
   it("Ctrl+Tab не переключает на вкладку скрытого (другого) диска", async () => {
@@ -3061,5 +3209,490 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
     await screen.findByTestId("hotlist-dialog");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("hotlist-dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("DualPanelManager — сохранение вкладок после перезапуска (restoreTabsOnStartup)", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("без сохранённой сессии стартует как обычно, даже когда настройка включена", async () => {
+    const deps = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      restoreTabsOnStartup: true,
+    });
+    await screen.findAllByTestId("panel-row-a.txt");
+    expect(screen.getByTestId("panel-tabs-left").querySelectorAll("[role=tab]")).toHaveLength(1);
+  });
+
+  it("восстанавливает local-вкладки панели без подключения (connect не вызывается)", async () => {
+    localStorage.setItem(
+      "duoleaf.session.left",
+      JSON.stringify({
+        tabs: [
+          { source: { kind: "local" }, path: "/home", pinned: true },
+          { source: { kind: "local" }, path: "/other", pinned: false },
+        ],
+        activeIndex: 1,
+      }),
+    );
+    const connect = vi.fn();
+    const deps = makeDeps({
+      connect,
+      loadDir: vi.fn((_source: PanelSource, path: string) =>
+        Promise.resolve(path === "/other" ? [file("other-file")] : [file("a.txt"), file("dir", "directory")]),
+      ),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      restoreTabsOnStartup: true,
+    });
+    // Активная вкладка сессии (/other) должна загрузиться сразу, без connect
+    // (local не требует подключения).
+    await screen.findByTestId("panel-row-other-file");
+    expect(connect).not.toHaveBeenCalled();
+    // Обе вкладки восстановлены (2 чипа в PanelTabsBar), первая закреплена.
+    const tabsBar = screen.getByTestId("panel-tabs-left");
+    expect(tabsBar.querySelectorAll("[role=tab]")).toHaveLength(2);
+    expect(screen.getByTestId("panel-tab-pin-left-0")).toBeInTheDocument();
+  });
+
+  it("восстанавливает remote-вкладку панели через успешный bootstrap-connect без промптов", async () => {
+    localStorage.setItem(
+      "duoleaf.session.left",
+      JSON.stringify({
+        tabs: [{ source: { kind: "remote", alias: "web" }, path: "/var/www", pinned: false }],
+        activeIndex: 0,
+      }),
+    );
+    const connect = vi.fn(() =>
+      Promise.resolve({ connected: true, hostKeyDecision: null, needsPassword: false }),
+    );
+    const deps = makeDeps({
+      connect,
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      restoreTabsOnStartup: true,
+    });
+    await waitFor(() => expect(connect).toHaveBeenCalledWith("web", false, undefined));
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/var/www"),
+    );
+    expect(screen.queryByTestId("host-key-prompt")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("password-prompt")).not.toBeInTheDocument();
+  });
+
+  it("bootstrap remote-вкладки, требующей пароль, показывает PasswordPrompt при старте; ввод пароля восстанавливает вкладку", async () => {
+    localStorage.setItem(
+      "duoleaf.session.left",
+      JSON.stringify({
+        tabs: [{ source: { kind: "remote", alias: "web" }, path: "/var/www", pinned: false }],
+        activeIndex: 0,
+      }),
+    );
+    const connect = vi.fn((_alias: string, trustUnknown: boolean) =>
+      Promise.resolve(
+        trustUnknown
+          ? { connected: true, hostKeyDecision: null, needsPassword: false }
+          : { connected: false, hostKeyDecision: null, needsPassword: true },
+      ),
+    );
+    const setPassword = vi.fn(() => Promise.resolve());
+    const deps = makeDeps({
+      connect,
+      setPassword,
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    const user = userEvent.setup();
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      restoreTabsOnStartup: true,
+    });
+    expect(await screen.findByTestId("password-prompt")).toBeInTheDocument();
+    await user.type(screen.getByTestId("password-prompt-input"), "secret");
+    await user.click(screen.getByTestId("password-prompt-submit"));
+    await waitFor(() => expect(setPassword).toHaveBeenCalledWith("web", "secret"));
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/var/www"),
+    );
+    expect(screen.queryByTestId("password-prompt")).not.toBeInTheDocument();
+  });
+
+  it("отклонение bootstrap HostKeyPrompt оставляет путь/pinned вкладки как есть, панель показывает ошибку с кнопкой «Подключиться»", async () => {
+    localStorage.setItem(
+      "duoleaf.session.left",
+      JSON.stringify({
+        tabs: [{ source: { kind: "remote", alias: "web" }, path: "/var/www", pinned: true }],
+        activeIndex: 0,
+      }),
+    );
+    const connect = vi.fn(() =>
+      Promise.resolve({
+        connected: false,
+        hostKeyDecision: { decision: "unknown" as const, fingerprint: "SHA256:abc" },
+        needsPassword: false,
+      }),
+    );
+    const deps = makeDeps({ connect });
+    const user = userEvent.setup();
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      restoreTabsOnStartup: true,
+    });
+    expect(await screen.findByTestId("host-key-prompt")).toBeInTheDocument();
+    await user.click(screen.getByText("Отклонить"));
+    expect(screen.queryByTestId("host-key-prompt")).not.toBeInTheDocument();
+    // Вкладка остаётся восстановленной (pinned сохранён, чип виден), но
+    // листинг не загружен — панель показывает ошибку с кнопкой «Подключиться».
+    expect(screen.getByTestId("panel-tab-pin-left-0")).toBeInTheDocument();
+    expect(await screen.findByTestId("panel-reconnect")).toBeInTheDocument();
+    expect(deps.loadDir).not.toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/var/www");
+  });
+
+  it("кнопка «Подключиться» в блоке ошибки повторяет connect и восстанавливает листинг", async () => {
+    localStorage.setItem(
+      "duoleaf.session.left",
+      JSON.stringify({
+        tabs: [{ source: { kind: "remote", alias: "web" }, path: "/var/www", pinned: false }],
+        activeIndex: 0,
+      }),
+    );
+    let shouldSucceed = false;
+    const connect = vi.fn(() =>
+      Promise.resolve(
+        shouldSucceed
+          ? { connected: true, hostKeyDecision: null, needsPassword: false }
+          : {
+              connected: false,
+              hostKeyDecision: { decision: "unknown" as const, fingerprint: "SHA256:abc" },
+              needsPassword: false,
+            },
+      ),
+    );
+    const deps = makeDeps({
+      connect,
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    const user = userEvent.setup();
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      restoreTabsOnStartup: true,
+    });
+    await screen.findByTestId("host-key-prompt");
+    await user.click(screen.getByText("Отклонить"));
+    const reconnectButton = await screen.findByTestId("panel-reconnect");
+    // До подтверждения листинг заблокирован — реальный loadDir на remote не звался.
+    expect(deps.loadDir).not.toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/var/www");
+    // Хост стал доверенным (напр. ключ добавлен в known_hosts вне приложения) —
+    // повторное подключение проходит сразу и возвращает панель на
+    // ВОССТАНОВЛЕННЫЙ путь вкладки, а не на home удалённого пользователя.
+    shouldSucceed = true;
+    await user.click(reconnectButton);
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/var/www"),
+    );
+    expect(await screen.findByTestId("panel-row-remote-file")).toBeInTheDocument();
+  });
+
+  it("повторное подключение через кнопку заново показывает HostKeyPrompt, если ключ всё ещё не подтверждён", async () => {
+    localStorage.setItem(
+      "duoleaf.session.left",
+      JSON.stringify({
+        tabs: [{ source: { kind: "remote", alias: "web" }, path: "/var/www", pinned: false }],
+        activeIndex: 0,
+      }),
+    );
+    const connect = vi.fn((_alias: string, trustUnknown: boolean) =>
+      Promise.resolve(
+        trustUnknown
+          ? { connected: true, hostKeyDecision: null, needsPassword: false }
+          : {
+              connected: false,
+              hostKeyDecision: { decision: "unknown" as const, fingerprint: "SHA256:abc" },
+              needsPassword: false,
+            },
+      ),
+    );
+    const deps = makeDeps({
+      connect,
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    const user = userEvent.setup();
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      restoreTabsOnStartup: true,
+    });
+    await screen.findByTestId("host-key-prompt");
+    await user.click(screen.getByText("Отклонить"));
+    await user.click(await screen.findByTestId("panel-reconnect"));
+    // Ключ по-прежнему неизвестен — TOFU-диалог показывается снова; после
+    // подтверждения листинг грузится на восстановленном пути.
+    expect(await screen.findByTestId("host-key-prompt")).toBeInTheDocument();
+    await user.click(screen.getByText("Доверять и подключиться"));
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/var/www"),
+    );
+  });
+
+  it("bootstrap подключается к remote-хостам обеих панелей последовательно (максимум 2 диалога)", async () => {
+    localStorage.setItem(
+      "duoleaf.session.left",
+      JSON.stringify({
+        tabs: [{ source: { kind: "remote", alias: "web" }, path: "/var/www", pinned: false }],
+        activeIndex: 0,
+      }),
+    );
+    localStorage.setItem(
+      "duoleaf.session.right",
+      JSON.stringify({
+        tabs: [{ source: { kind: "remote", alias: "db" }, path: "/etc", pinned: false }],
+        activeIndex: 0,
+      }),
+    );
+    const connect = vi.fn(() =>
+      Promise.resolve({ connected: true, hostKeyDecision: null, needsPassword: false }),
+    );
+    const deps = makeDeps({
+      connect,
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote"
+            ? [file(`${(source as { alias: string }).alias}-file`)]
+            : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      restoreTabsOnStartup: true,
+    });
+    await waitFor(() => expect(connect).toHaveBeenCalledWith("web", false, undefined));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith("db", false, undefined));
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/var/www"),
+    );
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "db" }, "/etc"),
+    );
+  });
+
+  it("сохраняет сессию вкладок при закреплении/дублировании (round-trip через localStorage)", async () => {
+    const deps = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      restoreTabsOnStartup: true,
+    });
+    await screen.findAllByTestId("panel-row-a.txt");
+    fireEvent.contextMenu(screen.getByTestId("panel-tab-left-0"));
+    await userEvent.setup().click(screen.getByTestId("context-menu-pin"));
+    await waitFor(() => {
+      const raw = localStorage.getItem("duoleaf.session.left");
+      expect(raw).not.toBeNull();
+      const saved = JSON.parse(raw!) as { tabs: { pinned: boolean }[] };
+      expect(saved.tabs[0]!.pinned).toBe(true);
+    });
+  });
+
+  it("восстанавливает вкладки на НЕкорневом локальном диске (диск активной вкладки, а не initialPath)", async () => {
+    // Регрессия: панель восстанавливалась на `initialPath` (корневой диск `/`),
+    // из-за чего группа вкладок «хост + диск» вычислялась для `/`, и вкладки
+    // сохранённой сессии (на USB-диске) не показывались — пользователь видел
+    // одну «чужую» вкладку вместо своего списка.
+    const disks = [
+      { name: "/", path: "/", mounted: true, device: "/dev/sda1" },
+      { name: "USB", path: "/media/user/USB", mounted: true, device: "/dev/sdb1" },
+    ];
+    localStorage.setItem(
+      "duoleaf.session.left",
+      JSON.stringify({
+        tabs: [
+          { source: { kind: "local" }, path: "/media/user/USB", pinned: false },
+          { source: { kind: "local" }, path: "/media/user/USB/docs", pinned: true },
+        ],
+        activeIndex: 1,
+      }),
+    );
+    const deps = makeDeps({
+      listDisks: vi.fn(() => Promise.resolve(disks)),
+      loadDir: vi.fn((_src: PanelSource, path: string) =>
+        Promise.resolve(
+          path.startsWith("/media/user/USB")
+            ? [file("usb-file")]
+            : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      restoreTabsOnStartup: true,
+    });
+    // Активная вкладка сессии — /media/user/USB/docs, панель должна открыться
+    // именно на ней (а не на /home с корневого диска).
+    await screen.findAllByTestId("panel-row-usb-file");
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "local" }, "/media/user/USB/docs"),
+    );
+    // Обе вкладки USB-диска видны: группа «хост + диск» совпала с активной.
+    await waitFor(() =>
+      expect(screen.getByTestId("panel-tabs-left").querySelectorAll("[role=tab]")).toHaveLength(2),
+    );
+    expect(screen.getByTestId("panel-tab-pin-left-1")).toBeInTheDocument();
+  });
+
+  it("в StrictMode (двойной прогон эффектов) панель остаётся на восстановленном пути, а не уходит на initialPath", async () => {
+    // Регрессия: `pendingPathRef` расходовался деструктивно при первом чтении,
+    // и второй прогон эффекта смены источника (React StrictMode монтирует
+    // компоненты дважды в dev) получал `null` → панель уходила на
+    // `initialPath`. Для пользователя это выглядело как «сбросился выбранный
+    // диск, не видно списка сохранённых вкладок».
+    const disks = [
+      { name: "/", path: "/", mounted: true, device: "/dev/sda1" },
+      { name: "USB", path: "/media/user/USB", mounted: true, device: "/dev/sdb1" },
+    ];
+    localStorage.setItem(
+      "duoleaf.session.left",
+      JSON.stringify({
+        tabs: [
+          { source: { kind: "local" }, path: "/media/user/USB", pinned: false },
+          { source: { kind: "local" }, path: "/media/user/USB/docs", pinned: false },
+        ],
+        activeIndex: 1,
+      }),
+    );
+    const deps = makeDeps({
+      listDisks: vi.fn(() => Promise.resolve(disks)),
+      loadDir: vi.fn((_src: PanelSource, path: string) =>
+        Promise.resolve(
+          path.startsWith("/media/user/USB")
+            ? [file("usb-file")]
+            : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    render(
+      <StrictMode>
+        <DualPanelManager deps={deps} initialPath="/home" />
+      </StrictMode>,
+      { restoreTabsOnStartup: true },
+    );
+    await screen.findAllByTestId("panel-row-usb-file");
+    // Обе вкладки USB-диска остаются видимыми — группа «хост + диск» посчитана
+    // для восстановленного диска, а не для корневого.
+    await waitFor(() =>
+      expect(screen.getByTestId("panel-tabs-left").querySelectorAll("[role=tab]")).toHaveLength(2),
+    );
+    // И ЛЕВАЯ панель не «сползла» обратно на initialPath после второго прогона
+    // (правая панель без сохранённой сессии остаётся на /home — это нормально,
+    // поэтому проверка ограничена списком именно левой панели).
+    const leftList = screen.getByTestId("panel-list-left");
+    expect(leftList.querySelector('[data-testid="panel-row-usb-file"]')).not.toBeNull();
+    expect(leftList.querySelector('[data-testid="panel-row-a.txt"]')).toBeNull();
+  });
+
+  it("сбой загрузки восстановленного пути НЕ затирает сохранённую сессию (диск не теряется)", async () => {
+    // Регрессия: `usePanel` коммитит путь только на успешную загрузку, поэтому
+    // при недоступном сохранённом пути (диск ещё не смонтирован, каталог
+    // удалён) панель остаётся на `initialPath` — и persist-эффект записывал
+    // ЭТОТ путь в сессию. Следующий запуск открывался на корневом диске, а
+    // вкладки сохранённого диска пропадали из виду (группа «хост + диск»
+    // считалась для другого диска) — «при перезагрузке не сохраняется выбранный
+    // диск, не вижу списка последних открытых вкладок».
+    localStorage.setItem(
+      "duoleaf.session.left",
+      JSON.stringify({
+        tabs: [
+          { source: { kind: "local" }, path: "/media/user/USB", pinned: false },
+          { source: { kind: "local" }, path: "/media/user/USB/docs", pinned: false },
+        ],
+        activeIndex: 1,
+      }),
+    );
+    const deps = makeDeps({
+      loadDir: vi.fn((_src: PanelSource, path: string) =>
+        path.startsWith("/media")
+          ? Promise.reject(new FsError("notFound", "нет такого пути"))
+          : Promise.resolve([file("a.txt"), file("dir", "directory")]),
+      ),
+      listDisks: vi.fn(() =>
+        Promise.resolve([{ name: "/", path: "/", mounted: true, device: "/dev/sda1" }]),
+      ),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      restoreTabsOnStartup: true,
+    });
+    await screen.findAllByTestId("panel-row-a.txt");
+    await waitFor(() => {
+      const raw = localStorage.getItem("duoleaf.session.left");
+      expect(raw).not.toBeNull();
+      const saved = JSON.parse(raw!) as { tabs: { path: string }[] };
+      // Сохранённые пути остались нетронутыми — при следующем запуске диск и
+      // список вкладок восстановятся.
+      expect(saved.tabs.map((t) => t.path)).toEqual([
+        "/media/user/USB",
+        "/media/user/USB/docs",
+      ]);
+    });
+  });
+
+  it("после успешной загрузки восстановленной вкладки навигация снова обновляет сохранённый путь", async () => {
+    // Обратная сторона предыдущего теста: «заморозка» пути действует только до
+    // первой успешной загрузки — дальше сессия обязана следовать за навигацией.
+    localStorage.setItem(
+      "duoleaf.session.left",
+      JSON.stringify({
+        tabs: [{ source: { kind: "local" }, path: "/media/user/USB", pinned: false }],
+        activeIndex: 0,
+      }),
+    );
+    const deps = makeDeps({
+      loadDir: vi.fn((_src: PanelSource, path: string) =>
+        Promise.resolve(
+          path === "/media/user/USB"
+            ? [file("docs", "directory")]
+            : path === "/media/user/USB/docs"
+              ? [file("inner.txt")]
+              : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+      listDisks: vi.fn(() =>
+        Promise.resolve([
+          { name: "/", path: "/", mounted: true, device: "/dev/sda1" },
+          { name: "USB", path: "/media/user/USB", mounted: true, device: "/dev/sdb1" },
+        ]),
+      ),
+    });
+    const user = userEvent.setup();
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      restoreTabsOnStartup: true,
+    });
+    // Вкладка восстановилась и успешно загрузилась.
+    const row = await screen.findByTestId("panel-row-docs");
+    await user.dblClick(row);
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem("duoleaf.session.left")!) as {
+        tabs: { path: string }[];
+      };
+      expect(saved.tabs[0]!.path).toBe("/media/user/USB/docs");
+    });
+  });
+
+  it("без настройки (restoreTabsOnStartup: false) изменения вкладок НЕ пишутся в localStorage", async () => {
+    const deps = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />, {
+      restoreTabsOnStartup: false,
+    });
+    await screen.findAllByTestId("panel-row-a.txt");
+    await userEvent.setup().click(screen.getByTestId("panel-tab-new-left"));
+    expect(localStorage.getItem("duoleaf.session.left")).toBeNull();
   });
 });
