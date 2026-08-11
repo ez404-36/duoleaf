@@ -6,7 +6,7 @@ import type { ViewMode } from "@/lib/viewMode";
 import type { KeyCombo, Keymap } from "@/lib/keymap";
 import { DEFAULT_KEYMAP } from "@/lib/keymap";
 import type { PanelAction } from "@/lib/panelShortcuts";
-import { DEFAULT_FBAR_ACTIONS, toggleFbarAction } from "@/lib/functionKeyBar";
+import { DEFAULT_FBAR_ACTIONS, reorderFbarActions, toggleFbarAction } from "@/lib/functionKeyBar";
 import { SettingsContext } from "./SettingsContext";
 import type { SettingsContextValue } from "./SettingsContext";
 import type { ThemePreference } from "./settingsStore";
@@ -240,6 +240,17 @@ export function SettingsProvider({
     [storage],
   );
 
+  const reorderFunctionKeyBarActions = useCallback(
+    (from: number, to: number) => {
+      setFunctionKeyBarActionsState((prev) => {
+        const next = reorderFbarActions(prev, from, to);
+        saveFunctionKeyBarActions(storage, next);
+        return next;
+      });
+    },
+    [storage],
+  );
+
   const resetFunctionKeyBarActions = useCallback(() => {
     setFunctionKeyBarActionsState(DEFAULT_FBAR_ACTIONS);
     saveFunctionKeyBarActions(storage, DEFAULT_FBAR_ACTIONS);
@@ -286,6 +297,7 @@ export function SettingsProvider({
       setShowFunctionKeyBar,
       functionKeyBarActions,
       toggleFunctionKeyBarAction,
+      reorderFunctionKeyBarActions,
       resetFunctionKeyBarActions,
       restoreTabsOnStartup,
       setRestoreTabsOnStartup,
@@ -310,6 +322,7 @@ export function SettingsProvider({
       setShowFunctionKeyBar,
       functionKeyBarActions,
       toggleFunctionKeyBarAction,
+      reorderFunctionKeyBarActions,
       resetFunctionKeyBarActions,
       restoreTabsOnStartup,
       setRestoreTabsOnStartup,

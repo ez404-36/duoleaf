@@ -1,5 +1,5 @@
-import type { JSX } from "react";
-import { useCallback, useEffect, useState } from "react";
+import type { DragEvent as ReactDragEvent, JSX } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Locale } from "@/i18n";
 import { LOCALES } from "@/i18n";
 import { useSettings } from "@/settings/useSettings";
@@ -14,6 +14,7 @@ import { ShortcutCapture } from "./ShortcutCapture";
 import { Select } from "./Select";
 import { Tooltip } from "./Tooltip";
 import CloseIcon from "@/assets/icons/close.svg?react";
+import HelpIcon from "@/assets/icons/help.svg?react";
 import styles from "./SettingsDialog.module.css";
 
 export interface SettingsDialogProps {
@@ -37,6 +38,16 @@ const THEME_LABEL_KEY = {
   light: "settings.theme.light",
   dark: "settings.theme.dark",
 } as const;
+
+/**
+ * Приватный MIME перетаскивания строк в табе «Панель хоткеев». Отдельный от
+ * `DRAG_MIME` записей панели (`lib/dragPayload`): это разные жесты в разных
+ * контекстах, и перетаскивание файлов не должно приниматься списком настроек
+ * (и наоборот). Полезная нагрузка не нужна — исходный индекс хранится в
+ * состоянии компонента; строка передаётся только потому, что без `setData`
+ * Firefox не инициирует перетаскивание.
+ */
+const FBAR_DRAG_MIME = "application/x-duoleaf-fbar-action";
 
 type SettingsTab = "general" | "appearance" | "shortcuts" | "fbar";
 
@@ -77,6 +88,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
     setShowFunctionKeyBar,
     functionKeyBarActions,
     toggleFunctionKeyBarAction,
+    reorderFunctionKeyBarActions,
     resetFunctionKeyBarActions,
   } = useSettings();
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
@@ -120,6 +132,123 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
       );
     },
     [keymap, setActionCombos],
+  );
+
+  // Нижний список таба F-bar: действия, не попавшие в панель. Порядок —
+  // канонический (PANEL_ACTIONS), в отличие от верхнего списка: нижний это
+  // «каталог доступного», и он не должен перетасовываться при каждом
+  // добавлении/удалении, иначе строки прыгают под курсором.
+  const inactiveActions = useMemo(
+    () => PANEL_ACTIONS.filter((action) => !functionKeyBarActions.includes(action)),
+    [functionKeyBarActions],
+  );
+
+  // Индекс перетаскиваемой строки и индекс строки под курсором. Живут только на
+  // время жеста; `null` = перетаскивания нет.
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
+  // Сообщение для скринридера о результате реордера (см. live-регион в разметке).
+  const [liveMessage, setLiveMessage] = useState("");
+
+  /**
+   * Единая точка реордера для обоих способов (DnD и стрелки) — оба обязаны
+   * давать одинаковый результат, поэтому проходят через `reorderFbarActions` в
+   * провайдере, а не двигают массив по-своему.
+   */
+  const moveAction = useCallback(
+    (from: number, to: number) => {
+      const action = functionKeyBarActions[from];
+      if (action === undefined || to < 0 || to >= functionKeyBarActions.length || from === to) {
+        return;
+      }
+      reorderFunctionKeyBarActions(from, to);
+      setLiveMessage(
+        t("settings.fbar.moved", {
+          action: t(ACTION_LABEL_KEY[action]),
+          position: to + 1,
+          total: functionKeyBarActions.length,
+        }),
+      );
+    },
+    [functionKeyBarActions, reorderFunctionKeyBarActions, t],
+  );
+
+  const onRowDragStart = useCallback((index: number, e: ReactDragEvent<HTMLDivElement>) => {
+    setDragIndex(index);
+    setDropIndex(index);
+    // Приватный MIME отделяет реордер строк настроек от DnD записей панели
+    // (`lib/dragPayload`) — списки не должны реагировать на чужие перетаскивания
+    // и наоборот. `effectAllowed = "move"` отражает семантику (перемещение, не
+    // копирование). Firefox не начинает drag без setData — значение не важно.
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData(FBAR_DRAG_MIME, String(index));
+  }, []);
+
+  const onRowDragEnd = useCallback(() => {
+    setDragIndex(null);
+    setDropIndex(null);
+  }, []);
+
+  /** Реагируем только на собственное перетаскивание строк этого списка. */
+  const isFbarDrag = useCallback(
+    (e: ReactDragEvent<HTMLDivElement>): boolean =>
+      dragIndex !== null && e.dataTransfer.types.includes(FBAR_DRAG_MIME),
+    [dragIndex],
+  );
+
+  const onRowDragOver = useCallback(
+    (index: number, e: ReactDragEvent<HTMLDivElement>) => {
+      if (!isFbarDrag(e)) {
+        return;
+      }
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      setDropIndex(index);
+    },
+    [isFbarDrag],
+  );
+
+  const onRowDrop = useCallback(
+    (index: number, e: ReactDragEvent<HTMLDivElement>) => {
+      if (!isFbarDrag(e) || dragIndex === null) {
+        return;
+      }
+      // Без этого drop дополнительно обработается контейнером (`onActiveListDrop`)
+      // с ещё не обновлённым `dragIndex` и переставит уже не ту строку.
+      e.stopPropagation();
+      e.preventDefault();
+      moveAction(dragIndex, index);
+      setDragIndex(null);
+      setDropIndex(null);
+    },
+    [dragIndex, isFbarDrag, moveAction],
+  );
+
+  // Drop мимо строк (в отступы/пустое место контейнера) трактуем как «в конец»,
+  // а не как отмену: пользователь уже выразил намерение переместить, и молчаливый
+  // no-op выглядел бы как баг.
+  const onActiveListDragOver = useCallback(
+    (e: ReactDragEvent<HTMLDivElement>) => {
+      if (!isFbarDrag(e)) {
+        return;
+      }
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+    },
+    [isFbarDrag],
+  );
+
+  const onActiveListDrop = useCallback(
+    (e: ReactDragEvent<HTMLDivElement>) => {
+      if (!isFbarDrag(e) || dragIndex === null) {
+        return;
+      }
+      e.preventDefault();
+      moveAction(dragIndex, functionKeyBarActions.length - 1);
+      setDragIndex(null);
+      setDropIndex(null);
+    },
+    [dragIndex, functionKeyBarActions.length, isFbarDrag, moveAction],
   );
 
   useEffect(() => {
@@ -338,42 +467,165 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
                   })}
                 </p>
 
-                <div className={styles.shortcutList} data-testid="settings-fbar-list">
-                  {PANEL_ACTIONS.map((action) => {
-                    const checked = functionKeyBarActions.includes(action);
-                    // Последнее оставшееся действие снять нельзя (F-bar никогда не
-                    // пуст) — чекбокс становится disabled только в этом случае.
-                    const disableUncheck = checked && functionKeyBarActions.length <= MIN_FBAR_ACTIONS;
-                    // При достижении лимита новые действия добавлять нельзя —
-                    // невыбранные чекбоксы блокируются, уже выбранные остаются
-                    // доступными для снятия.
-                    const disableCheck =
-                      !checked && functionKeyBarActions.length >= MAX_FBAR_ACTIONS;
+                {/*
+                  Подсказка про способы переупорядочивания — в help-тултипе у
+                  заголовка, а не отдельным абзацем над списком: она нужна один
+                  раз при первом знакомстве и не должна постоянно занимать
+                  вертикальное место, которого в диалоге фиксированной высоты
+                  мало (два списка + счётчик + кнопка сброса).
+                */}
+                <div className={styles.fbarSectionHeader}>
+                  <h3 className={cx(styles.sectionTitle, styles.fbarSectionTitle)}>
+                    {t("settings.fbar.activeTitle")}
+                  </h3>
+                  <Tooltip label={t("settings.fbar.reorderHint")} multiline>
+                    <button
+                      type="button"
+                      className={styles.helpButton}
+                      aria-label={t("settings.fbar.reorderHint")}
+                      data-testid="settings-fbar-reorder-help"
+                    >
+                      <HelpIcon aria-hidden="true" />
+                    </button>
+                  </Tooltip>
+                </div>
+
+                <div
+                  className={cx(styles.shortcutList, styles.fbarActiveList)}
+                  data-testid="settings-fbar-active-list"
+                  onDragOver={onActiveListDragOver}
+                  onDrop={onActiveListDrop}
+                >
+                  {functionKeyBarActions.map((action, index) => {
+                    const label = t(ACTION_LABEL_KEY[action]);
+                    // Последнее оставшееся действие убрать нельзя — F-bar
+                    // никогда не пуст (MIN_FBAR_ACTIONS).
+                    const lockedLast = functionKeyBarActions.length <= MIN_FBAR_ACTIONS;
                     return (
-                      <label
+                      <div
                         key={action}
-                        className={styles.fbarRow}
-                        data-testid={`settings-fbar-row-${action}`}
+                        className={cx(
+                          styles.fbarRow,
+                          styles.fbarActiveRow,
+                          dragIndex === index && styles.fbarRowDragging,
+                          dropIndex === index && dragIndex !== index && styles.fbarRowDropTarget,
+                        )}
+                        data-testid={`settings-fbar-active-row-${action}`}
+                        draggable
+                        onDragStart={(e) => onRowDragStart(index, e)}
+                        onDragEnd={onRowDragEnd}
+                        onDragOver={(e) => onRowDragOver(index, e)}
+                        onDrop={(e) => onRowDrop(index, e)}
                       >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={disableUncheck || disableCheck}
-                          data-testid={`settings-fbar-toggle-${action}`}
-                          onChange={() => toggleFunctionKeyBarAction(action)}
-                        />
-                        <span>{t(ACTION_LABEL_KEY[action])}</span>
-                      </label>
+                        <span className={styles.fbarGrip} aria-hidden="true">
+                          ⠿
+                        </span>
+                        <span className={styles.fbarRowLabel}>{label}</span>
+                        <div className={styles.fbarRowControls}>
+                          <button
+                            type="button"
+                            className={styles.iconButton}
+                            aria-label={t("settings.fbar.moveUp", { action: label })}
+                            data-testid={`settings-fbar-up-${action}`}
+                            disabled={index === 0}
+                            onClick={() => moveAction(index, index - 1)}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.iconButton}
+                            aria-label={t("settings.fbar.moveDown", { action: label })}
+                            data-testid={`settings-fbar-down-${action}`}
+                            disabled={index === functionKeyBarActions.length - 1}
+                            onClick={() => moveAction(index, index + 1)}
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.iconButton}
+                            aria-label={t("settings.fbar.remove", { action: label })}
+                            data-testid={`settings-fbar-remove-${action}`}
+                            disabled={lockedLast}
+                            onClick={() => toggleFunctionKeyBarAction(action)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
+
+                <h3 className={cx(styles.sectionTitle, styles.fbarInactiveTitle)}>
+                  {t("settings.fbar.inactiveTitle")}
+                </h3>
+
+                <div
+                  className={cx(styles.shortcutList, styles.fbarInactiveList)}
+                  data-testid="settings-fbar-inactive-list"
+                >
+                  {inactiveActions.length === 0 ? (
+                    <p className={styles.fbarEmpty} data-testid="settings-fbar-inactive-empty">
+                      {t("settings.fbar.inactiveEmpty")}
+                    </p>
+                  ) : (
+                    inactiveActions.map((action) => {
+                      const label = t(ACTION_LABEL_KEY[action]);
+                      // При достижении лимита добавлять новые действия нельзя —
+                      // кнопки нижнего списка блокируются, но сам список
+                      // остаётся видимым (что именно недоступно — очевидно).
+                      const limitReached = functionKeyBarActions.length >= MAX_FBAR_ACTIONS;
+                      return (
+                        <div
+                          key={action}
+                          className={styles.fbarRow}
+                          data-testid={`settings-fbar-inactive-row-${action}`}
+                        >
+                          <span className={styles.fbarRowLabel}>{label}</span>
+                          <div className={styles.fbarRowControls}>
+                            <button
+                              type="button"
+                              className={styles.iconButton}
+                              aria-label={t("settings.fbar.add", { action: label })}
+                              data-testid={`settings-fbar-add-${action}`}
+                              disabled={limitReached}
+                              onClick={() => toggleFunctionKeyBarAction(action)}
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/*
+                  Реордер стрелками не двигает фокус и не меняет видимый текст
+                  строки — без live-региона пользователь скринридера не узнает о
+                  результате нажатия. Сообщение формируем только для реордера
+                  (добавление/удаление слышно по изменению списка).
+                */}
+                <p
+                  className={styles.srOnly}
+                  role="status"
+                  aria-live="polite"
+                  data-testid="settings-fbar-live"
+                >
+                  {liveMessage}
+                </p>
 
                 <div className={styles.shortcutFooter}>
                   <button
                     type="button"
                     className={styles.button}
                     data-testid="settings-fbar-reset-all"
-                    onClick={() => resetFunctionKeyBarActions()}
+                    onClick={() => {
+                      setLiveMessage("");
+                      resetFunctionKeyBarActions();
+                    }}
                   >
                     {t("settings.fbar.resetAll")}
                   </button>

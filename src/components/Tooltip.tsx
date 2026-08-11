@@ -19,6 +19,14 @@ export interface TooltipProps {
    * комбинация через `formatCombo`).
    */
   readonly shortcut?: string;
+  /**
+   * Разрешить перенос длинного текста на несколько строк. По умолчанию тултип
+   * однострочный (`nowrap`) — он рассчитан на короткие подписи icon-кнопок, где
+   * перенос выглядел бы рвано. Для пояснительных подсказок (help-иконка рядом с
+   * заголовком) нужен `true`, иначе длинная фраза растянет тултип на всю ширину
+   * окна и упрётся в защиту от переполнения viewport.
+   */
+  readonly multiline?: boolean;
   /** Триггер (обычно кнопка). Оборачивается в `<span>`, события ловятся на нём. */
   readonly children: ReactNode;
 }
@@ -42,7 +50,12 @@ export interface TooltipProps {
  * от вложенного триггера), а не через `cloneElement` — это позволяет обернуть
  * произвольный `children` без риска некорректной передачи `ref` триггера.
  */
-export function Tooltip({ label, shortcut, children }: TooltipProps): JSX.Element {
+export function Tooltip({
+  label,
+  shortcut,
+  multiline = false,
+  children,
+}: TooltipProps): JSX.Element {
   const [visible, setVisible] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const wrapperRef = useRef<HTMLSpanElement | null>(null);
@@ -124,11 +137,11 @@ export function Tooltip({ label, shortcut, children }: TooltipProps): JSX.Elemen
           ref={tooltipRef}
           role="tooltip"
           id={id}
-          className={styles.tooltip}
+          className={multiline ? `${styles.tooltip} ${styles.tooltipMultiline}` : styles.tooltip}
           data-testid="tooltip"
           style={{ "--tooltip-shift": `${shiftX}px` } as CSSProperties}
         >
-          <span className={styles.label}>{label}</span>
+          <span className={multiline ? styles.labelMultiline : styles.label}>{label}</span>
           {shortcut !== undefined && shortcut !== "" && (
             <span className={styles.shortcut}>{shortcut}</span>
           )}

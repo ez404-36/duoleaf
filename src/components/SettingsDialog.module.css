@@ -241,29 +241,161 @@
 }
 
 /*
- * Строка чекбокса действия в табе F-bar — тот же паттерн `<label>` +
- * нативный чекбокс, что и в `ColumnMenu` (единственный прецедент мультивыбора
- * чекбоксами в проекте), но в виде строк таблицы (не popover-меню):
- * список `.shortcutList` уже даёт скролл при переполнении (>MAX_FBAR_ACTIONS
- * строк тут быть не может, но список действий панели длиннее лимита).
+ * Шапка секции списка в табе F-bar: заголовок + help-иконка справа от него.
+ * `inline-flex`, а не `flex` во всю ширину — иконка прижимается вплотную к
+ * тексту заголовка, а не улетает к правому краю панели (иначе связь «подсказка
+ * относится к этому заголовку» теряется).
  */
-.fbarRow {
+.fbarSectionHeader {
   display: flex;
   align-items: center;
+  gap: var(--space-2);
+  /* Отбивка до списка — та же, что давал `margin-bottom` у `.sectionTitle`
+     (он внутри шапки обнуляется, см. `.fbarSectionTitle` ниже по файлу). */
+  margin-bottom: var(--space-3);
+}
+
+/*
+ * Help-иконка (?) — триггер пояснительного тултипа. Icon-only, поэтому тултип
+ * обязателен по правилу `Tooltip`. Приглушена как второстепенный элемент,
+ * подсвечивается при наведении/фокусе; `cursor: help` отличает её от кнопок,
+ * выполняющих действие, — клик тут ничего не делает.
+ */
+.helpButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: help;
+}
+
+.helpButton:hover {
+  color: var(--color-text);
+}
+
+.helpButton:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+/*
+ * Таб F-bar — два списка: верхний (отображаемые действия, переупорядочиваемые)
+ * и нижний (доступные к добавлению).
+ *
+ * Верхний — `flex-grow: 0`: высота строго по содержимому. Растягивать его
+ * нельзя: строк там мало (лимит — 12, обычно 6), и лишняя высота превращалась бы
+ * в пустоту внутри рамки списка, визуально «приклеенную» к последней строке (у
+ * неё убран `border-bottom`) — выглядит как аномально высокая последняя строка.
+ * `flex-shrink: 1` + `overflow-y` из `.shortcutList` оставляют скролл на случай,
+ * когда 12 строк не влезают в невысокое окно.
+ *
+ * Нижний — `flex: 1 1 0`: он и есть «каталог» с заведомо длинным списком, ему
+ * и отдаётся всё свободное место, поэтому кнопка сброса остаётся прижатой к низу
+ * панели (тот же приём, что у `.shortcutList` в табе «Горячие клавиши»).
+ */
+.fbarActiveList {
+  flex: 0 1 auto;
+}
+
+.fbarInactiveList {
+  flex: 1 1 0;
+}
+
+/*
+ * Строка действия в табе F-bar: grip-иконка + подпись + кнопки управления;
+ * `grid` (а не `flex`) — чтобы подпись занимала всё свободное место и кнопки
+ * управления были прижаты к правому краю на одной вертикали во всех строках.
+ */
+.fbarRow {
+  display: grid;
+  grid-template-columns: 1fr auto;
   gap: var(--space-3);
+  align-items: center;
   padding: var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--color-border);
   font-size: var(--font-size-sm);
-  cursor: pointer;
 }
 
 .fbarRow:last-child {
   border-bottom: none;
 }
 
-.fbarRow:has(input:disabled) {
+/* Строка верхнего списка перетаскиваемая — grip добавляет третью колонку. */
+.fbarActiveRow {
+  grid-template-columns: auto 1fr auto;
+  cursor: grab;
+}
+
+.fbarActiveRow:active {
+  cursor: grabbing;
+}
+
+.fbarGrip {
   color: var(--color-text-muted);
+  line-height: 1;
+}
+
+.fbarRowLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fbarRowControls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.fbarRowControls button:disabled {
+  opacity: 0.4;
   cursor: not-allowed;
+}
+
+/* Перетаскиваемая строка приглушается — видно, что «взята». */
+.fbarRowDragging {
+  opacity: 0.5;
+}
+
+/*
+ * Подсветка строки-приёмника при DnD (тот же принцип, что подсветка
+ * drop-таргета в `FilePanel`): акцентная рамка, без сдвига раскладки —
+ * `outline` вместо `border`, чтобы строки не «прыгали» под курсором.
+ */
+.fbarRowDropTarget {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+/* Заглушка пустого нижнего списка (все действия уже в панели). */
+.fbarEmpty {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+/*
+ * Live-регион результата реордера: озвучивается скринридером, но не занимает
+ * места в раскладке. `clip-path` + размер 1px — стандартный приём visually
+ * hidden (нельзя `display: none`/`visibility: hidden` — тогда содержимое не
+ * читается вспомогательными технологиями).
+ */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 .navItem {
@@ -307,6 +439,33 @@
   color: var(--color-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+/*
+ * Заголовок внутри шапки секции F-bar: собственный нижний отступ обнуляется —
+ * его берёт на себя `.fbarSectionHeader`, иначе отбивался бы только текст, а
+ * help-иконка рядом «висела» бы выше базовой линии отступа.
+ *
+ * Как и `.fbarInactiveTitle`, правило обязано идти ПОСЛЕ `.sectionTitle`: тот
+ * задаёт `margin` шорткатом, который при равной специфичности перебил бы
+ * `margin-bottom`, объявленный выше по файлу.
+ */
+.fbarSectionTitle {
+  margin-bottom: 0;
+}
+
+/*
+ * Заголовок нижнего списка в табе F-bar («Не отображаются»). Отбивка сверху
+ * заметно больше отступа до его собственного списка (`.sectionTitle` снизу —
+ * `--space-3`): без этого заголовок прижат к списку ВЫШЕ и читается как подпись
+ * к нему. Асимметрия намеренная — она группирует заголовок с нижним списком.
+ *
+ * Правило обязано идти ПОСЛЕ `.sectionTitle`: тот задаёт `margin` шорткатом,
+ * который обнуляет `margin-top`, а специфичность у обоих классов одинаковая —
+ * при объявлении выше этот отступ молча затирался бы.
+ */
+.fbarInactiveTitle {
+  margin-top: var(--space-6);
 }
 
 .toggles {

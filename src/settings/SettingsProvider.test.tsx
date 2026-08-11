@@ -308,12 +308,27 @@ function FbarProbe({
     setShowFunctionKeyBar,
     functionKeyBarActions,
     toggleFunctionKeyBarAction,
+    reorderFunctionKeyBarActions,
     resetFunctionKeyBarActions,
   } = useSettings();
   return (
     <div>
       <span data-testid="fbar-show">{String(showFunctionKeyBar)}</span>
       <span data-testid="fbar-actions">{functionKeyBarActions.join(",")}</span>
+      <button
+        type="button"
+        data-testid="fbar-reorder-first-last"
+        onClick={() => reorderFunctionKeyBarActions(0, functionKeyBarActions.length - 1)}
+      >
+        reorder-first-last
+      </button>
+      <button
+        type="button"
+        data-testid="fbar-reorder-invalid"
+        onClick={() => reorderFunctionKeyBarActions(0, 99)}
+      >
+        reorder-invalid
+      </button>
       <button
         type="button"
         data-testid="fbar-toggle-show"
@@ -389,6 +404,58 @@ describe("SettingsProvider — панель хоткеев (F-bar)", () => {
     expect(screen.getByTestId("fbar-actions")).toHaveTextContent("refresh");
     await user.click(screen.getByTestId("fbar-toggle-refresh"));
     expect(screen.getByTestId("fbar-actions")).not.toHaveTextContent("refresh");
+  });
+
+  it("добавленное действие дописывается в конец, не меняя порядок остальных", async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsProvider
+        initialLocale="ru"
+        initialTheme="light"
+        initialFunctionKeyBarActions={["delete", "copy"]}
+      >
+        <FbarProbe />
+      </SettingsProvider>,
+    );
+    // "view" первое в PANEL_ACTIONS, но должно встать в конец пользовательского списка.
+    await user.click(screen.getByTestId("fbar-toggle-view"));
+    expect(screen.getByTestId("fbar-actions")).toHaveTextContent("delete,copy,view");
+  });
+
+  it("reorderFunctionKeyBarActions переставляет действие и персистит порядок", async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsProvider
+        initialLocale="ru"
+        initialTheme="light"
+        initialFunctionKeyBarActions={["view", "copy", "delete"]}
+      >
+        <FbarProbe />
+      </SettingsProvider>,
+    );
+    await user.click(screen.getByTestId("fbar-reorder-first-last"));
+    expect(screen.getByTestId("fbar-actions")).toHaveTextContent("copy,delete,view");
+    // Порядок должен пережить перезапуск — проверяем сам факт записи в хранилище.
+    expect(JSON.parse(localStorage.getItem("duoleaf.functionKeyBarActions")!)).toEqual([
+      "copy",
+      "delete",
+      "view",
+    ]);
+  });
+
+  it("реордер с некорректным индексом — no-op", async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsProvider
+        initialLocale="ru"
+        initialTheme="light"
+        initialFunctionKeyBarActions={["view", "copy", "delete"]}
+      >
+        <FbarProbe />
+      </SettingsProvider>,
+    );
+    await user.click(screen.getByTestId("fbar-reorder-invalid"));
+    expect(screen.getByTestId("fbar-actions")).toHaveTextContent("view,copy,delete");
   });
 
   it("не убирает последнее оставшееся действие", async () => {

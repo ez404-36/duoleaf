@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SettingsDialog } from "./SettingsDialog";
 import { renderWithProviders } from "@/test/renderWithProviders";
@@ -11,6 +11,25 @@ function pressKey(init: KeyboardEventInit): void {
   act(() => {
     document.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init }));
   });
+}
+
+/**
+ * Минимальный фейк DataTransfer — jsdom не реализует DnD (тот же приём, что в
+ * `FilePanel.dnd.test.tsx`). По умолчанию несёт приватный MIME реордера F-bar;
+ * другой MIME позволяет проверить, что список игнорирует чужие перетаскивания.
+ */
+function makeDataTransfer(mime = "application/x-duoleaf-fbar-action") {
+  const store = new Map<string, string>([[mime, "0"]]);
+  return {
+    effectAllowed: "none",
+    dropEffect: "none",
+    get types(): string[] {
+      return [...store.keys()];
+    },
+    setData: (type: string, value: string) => store.set(type, value),
+    getData: (type: string) => store.get(type) ?? "",
+    setDragImage: vi.fn(),
+  };
 }
 
 // Диалог персистит изменения (тема/локаль/раскладка) в реальный localStorage —
@@ -216,11 +235,27 @@ describe("SettingsDialog — вкладка горячих клавиш", () => 
 });
 
 describe("SettingsDialog — вкладка панели хоткеев (F-bar)", () => {
-  async function openFbar(): Promise<ReturnType<typeof userEvent.setup>> {
+  async function openFbar(
+    options?: Parameters<typeof renderWithProviders>[1],
+  ): Promise<ReturnType<typeof userEvent.setup>> {
     const user = userEvent.setup();
-    renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
+    renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru", ...options });
     await user.click(screen.getByTestId("settings-tab-fbar"));
     return user;
+  }
+
+  /** Порядок действий в верхнем списке — по testid строк, как их видит пользователь. */
+  function activeOrder(): string[] {
+    return within(screen.getByTestId("settings-fbar-active-list"))
+      .queryAllByTestId(/^settings-fbar-active-row-/)
+      .map((el) => el.getAttribute("data-testid")!.replace("settings-fbar-active-row-", ""));
+  }
+
+  /** Порядок действий в нижнем списке (доступные к добавлению). */
+  function inactiveOrder(): string[] {
+    return within(screen.getByTestId("settings-fbar-inactive-list"))
+      .queryAllByTestId(/^settings-fbar-inactive-row-/)
+      .map((el) => el.getAttribute("data-testid")!.replace("settings-fbar-inactive-row-", ""));
   }
 
   it("показывает переключатель видимости и счётчик действий по умолчанию", async () => {
@@ -239,75 +274,135 @@ describe("SettingsDialog — вкладка панели хоткеев (F-bar)"
     expect(screen.getByTestId("settings-fbar-show-input")).not.toBeChecked();
   });
 
-  it("чекбоксы по умолчанию отмечены строго для DEFAULT_FBAR_ACTIONS", async () => {
-    await openFbar();
-    for (const action of PANEL_ACTIONS) {
-      const checkbox = screen.getByTestId(`settings-fbar-toggle-${action}`);
-      if (DEFAULT_FBAR_ACTIONS.includes(action)) {
-        expect(checkbox).toBeChecked();
-      } else {
-        expect(checkbox).not.toBeChecked();
-      }
-    }
+  it("подсказка про реордер — в help-тултипе у заголовка, а не абзацем на панели", async () => {
+    const user = await openFbar();
+    const hint = "Перетащите действие или используйте стрелки, чтобы изменить порядок кнопок";
+    const help = screen.getByTestId("settings-fbar-reorder-help");
+    // До наведения текст подсказки не занимает места в панели.
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+    expect(help).toHaveAttribute("aria-label", hint);
+    await user.hover(help);
+    await waitFor(() => expect(screen.getByTestId("tooltip")).toHaveTextContent(hint));
   });
 
-  it("снятие чекбокса убирает действие из набора", async () => {
-    const user = await openFbar();
-    await user.click(screen.getByTestId("settings-fbar-toggle-copy"));
-    expect(screen.getByTestId("settings-fbar-toggle-copy")).not.toBeChecked();
-    expect(screen.getByTestId("settings-fbar-count")).toHaveTextContent(
-      `${DEFAULT_FBAR_ACTIONS.length - 1}`,
+  it("верхний список — включённые действия в порядке отображения, нижний — остальные", async () => {
+    await openFbar({ functionKeyBarActions: ["delete", "view", "copy"] });
+    // Верхний список хранит порядок пользователя, а не канонический PANEL_ACTIONS.
+    expect(activeOrder()).toEqual(["delete", "view", "copy"]);
+    // Нижний — все прочие действия в каноническом порядке, без пересечений с верхним.
+    expect(inactiveOrder()).toEqual(
+      PANEL_ACTIONS.filter((a) => !["delete", "view", "copy"].includes(a)),
     );
   });
 
-  it("установка чекбокса добавляет действие в набор", async () => {
-    const user = await openFbar();
-    await user.click(screen.getByTestId("settings-fbar-toggle-refresh"));
-    expect(screen.getByTestId("settings-fbar-toggle-refresh")).toBeChecked();
-    expect(screen.getByTestId("settings-fbar-count")).toHaveTextContent(
-      `${DEFAULT_FBAR_ACTIONS.length + 1}`,
-    );
+  it("кнопка «убрать» переносит действие из верхнего списка в нижний", async () => {
+    const user = await openFbar({ functionKeyBarActions: ["view", "copy", "delete"] });
+    await user.click(screen.getByTestId("settings-fbar-remove-copy"));
+    expect(activeOrder()).toEqual(["view", "delete"]);
+    expect(inactiveOrder()).toContain("copy");
+    expect(screen.getByTestId("settings-fbar-count")).toHaveTextContent("2");
   });
 
-  it("нельзя снять последнее оставшееся действие — чекбокс disabled", async () => {
-    const user = await openFbar();
-    // Снимаем все, кроме одного действия (view), оставленного последним.
-    for (const action of DEFAULT_FBAR_ACTIONS) {
-      if (action !== "view") {
-        await user.click(screen.getByTestId(`settings-fbar-toggle-${action}`));
-      }
-    }
-    expect(screen.getByTestId("settings-fbar-toggle-view")).toBeChecked();
-    expect(screen.getByTestId("settings-fbar-toggle-view")).toBeDisabled();
+  it("кнопка «добавить» переносит действие из нижнего списка в конец верхнего", async () => {
+    const user = await openFbar({ functionKeyBarActions: ["view", "copy"] });
+    await user.click(screen.getByTestId("settings-fbar-add-refresh"));
+    expect(activeOrder()).toEqual(["view", "copy", "refresh"]);
+    expect(inactiveOrder()).not.toContain("refresh");
+  });
+
+  it("стрелка «вверх» поднимает действие на одну позицию", async () => {
+    const user = await openFbar({ functionKeyBarActions: ["view", "copy", "delete"] });
+    await user.click(screen.getByTestId("settings-fbar-up-delete"));
+    expect(activeOrder()).toEqual(["view", "delete", "copy"]);
+  });
+
+  it("стрелка «вниз» опускает действие на одну позицию", async () => {
+    const user = await openFbar({ functionKeyBarActions: ["view", "copy", "delete"] });
+    await user.click(screen.getByTestId("settings-fbar-down-view"));
+    expect(activeOrder()).toEqual(["copy", "view", "delete"]);
+  });
+
+  it("стрелки на границах списка задизейблены (первая — вверх, последняя — вниз)", async () => {
+    await openFbar({ functionKeyBarActions: ["view", "copy", "delete"] });
+    expect(screen.getByTestId("settings-fbar-up-view")).toBeDisabled();
+    expect(screen.getByTestId("settings-fbar-down-view")).toBeEnabled();
+    expect(screen.getByTestId("settings-fbar-down-delete")).toBeDisabled();
+    expect(screen.getByTestId("settings-fbar-up-delete")).toBeEnabled();
+  });
+
+  it("реордер стрелкой объявляется в live-регионе для скринридера", async () => {
+    const user = await openFbar({ functionKeyBarActions: ["view", "copy", "delete"] });
+    await user.click(screen.getByTestId("settings-fbar-down-view"));
+    // Позиция 1-based, как её воспринимает пользователь.
+    expect(screen.getByTestId("settings-fbar-live")).toHaveTextContent("позиция 2 из 3");
+  });
+
+  it("DnD строки на другую позицию переупорядочивает верхний список", async () => {
+    await openFbar({ functionKeyBarActions: ["view", "copy", "delete"] });
+    const dt = makeDataTransfer();
+    fireEvent.dragStart(screen.getByTestId("settings-fbar-active-row-view"), {
+      dataTransfer: dt,
+    });
+    const target = screen.getByTestId("settings-fbar-active-row-delete");
+    fireEvent.dragOver(target, { dataTransfer: dt });
+    fireEvent.drop(target, { dataTransfer: dt });
+    expect(activeOrder()).toEqual(["copy", "delete", "view"]);
+  });
+
+  it("drop мимо строк (в пустое место списка) отправляет действие в конец", async () => {
+    await openFbar({ functionKeyBarActions: ["view", "copy", "delete"] });
+    const dt = makeDataTransfer();
+    fireEvent.dragStart(screen.getByTestId("settings-fbar-active-row-view"), {
+      dataTransfer: dt,
+    });
+    const list = screen.getByTestId("settings-fbar-active-list");
+    fireEvent.dragOver(list, { dataTransfer: dt });
+    fireEvent.drop(list, { dataTransfer: dt });
+    expect(activeOrder()).toEqual(["copy", "delete", "view"]);
+  });
+
+  it("чужой drag (MIME записей панели) игнорируется списком настроек", async () => {
+    await openFbar({ functionKeyBarActions: ["view", "copy", "delete"] });
+    const dt = makeDataTransfer();
+    fireEvent.dragStart(screen.getByTestId("settings-fbar-active-row-view"), {
+      dataTransfer: dt,
+    });
+    // Тот же жест, но с MIME перетаскивания файлов — порядок меняться не должен.
+    const foreign = makeDataTransfer("application/x-duoleaf-entries");
+    const target = screen.getByTestId("settings-fbar-active-row-delete");
+    fireEvent.dragOver(target, { dataTransfer: foreign });
+    fireEvent.drop(target, { dataTransfer: foreign });
+    expect(activeOrder()).toEqual(["view", "copy", "delete"]);
+  });
+
+  it("нельзя убрать последнее оставшееся действие — кнопка disabled", async () => {
+    await openFbar({ functionKeyBarActions: ["view"] });
+    expect(activeOrder()).toEqual(["view"]);
+    expect(screen.getByTestId("settings-fbar-remove-view")).toBeDisabled();
     expect(screen.getByTestId("settings-fbar-count")).toHaveTextContent("1");
   });
 
-  it("при достижении лимита MAX_FBAR_ACTIONS невыбранные чекбоксы блокируются", async () => {
-    const user = await openFbar();
-    const remaining = PANEL_ACTIONS.filter((a) => !DEFAULT_FBAR_ACTIONS.includes(a));
-    const toAdd = remaining.slice(0, MAX_FBAR_ACTIONS - DEFAULT_FBAR_ACTIONS.length);
-    for (const action of toAdd) {
-      await user.click(screen.getByTestId(`settings-fbar-toggle-${action}`));
-    }
+  it("при достижении лимита MAX_FBAR_ACTIONS кнопки добавления блокируются", async () => {
+    const full = PANEL_ACTIONS.slice(0, MAX_FBAR_ACTIONS);
+    await openFbar({ functionKeyBarActions: full });
     expect(screen.getByTestId("settings-fbar-count")).toHaveTextContent(`${MAX_FBAR_ACTIONS}`);
-    const untouched = remaining.find((a) => !toAdd.includes(a));
+    const untouched = PANEL_ACTIONS.find((a) => !full.includes(a));
     expect(untouched).toBeDefined();
-    expect(screen.getByTestId(`settings-fbar-toggle-${untouched}`)).toBeDisabled();
-    expect(screen.getByTestId(`settings-fbar-toggle-${untouched}`)).not.toBeChecked();
+    expect(screen.getByTestId(`settings-fbar-add-${untouched}`)).toBeDisabled();
   });
 
-  it("сброс возвращает дефолтный набор действий", async () => {
-    const user = await openFbar();
-    await user.click(screen.getByTestId("settings-fbar-toggle-copy"));
-    await user.click(screen.getByTestId("settings-fbar-toggle-refresh"));
+  it("когда все действия включены, нижний список показывает заглушку", async () => {
+    await openFbar({ functionKeyBarActions: PANEL_ACTIONS.slice(0, MAX_FBAR_ACTIONS) });
+    // MAX_FBAR_ACTIONS < PANEL_ACTIONS.length, поэтому заглушки быть не должно.
+    expect(screen.queryByTestId("settings-fbar-inactive-empty")).not.toBeInTheDocument();
+    expect(inactiveOrder().length).toBeGreaterThan(0);
+  });
+
+  it("сброс возвращает дефолтный набор и порядок действий", async () => {
+    const user = await openFbar({ functionKeyBarActions: ["delete", "view"] });
+    await user.click(screen.getByTestId("settings-fbar-add-refresh"));
     await user.click(screen.getByTestId("settings-fbar-reset-all"));
-    for (const action of PANEL_ACTIONS) {
-      const checkbox = screen.getByTestId(`settings-fbar-toggle-${action}`);
-      if (DEFAULT_FBAR_ACTIONS.includes(action)) {
-        expect(checkbox).toBeChecked();
-      } else {
-        expect(checkbox).not.toBeChecked();
-      }
-    }
+    expect(activeOrder()).toEqual([...DEFAULT_FBAR_ACTIONS]);
+    expect(inactiveOrder()).toEqual(PANEL_ACTIONS.filter((a) => !DEFAULT_FBAR_ACTIONS.includes(a)));
   });
 });

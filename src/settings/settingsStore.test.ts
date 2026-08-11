@@ -306,13 +306,15 @@ describe("loadFunctionKeyBarActions / saveFunctionKeyBarActions", () => {
     expect(loadFunctionKeyBarActions(storage)).toEqual(DEFAULT_FBAR_ACTIONS);
   });
 
-  it("невалидные/дублирующиеся значения отбрасываются, порядок канонизируется", () => {
+  it("невалидные/дублирующиеся значения отбрасываются, порядок пользователя сохраняется", () => {
     storage.setItem(
       "duoleaf.functionKeyBarActions",
       JSON.stringify(["delete", "view", "delete", "not-an-action", 42]),
     );
-    // Канонический порядок PANEL_ACTIONS: view раньше delete.
-    expect(loadFunctionKeyBarActions(storage)).toEqual(["view", "delete"]);
+    // Порядок кнопок F-bar задаёт пользователь: канонический порядок PANEL_ACTIONS
+    // (view раньше delete) здесь НЕ применяется — иначе расстановка затиралась бы
+    // при каждой загрузке.
+    expect(loadFunctionKeyBarActions(storage)).toEqual(["delete", "view"]);
   });
 
   it("пустой список после валидации деградирует к дефолту", () => {

@@ -47,11 +47,19 @@ export interface SettingsContextValue {
   readonly showFunctionKeyBar: boolean;
   /** Меняет и сохраняет видимость F-bar. */
   readonly setShowFunctionKeyBar: (show: boolean) => void;
-  /** Настраиваемый список действий, отображаемых кнопками F-bar. */
+  /**
+   * Настраиваемый список действий, отображаемых кнопками F-bar. Порядок
+   * массива = порядок кнопок в панели (настраивается пользователем).
+   */
   readonly functionKeyBarActions: readonly PanelAction[];
-  /** Переключает действие в списке F-bar (добавляет/убирает), уважая лимиты. */
+  /**
+   * Переключает действие в списке F-bar (добавляет/убирает), уважая лимиты.
+   * Добавленное действие приписывается в конец, порядок остальных сохраняется.
+   */
   readonly toggleFunctionKeyBarAction: (action: PanelAction) => void;
-  /** Сбрасывает список действий F-bar к дефолту. */
+  /** Переставляет действие F-bar с позиции `from` на позицию `to`. */
+  readonly reorderFunctionKeyBarActions: (from: number, to: number) => void;
+  /** Сбрасывает список действий F-bar к дефолту (набор и порядок). */
   readonly resetFunctionKeyBarActions: () => void;
   /**
    * Сохранять ли открытые вкладки панелей между перезапусками (см.

@@ -105,6 +105,31 @@ describe("Tooltip", () => {
     expect(tooltip).toHaveTextContent("Ctrl+D");
   });
 
+  it("multiline разрешает перенос длинного текста (иначе тултип в одну строку)", async () => {
+    const user = userEvent.setup();
+    const label = "Длинное пояснение к элементу интерфейса";
+    const { rerender } = render(
+      <Tooltip label={label}>
+        <button type="button">Кнопка</button>
+      </Tooltip>,
+    );
+    await user.hover(screen.getByRole("button"));
+    await waitFor(() => expect(screen.getByTestId("tooltip")).toBeInTheDocument());
+    // По умолчанию подпись однострочная — классы переноса не применяются.
+    const singleLineLabel = screen.getByText(label).className;
+    const singleLineBox = screen.getByTestId("tooltip").className;
+
+    rerender(
+      <Tooltip label={label} multiline>
+        <button type="button">Кнопка</button>
+      </Tooltip>,
+    );
+    await waitFor(() => expect(screen.getByText(label).className).not.toBe(singleLineLabel));
+    // Ширину задаёт сам тултип: подписи внутри absolute-блока недостаточно —
+    // без класса на контейнере он схлопывается по самому длинному слову.
+    expect(screen.getByTestId("tooltip").className).not.toBe(singleLineBox);
+  });
+
   it("без shortcut не рендерит блок шортката", async () => {
     const user = userEvent.setup();
     render(

@@ -247,12 +247,20 @@
   двухпанельного менеджера в стиле Total Commander; каждая кнопка = badge текущей клавиши
   (из `Keymap`) + локализованная подпись действия. Видимость строки (`showFunctionKeyBar`) и
   настраиваемый набор отображаемых действий (`functionKeyBarActions: PanelAction[]`) задаются в
-  табе «Панель хоткеев» `SettingsDialog`. Модель — `lib/functionKeyBar`
+  табе «Панель хоткеев» `SettingsDialog`. **Порядок массива `functionKeyBarActions` значим** —
+  это порядок кнопок слева направо; он задаётся пользователем (DnD или стрелки ↑/↓ в верхнем
+  списке таба) и нигде не канонизируется по `PANEL_ACTIONS`. Модель — `lib/functionKeyBar`
   (`DEFAULT_FBAR_ACTIONS`, `MAX_FBAR_ACTIONS = 12`, `MIN_FBAR_ACTIONS = 1`, `parseFbarActions`,
-  `toggleFbarAction`); персист — `settingsStore` (ключи `duoleaf.showFunctionKeyBar`/
-  `duoleaf.functionKeyBarActions`). Переполнение строки (много активных действий) сдерживается
-  комбинацией лимита количества + ограничения ширины кнопки (CSS `min/max-width`) +
-  горизонтального скролла контейнера (тот же паттерн, что у `PanelTabsBar`).
+  `toggleFbarAction`, `reorderFbarActions`); персист — `settingsStore` (ключи
+  `duoleaf.showFunctionKeyBar`/`duoleaf.functionKeyBarActions`). Переполнение строки (много
+  активных действий) сдерживается комбинацией лимита количества + ограничения ширины кнопки
+  (CSS `min/max-width`) + горизонтального скролла контейнера (тот же паттерн, что у
+  `PanelTabsBar`).
+- **Таб «Панель хоткеев» (настройки F-bar)** — раздел `SettingsDialog` с **двумя** списками:
+  верхний — действия, отображаемые в F-bar, в порядке отображения (переупорядочиваемый: DnD
+  через приватный MIME `application/x-duoleaf-fbar-action` либо кнопки-стрелки как
+  клавиатурная альтернатива); нижний — остальные действия в каноническом порядке
+  `PANEL_ACTIONS`, откуда их добавляют кнопкой «+» (действие приписывается в конец верхнего).
 - **Выделение по клику (селекция)** — конвенция ОС-проводников в `usePanel`: обычный клик
   заменяет выделение (`selectOnly`), Ctrl+клик переключает одну запись (`toggleSelected`),
   Shift+клик выделяет диапазон от якоря (`selectRange`), Ctrl+Shift+клик — диапазон,
