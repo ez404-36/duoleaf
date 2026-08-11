@@ -88,6 +88,15 @@ describe("PanelTabsBar", () => {
     expect(props.onNew).toHaveBeenCalledTimes(1);
   });
 
+  it("«+» рендерится ВНЕ скроллящегося контейнера вкладок (не уезжает вместе с чипами при переполнении)", () => {
+    renderWithProviders(
+      <PanelTabsBar tabs={twoTabs} activeTabId="0" {...baseProps()} idSuffix="left" />,
+    );
+    const scrollContainer = screen.getByTestId("panel-tabs-left");
+    const newButton = screen.getByTestId("panel-tab-new-left");
+    expect(scrollContainer.contains(newButton)).toBe(false);
+  });
+
   it("«×» зовёт onClose(id) и НЕ триггерит onSelect (stopPropagation)", async () => {
     const props = baseProps();
     renderWithProviders(

@@ -114,62 +114,71 @@ export function PanelTabsBar({
   const menuTab = menu !== null ? (tabs.find((tt) => tt.id === menu.tabId) ?? null) : null;
 
   return (
-    <div
-      className={styles.bar}
-      role="tablist"
-      data-testid={`panel-tabs-${suffix}`}
-      onWheel={handleWheel}
-    >
-      {tabs.map((tab) => {
-        const active = tab.id === activeTabId;
-        // «×» недоступен, если это последняя вкладка ГРУППЫ, либо вкладка
-        // закреплена (защита от случайного закрытия кликом по «×» — явное
-        // закрытие через пункт «Закрыть» контекстного меню всё же работает).
-        const showClose = canClose && !tab.pinned;
-        return (
-          <div
-            key={tab.id}
-            className={active ? `${styles.tab} ${styles.active}` : styles.tab}
-            role="tab"
-            aria-selected={active}
-            title={tab.snapshot.path}
-            data-testid={`panel-tab-${suffix}-${tab.id}`}
-            onClick={() => onSelect(tab.id)}
-            onContextMenu={(e) => handleContextMenu(tab.id, e)}
-          >
-            {tab.pinned && (
-              <PinIcon
-                className={styles.pinIcon}
-                aria-hidden="true"
-                data-testid={`panel-tab-pin-${suffix}-${tab.id}`}
-              />
-            )}
-            <span className={styles.label}>{tabLabel(tab.snapshot.path)}</span>
-            {/*
-             * Кнопка «×» рендерится ВСЕГДА (даже когда закрыть нельзя —
-             * единственная вкладка или закреплена) — скрывается через
-             * `visibility: hidden` (`.closeHidden`), а не условным
-             * немонтированием. Иначе высота `.tab` зависела бы от наличия «×»
-             * (18px кнопка выше строки текста), и панель с одной вкладкой
-             * была бы на 1-2px ниже панели с несколькими — рассинхронизируя
-             * высоту строк вкладок (и всей колонки) между левой и правой
-             * панелью.
-             */}
-            <button
-              type="button"
-              className={showClose ? styles.close : `${styles.close} ${styles.closeHidden}`}
-              aria-label={t("tabs.close")}
-              aria-hidden={!showClose}
-              tabIndex={showClose ? 0 : -1}
-              disabled={!showClose}
-              data-testid={`panel-tab-close-${suffix}-${tab.id}`}
-              onClick={(e) => handleClose(tab.id, e)}
+    <div className={styles.bar}>
+      {/*
+       * Список вкладок — отдельный скроллящийся контейнер, а не сам `.bar`.
+       * Кнопка «+» — сосед СНАРУЖИ него, поэтому при переполнении список
+       * уходит в горизонтальный скролл, а «+» остаётся всегда видимой и
+       * закреплённой справа (как в браузере/VS Code), а не уезжает вместе с
+       * последней вкладкой.
+       */}
+      <div
+        className={styles.tabsScroll}
+        role="tablist"
+        data-testid={`panel-tabs-${suffix}`}
+        onWheel={handleWheel}
+      >
+        {tabs.map((tab) => {
+          const active = tab.id === activeTabId;
+          // «×» недоступен, если это последняя вкладка ГРУППЫ, либо вкладка
+          // закреплена (защита от случайного закрытия кликом по «×» — явное
+          // закрытие через пункт «Закрыть» контекстного меню всё же работает).
+          const showClose = canClose && !tab.pinned;
+          return (
+            <div
+              key={tab.id}
+              className={active ? `${styles.tab} ${styles.active}` : styles.tab}
+              role="tab"
+              aria-selected={active}
+              title={tab.snapshot.path}
+              data-testid={`panel-tab-${suffix}-${tab.id}`}
+              onClick={() => onSelect(tab.id)}
+              onContextMenu={(e) => handleContextMenu(tab.id, e)}
             >
-              ×
-            </button>
-          </div>
-        );
-      })}
+              {tab.pinned && (
+                <PinIcon
+                  className={styles.pinIcon}
+                  aria-hidden="true"
+                  data-testid={`panel-tab-pin-${suffix}-${tab.id}`}
+                />
+              )}
+              <span className={styles.label}>{tabLabel(tab.snapshot.path)}</span>
+              {/*
+               * Кнопка «×» рендерится ВСЕГДА (даже когда закрыть нельзя —
+               * единственная вкладка или закреплена) — скрывается через
+               * `visibility: hidden` (`.closeHidden`), а не условным
+               * немонтированием. Иначе высота `.tab` зависела бы от наличия «×»
+               * (18px кнопка выше строки текста), и панель с одной вкладкой
+               * была бы на 1-2px ниже панели с несколькими — рассинхронизируя
+               * высоту строк вкладок (и всей колонки) между левой и правой
+               * панелью.
+               */}
+              <button
+                type="button"
+                className={showClose ? styles.close : `${styles.close} ${styles.closeHidden}`}
+                aria-label={t("tabs.close")}
+                aria-hidden={!showClose}
+                tabIndex={showClose ? 0 : -1}
+                disabled={!showClose}
+                data-testid={`panel-tab-close-${suffix}-${tab.id}`}
+                onClick={(e) => handleClose(tab.id, e)}
+              >
+                ×
+              </button>
+            </div>
+          );
+        })}
+      </div>
       <button
         type="button"
         className={styles.new}
