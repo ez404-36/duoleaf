@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ContextMenuItem } from "./ContextMenu";
@@ -78,6 +78,99 @@ describe("ContextMenu", () => {
     render(<ContextMenu x={0} y={0} items={items()} onClose={onClose} />);
     fireEvent.click(screen.getByTestId("context-menu"));
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  describe("коррекция позиции у границ viewport", () => {
+    // Сохраняем ссылку только для восстановления после теста (переприсваивается,
+    // не вызывается отвязанно) — правило unbound-method здесь ложноположительно.
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const originalGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+    const originalInnerWidth = window.innerWidth;
+    const originalInnerHeight = window.innerHeight;
+    const zeroRect: DOMRect = {
+      width: 0,
+      height: 0,
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    };
+
+    // jsdom не выполняет реальный layout, поэтому getBoundingClientRect по умолчанию
+    // всегда возвращает нулевой прямоугольник — подменяем его только для тестового
+    // элемента меню, остальным элементам возвращаем такой же нулевой rect (как и в
+    // немокнутом jsdom), не вызывая оригинальный метод как «оторванный».
+    function mockViewport(vw: number, vh: number, menuWidth: number, menuHeight: number): void {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: vw });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: vh });
+      HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+        if (this.dataset.testid !== "context-menu") {
+          return zeroRect;
+        }
+        return {
+          width: menuWidth,
+          height: menuHeight,
+          top: 0,
+          left: 0,
+          right: menuWidth,
+          bottom: menuHeight,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        };
+      };
+    }
+
+    afterEach(() => {
+      HTMLElement.prototype.getBoundingClientRect = originalGetBoundingClientRect;
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: originalInnerHeight });
+    });
+
+    it("не сдвигает меню, когда оно помещается в viewport", () => {
+      mockViewport(1000, 800, 180, 120);
+      render(<ContextMenu x={100} y={100} items={items()} onClose={vi.fn()} />);
+      const menu = screen.getByTestId("context-menu");
+      expect(menu.style.left).toBe("100px");
+      expect(menu.style.top).toBe("100px");
+    });
+
+    it("сдвигает меню влево, если оно выходит за правый край viewport", () => {
+      mockViewport(1000, 800, 180, 120);
+      render(<ContextMenu x={900} y={100} items={items()} onClose={vi.fn()} />);
+      const menu = screen.getByTestId("context-menu");
+      // vw(1000) - padding(4) - width(180) = 816
+      expect(menu.style.left).toBe("816px");
+      expect(menu.style.top).toBe("100px");
+    });
+
+    it("сдвигает меню вверх, если оно выходит за нижний край viewport", () => {
+      mockViewport(1000, 800, 180, 120);
+      render(<ContextMenu x={100} y={750} items={items()} onClose={vi.fn()} />);
+      const menu = screen.getByTestId("context-menu");
+      // vh(800) - padding(4) - height(120) = 676
+      expect(menu.style.left).toBe("100px");
+      expect(menu.style.top).toBe("676px");
+    });
+
+    it("сдвигает меню одновременно по обеим осям у угла viewport", () => {
+      mockViewport(1000, 800, 180, 120);
+      render(<ContextMenu x={950} y={780} items={items()} onClose={vi.fn()} />);
+      const menu = screen.getByTestId("context-menu");
+      expect(menu.style.left).toBe("816px");
+      expect(menu.style.top).toBe("676px");
+    });
+
+    it("не уводит меню за левый/верхний край, если само меню шире viewport", () => {
+      mockViewport(200, 150, 300, 250);
+      render(<ContextMenu x={50} y={50} items={items()} onClose={vi.fn()} />);
+      const menu = screen.getByTestId("context-menu");
+      expect(menu.style.left).toBe("4px");
+      expect(menu.style.top).toBe("4px");
+    });
   });
 
   describe("недоступные пункты (disabled)", () => {

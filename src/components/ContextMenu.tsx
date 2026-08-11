@@ -1,6 +1,9 @@
 import type { JSX } from "react";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import styles from "./ContextMenu.module.css";
+
+/** Отступ от края viewport при сдвиге меню, чтобы не прилипало к границе. */
+const VIEWPORT_EDGE_PADDING = 4;
 
 /** Один пункт контекстного меню. */
 export interface ContextMenuItem {
@@ -32,13 +35,40 @@ export interface ContextMenuProps {
 
 /**
  * Кастомное контекстное меню (замена системного, запрещённого
- * UI-конвенциями). Позиционируется абсолютно в переданных координатах.
- * Escape и клик вне меню закрывают его; клик по пункту выполняет действие и
- * закрывает меню. Пункт с `disabled: true` не кликабелен (нативный
- * `disabled`-атрибут кнопки) — действие не выполняется, меню остаётся открытым.
+ * UI-конвенциями). Позиционируется абсолютно в переданных координатах, с
+ * коррекцией, если меню не помещается у правого/нижнего края viewport (см.
+ * {@link VIEWPORT_EDGE_PADDING}) — аналогично защите от переполнения в
+ * {@link Tooltip}. Escape и клик вне меню закрывают его; клик по пункту
+ * выполняет действие и закрывает меню. Пункт с `disabled: true` не кликабелен
+ * (нативный `disabled`-атрибут кнопки) — действие не выполняется, меню
+ * остаётся открытым.
  */
 export function ContextMenu({ x, y, items, onClose }: ContextMenuProps): JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null);
+  // Скорректированные координаты, удерживающие меню внутри viewport.
+  // Изначально равны переданным — до измерения меню рендерится в них, затем
+  // useLayoutEffect может сдвинуть до первой отрисовки на экране (без моргания).
+  const [pos, setPos] = useState({ left: x, top: y });
+
+  useLayoutEffect(() => {
+    const menu = rootRef.current;
+    if (menu === null) {
+      setPos({ left: x, top: y });
+      return;
+    }
+    const rect = menu.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let left = x;
+    let top = y;
+    if (left + rect.width > vw - VIEWPORT_EDGE_PADDING) {
+      left = Math.max(VIEWPORT_EDGE_PADDING, vw - VIEWPORT_EDGE_PADDING - rect.width);
+    }
+    if (top + rect.height > vh - VIEWPORT_EDGE_PADDING) {
+      top = Math.max(VIEWPORT_EDGE_PADDING, vh - VIEWPORT_EDGE_PADDING - rect.height);
+    }
+    setPos({ left, top });
+  }, [x, y]);
 
   useEffect(() => {
     const onDocPointer = (e: PointerEvent): void => {
@@ -67,7 +97,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps): JSX.Ele
       className={styles.menu}
       role="menu"
       data-testid="context-menu"
-      style={{ left: x, top: y }}
+      style={{ left: pos.left, top: pos.top }}
       onClick={(e) => e.stopPropagation()}
     >
       {items.map((item) => (
