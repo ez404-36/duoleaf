@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Duoleaf Phone Link</title>
+<style>
+  :root {
+    --accent: #2f9e44;
+    --accent-weak: #d3f0d8;
+    --bg: #f6f8f6;
+    --card: #ffffff;
+    --text: #1f2b22;
+    --muted: #66736a;
+    --line: #dde4de;
+    --error: #c92a2a;
+    --radius: 12px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --accent: #4cc766;
+      --accent-weak: #1e3a25;
+      --bg: #101511;
+      --card: #1a221c;
+      --text: #e6eee8;
+      --muted: #93a397;
+      --line: #2a352d;
+      --error: #ff8787;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 16px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  header {
+    position: sticky; top: 0; z-index: 2;
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+    padding: 12px 16px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .logo { width: 26px; height: 26px; border-radius: 8px; background: var(--accent); flex: none; }
+  header h1 { font-size: 17px; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill {
+    font-size: 12px; padding: 3px 10px; border-radius: 999px;
+    background: var(--accent-weak); color: var(--accent); white-space: nowrap;
+  }
+  .pill.err { background: transparent; color: var(--error); border: 1px solid var(--error); }
+  main { padding: 14px; display: grid; gap: 14px; max-width: 640px; margin: 0 auto; }
+  section {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 14px;
+  }
+  h2 { font-size: 14px; margin: 0 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .drop {
+    border: 2px dashed var(--line); border-radius: var(--radius);
+    padding: 22px 14px; text-align: center; color: var(--muted);
+    transition: border-color .15s, background .15s;
+  }
+  .drop.over { border-color: var(--accent); background: var(--accent-weak); }
+  .drop .big { font-size: 34px; line-height: 1; margin-bottom: 6px; }
+  .btnrow { display: flex; gap: 10px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+  button {
+    font: inherit; border: 1px solid var(--accent); background: var(--accent);
+    color: #fff; border-radius: 10px; padding: 10px 16px; cursor: pointer;
+  }
+  @media (prefers-color-scheme: dark) { button { color: #0e130f; } }
+  button.ghost { background: transparent; color: var(--accent); }
+  button:disabled { opacity: .5; }
+  .xfer { margin-top: 10px; display: grid; gap: 8px; }
+  .xfer .row { font-size: 14px; }
+  .xfer .row .nm { display: flex; justify-content: space-between; gap: 8px; }
+  .xfer .row .nm span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  progress { width: 100%; height: 6px; appearance: none; }
+  progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
+  progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
+  .row.done progress::-webkit-progress-value { background: transparent; }
+  .row.fail { color: var(--error); }
+  .crumbs { display: flex; flex-wrap: wrap; gap: 4px; font-size: 14px; margin-bottom: 8px; }
+  .crumbs a { color: var(--accent); text-decoration: none; }
+  .crumbs span.sep { color: var(--muted); }
+  ul.files { list-style: none; margin: 0; padding: 0; }
+  ul.files li {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 4px; border-bottom: 1px solid var(--line);
+  }
+  ul.files li:last-child { border-bottom: none; }
+  ul.files .ic { width: 22px; text-align: center; flex: none; }
+  ul.files .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  ul.files .sz { color: var(--muted); font-size: 13px; flex: none; }
+  ul.files .dl { flex: none; font-size: 13px; }
+  ul.files .dl a { color: var(--accent); text-decoration: none; }
+  input[type="checkbox"] { accent-color: var(--accent); width: 18px; height: 18px; }
+  .actions { display: flex; gap: 10px; margin-top: 10px; }
+  .hint { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  .err-box { color: var(--error); font-size: 14px; display: none; }
+  .empty { color: var(--muted); text-align: center; padding: 18px 0; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"></div>
+  <h1 id="host">Duoleaf Phone Link</h1>
+  <span class="pill err" id="status">…</span>
+</header>
+<main>
+  <section>
+    <h2 id="t-upTitle">Отправить на компьютер</h2>
+    <div class="drop" id="drop">
+      <div class="big">⬆</div>
+      <div id="t-upHint">Перетащите файлы сюда или выберите вручную</div>
+      <div class="btnrow">
+        <button id="pickFiles" class="ghost" type="button"></button>
+        <button id="pickCamera" class="ghost" type="button"></button>
+      </div>
+    </div>
+    <div class="xfer" id="xfer"></div>
+  </section>
+
+  <section>
+    <h2 id="t-filesTitle">Файлы компьютера</h2>
+    <div class="crumbs" id="crumbs"></div>
+    <div class="err-box" id="err"></div>
+    <ul class="files" id="files"></ul>
+    <div class="empty" id="t-empty" style="display:none"></div>
+    <div class="actions">
+      <button id="dlSelected" type="button" disabled></button>
+      <button id="dlZip" type="button" class="ghost" disabled></button>
+    </div>
+    <div class="hint" id="t-hint"></div>
+  </section>
+</main>
+<input type="file" id="fileInput" multiple hidden>
+<input type="file" id="cameraInput" accept="image/*,video/*" capture="environment" hidden>
+
+<script>
+"use strict";
+(function () {
+  // ── токен из URL-фрагмента (не уходит в HTTP-запросы) ──────────────────
+  var m = location.hash.match(/(?:^#|&)tk=([A-Za-z0-9_-]+)/);
+  var TOKEN = m ? m[1] : "";
+  if (!TOKEN) {
+    setStatus(false, "no token");
+    document.getElementById("err").style.display = "block";
+    document.getElementById("err").textContent = "QR-ссылка повреждена: нет токена.";
+    return;
+  }
+
+  // ── мини-i18n ────────────────────────────────────────────────────────────
+  var L = (navigator.language || "en").toLowerCase().indexOf("ru") === 0 ? "ru" : "en";
+  var T = {
+    ru: {
+      upTitle: "Отправить на компьютер", upHint: "Перетащите файлы сюда или выберите вручную",
+      files: "Файлы компьютера", pick: "Выбрать файлы", camera: "Камера",
+      empty: "Папка пуста", dlOne: "Скачать выбранное", dlZip: "Скачать ZIP",
+      root: "Компьютер", hint: "Общая папка задаётся на компьютере в диалоге Phone Link.",
+      connected: "связь ок", offline: "нет связи", dir: "папка"
+    },
+    en: {
+      upTitle: "Send to computer", upHint: "Drop files here or pick manually",
+      files: "Computer files", pick: "Pick files", camera: "Camera",
+      empty: "Folder is empty", dlOne: "Download selected", dlZip: "Download ZIP",
+      root: "Computer", hint: "The shared folder is set on the computer in the Phone Link dialog.",
+      connected: "online", offline: "offline", dir: "folder"
+    }
+  }[L];
+  document.getElementById("t-upTitle").textContent = T.upTitle;
+  document.getElementById("t-upHint").textContent = T.upHint;
+  document.getElementById("t-filesTitle").textContent = T.files;
+  document.getElementById("t-empty").textContent = T.empty;
+  document.getElementById("pickFiles").textContent = T.pick;
+  document.getElementById("pickCamera").textContent = T.camera;
+  document.getElementById("dlSelected").textContent = T.dlOne;
+  document.getElementById("dlZip").textContent = T.dlZip;
+  document.getElementById("t-hint").textContent = T.hint;
+
+  // ── API ─────────────────────────────────────────────────────────────────
+  function api(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ Authorization: "Bearer " + TOKEN }, opts.headers || {});
+    return fetch(path, opts).then(function (r) {
+      if (!r.ok) { throw new Error("HTTP " + r.status); }
+      return r;
+    });
+  }
+  function setStatus(ok, label) {
+    var el = document.getElementById("status");
+    el.textContent = label;
+    el.className = "pill" + (ok ? "" : " err");
+  }
+  function fmtSize(n) {
+    if (n >= 1073741824) { return (n / 1073741824).toFixed(1) + " GB"; }
+    if (n >= 1048576) { return (n / 1048576).toFixed(1) + " MB"; }
+    if (n >= 1024) { return (n / 1024).toFixed(1) + " KB"; }
+    return n + " B";
+  }
+
+  // ── статус ───────────────────────────────────────────────────────────────
+  api("/api/health").then(function (r) { return r.json(); }).then(function (h) {
+    document.getElementById("host").textContent = "Duoleaf · " + (h.host || "?");
+    setStatus(true, T.connected);
+  }).catch(function () { setStatus(false, T.offline); });
+
+  // ── upload ───────────────────────────────────────────────────────────────
+  var xfer = document.getElementById("xfer");
+  function uploadFile(file) {
+    return new Promise(function (resolve) {
+      var row = document.createElement("div");
+      row.className = "row";
+      var nm = document.createElement("div");
+      nm.className = "nm";
+      var nameEl = document.createElement("span");
+      nameEl.textContent = file.name;
+      var sizeEl = document.createElement("span");
+      sizeEl.textContent = fmtSize(file.size);
+      nm.appendChild(nameEl); nm.appendChild(sizeEl);
+      var bar = document.createElement("progress"); bar.max = file.size || 1; bar.value = 0;
+      row.appendChild(nm); row.appendChild(bar);
+      xfer.appendChild(row);
+
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/upload?name=" + encodeURIComponent(file.name));
+      xhr.setRequestHeader("Authorization", "Bearer " + TOKEN);
+      xhr.upload.onprogress = function (e) {
+        if (e.lengthComputable) { bar.value = e.loaded; }
+      };
+      xhr.onload = function () {
+        if (xhr.status === 200) {
+          row.className = "row done";
+          bar.value = file.size || 1;
+          try {
+            var resp = JSON.parse(xhr.responseText);
+            if (resp.finalName && resp.finalName !== file.name) {
+              nameEl.textContent = resp.finalName;
+            }
+          } catch (e) { /* имя необязательно */ }
+        } else {
+          row.className = "row fail";
+          sizeEl.textContent = "HTTP " + xhr.status;
+        }
+        resolve();
+      };
+      xhr.onerror = function () { row.className = "row fail"; resolve(); };
+      xhr.send(file);
+    });
+  }
+  function uploadAll(files) {
+    var list = Array.prototype.slice.call(files);
+    // Последовательно: телефон не должен валить канал пачкой параллельных
+    // тел; сервер и так ограничивает параллелизм семафором.
+    list.reduce(function (p, f) { return p.then(function () { return uploadFile(f); }); },
+      Promise.resolve());
+  }
+  var fileInput = document.getElementById("fileInput");
+  var cameraInput = document.getElementById("cameraInput");
+  document.getElementById("pickFiles").addEventListener("click", function () { fileInput.click(); });
+  document.getElementById("pickCamera").addEventListener("click", function () { cameraInput.click(); });
+  fileInput.addEventListener("change", function () { uploadAll(fileInput.files); fileInput.value = ""; });
+  cameraInput.addEventListener("change", function () { uploadAll(cameraInput.files); cameraInput.value = ""; });
+  var drop = document.getElementById("drop");
+  ["dragenter", "dragover"].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("over"); });
+  });
+  ["dragleave", "drop"].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove("over"); });
+  });
+  drop.addEventListener("drop", function (e) {
+    if (e.dataTransfer && e.dataTransfer.files.length) { uploadAll(e.dataTransfer.files); }
+  });
+
+  // ── браузер общей папки ──────────────────────────────────────────────────
+  var cwd = "";
+  var selected = {};
+  var filesEl = document.getElementById("files");
+  var crumbsEl = document.getElementById("crumbs");
+  var dlBtn = document.getElementById("dlSelected");
+  var zipBtn = document.getElementById("dlZip");
+
+  function joinRel(a, b) { return a === "" ? b : a + "/" + b; }
+
+  function renderCrumbs() {
+    crumbsEl.innerHTML = "";
+    var root = document.createElement("a");
+    root.href = "#"; root.textContent = T.root;
+    root.addEventListener("click", function (e) { e.preventDefault(); loadDir(""); });
+    crumbsEl.appendChild(root);
+    var acc = "";
+    cwd.split("/").filter(Boolean).forEach(function (seg) {
+      acc = joinRel(acc, seg);
+      var s = document.createElement("span"); s.className = "sep"; s.textContent = " / ";
+      var a = document.createElement("a");
+      a.href = "#"; a.textContent = seg;
+      (function (rel) {
+        a.addEventListener("click", function (e) { e.preventDefault(); loadDir(rel); });
+      })(acc);
+      crumbsEl.appendChild(s); crumbsEl.appendChild(a);
+    });
+  }
+
+  function refreshButtons() {
+    var n = Object.keys(selected).length;
+    dlBtn.disabled = n === 0;
+    zipBtn.disabled = n === 0;
+    dlBtn.textContent = T.dlOne + (n > 1 ? " (" + n + ")" : "");
+  }
+
+  function loadDir(rel) {
+    api("/api/list?path=" + encodeURIComponent(rel)).then(function (r) { return r.json(); })
+      .then(function (entries) {
+        cwd = rel;
+        selected = {};
+        renderCrumbs();
+        refreshButtons();
+        filesEl.innerHTML = "";
+        document.getElementById("t-empty").style.display =
+          entries.length ? "none" : "block";
+        entries.forEach(function (e) {
+          var li = document.createElement("li");
+          var cb = document.createElement("input");
+          cb.type = "checkbox";
+          var relOf = joinRel(cwd, e.name);
+          cb.addEventListener("change", function () {
+            if (cb.checked) { selected[relOf] = true; } else { delete selected[relOf]; }
+            refreshButtons();
+          });
+          var ic = document.createElement("span");
+          ic.className = "ic"; ic.textContent = e.kind === "dir" ? "📁" : "📄";
+          var nm = document.createElement("span");
+          nm.className = "nm"; nm.textContent = e.name;
+          if (e.kind === "dir") {
+            nm.style.cursor = "pointer";
+            nm.addEventListener("click", function () { loadDir(relOf); });
+          }
+          var sz = document.createElement("span");
+          sz.className = "sz";
+          sz.textContent = e.kind === "dir" ? T.dir : fmtSize(e.size);
+          li.appendChild(cb); li.appendChild(ic); li.appendChild(nm); li.appendChild(sz);
+          if (e.kind !== "dir") {
+            var dl = document.createElement("span");
+            dl.className = "dl";
+            var a = document.createElement("a");
+            a.href = "/api/download?path=" + encodeURIComponent(relOf) + "&tk=" + TOKEN;
+            a.textContent = "↓";
+            dl.appendChild(a);
+            li.appendChild(dl);
+          }
+          filesEl.appendChild(li);
+        });
+      })
+      .catch(function (e) {
+        document.getElementById("err").textContent = String(e);
+        document.getElementById("err").style.display = "block";
+      });
+  }
+
+  dlBtn.addEventListener("click", function () {
+    var paths = Object.keys(selected);
+    if (paths.length !== 1) { return; }
+    location.href = "/api/download?path=" + encodeURIComponent(paths[0]) + "&tk=" + TOKEN;
+  });
+
+  zipBtn.addEventListener("click", function () {
+    var paths = Object.keys(selected);
+    if (!paths.length) { return; }
+    zipBtn.disabled = true;
+    api("/api/zip", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paths: paths })
+    }).then(function (r) { return r.blob(); }).then(function (blob) {
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "duoleaf-files.zip";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+    }).catch(function (e) {
+      document.getElementById("err").textContent = String(e);
+      document.getElementById("err").style.display = "block";
+    }).then(function () { refreshButtons(); });
+  });
+
+  loadDir("");
+})();
+</script>
+</body>
+</html>

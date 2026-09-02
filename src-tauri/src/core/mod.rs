@@ -16,6 +16,7 @@ pub mod disk_usage;
 pub mod fileops;
 pub mod fs_error;
 pub mod local_fs;
+pub mod phone_link;
 pub mod search;
 pub mod sftp_native;
 pub mod ssh;
