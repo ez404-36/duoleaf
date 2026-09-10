@@ -11,6 +11,7 @@ import {
 import { copyTextToClipboard } from "@/services/clipboard";
 import type { ListDir } from "@/hooks/usePathSuggestions";
 import { usePathSuggestions } from "@/hooks/usePathSuggestions";
+import { completePath } from "@/lib/pathSuggest";
 import { toFsError } from "@/types/fsError";
 import type { FsError } from "@/types/fsError";
 import { fsErrorText } from "@/lib/fsErrorText";
@@ -434,10 +435,15 @@ export function PhoneLinkDialog({
                 <button
                   type="button"
                   className={styles.suggestion}
-                  // Выбор подсказки подставляет путь; применение — Enter/кнопкой.
-                  onClick={() => {
-                    setTargetDraft(s);
-                    setTargetFocused(false);
+                  // pointerDown, а не click: mousedown на кнопке уронил бы
+                  // фокус инпута (blur → список размонтируется → click
+                  // не доходит). preventDefault сохраняет фокус — после
+                  // выбора сразу видны подсказки детей выбранной папки.
+                  // completePath заменяет незавершённый сегмент пути именем
+                  // и добавляет разделитель (иначе голое имя затирало путь).
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setTargetDraft((cur) => completePath(cur, s));
                   }}
                 >
                   {s}

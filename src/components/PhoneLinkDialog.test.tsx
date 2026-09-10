@@ -278,3 +278,43 @@ describe("PhoneLinkDialog — закрытие", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("PhoneLinkDialog — автодополнение пути", () => {
+  const dirEntry = (name: string): FileEntry => ({
+    name,
+    kind: "directory",
+    size: null,
+    uid: null,
+    gid: null,
+    permissions: null,
+    atime: null,
+    mtime: 1,
+    birthtime: null,
+  });
+
+  it("клик по подсказке дополняет путь именем папки с разделителем", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      listDir: vi.fn((dir: string) =>
+        Promise.resolve(dir === "/home/user" ? [dirEntry("Documents"), dirEntry("Downloads")] : []),
+      ),
+    });
+    renderDialog(deps);
+    const input = await screen.findByTestId("phone-link-target");
+    // Инпут предзаполнен initialTarget — очищаем перед набором частичного пути.
+    await user.clear(input);
+    await user.click(input);
+    await user.type(input, "/home/user/Doc");
+    // Подсказки появились после дебаунса листинга.
+    const options = await screen.findByTestId("phone-link-suggestions");
+    expect(options).toHaveTextContent("Documents");
+    // Регрессия: click не доходит (blur размонтирует список) и голое имя
+    // затирало путь. Выбор через mousedown дополняет путь с разделителем.
+    await user.click(screen.getByRole("button", { name: "Documents" }));
+    expect(input).toHaveValue("/home/user/Documents/");
+    // Следующий раунд: листинг детей выбранной папки.
+    await waitFor(() =>
+      expect(deps.listDir).toHaveBeenCalledWith("/home/user/Documents"),
+    );
+  });
+});
