@@ -435,7 +435,7 @@ mod tests {
         // бы чужую сессию.
         let dir = std::env::temp_dir().join(format!("duoleaf-mgr-user-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(&dir.join("config"), "Host web\n    HostName 10.0.0.1\n    User deploy\n")
+        std::fs::write(dir.join("config"), "Host web\n    HostName 10.0.0.1\n    User deploy\n")
             .unwrap();
         let mgr = TransportManager::new(InventoryService::new(dir.join("config")), None);
         assert!(mgr.get("web", None).await.is_none());
