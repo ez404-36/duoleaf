@@ -15,10 +15,11 @@
 //! принимает решение об idle-автостопе.
 
 use std::io;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -49,6 +50,12 @@ const READ_CHUNK: usize = 64 * 1024;
 
 /// Максимум записей в одном ZIP-запросе.
 const MAX_ZIP_ENTRIES: usize = 1000;
+
+/// Максимум записей в одном листинге расшаренной папки телефона.
+const MAX_PHONE_ENTRIES: usize = 5000;
+
+/// Таймаут ожидания ответа телефона на запрос файла (phone → PC fetch).
+pub const PHONE_FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Время жизни временного zip-файла после отдачи (отложенная уборка).
 const ZIP_TTL: Duration = Duration::from_secs(60 * 60);
@@ -86,6 +93,16 @@ pub enum PhoneLinkEvent {
     TargetMissing,
     /// Канал остановлен (idle-автостоп или вручную).
     Stopped { reason: StopReason },
+    /// Телефон прислал листинг расшаренной папки (рекурсивный снимок).
+    PhoneDirListed {
+        /// Имя расшаренной папки.
+        root: String,
+        /// Листинги по относительным путям.
+        dirs: HashMap<String, Vec<PhoneEntry>>,
+    },
+    /// ПК запросил файл у телефона; телефон должен ответить стримом на
+    /// `POST /api/phone/stream/{request_id}`.
+    PhoneFileRequested { request_id: String, path: String },
 }
 
 /// Конфигурация сервера Phone Link.
@@ -109,6 +126,57 @@ pub struct ServerState {
     /// Unix-время последнего авторизованного запроса (для idle-автостопа).
     last_activity: AtomicU64,
     upload_slots: Semaphore,
+    /// Последний снимок листинга расшаренной папки телефона.
+    /// `None` — телефон ещё ничего не прислал (фича недоступна).
+    phone_dir: RwLock<Option<PhoneDirSnapshot>>,
+    /// Активные запросы «ПК просит файл у телефона»: requestId → sender.
+    /// Телефон, получив задание через poll, отвечает
+    /// `POST /api/phone/stream/{requestId}` с телом файла.
+    pending_fetches: StdMutex<HashMap<String, tokio::sync::oneshot::Sender<Vec<u8>>>>,
+    /// Очередь заданий для телефона (FIFO): телефон забирает по одному
+    /// через `GET /api/phone/poll`.
+    phone_jobs: StdMutex<VecDeque<PhoneJob>>,
+}
+
+/// Задание для телефона: прочитать файл и отдать стримом.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneJob {
+    pub request_id: String,
+    pub path: String,
+}
+
+/// Снимок расшаренной папки телефона: дерево «относительный путь → записи».
+/// Ключ `""` — корень расшаренной папки. Рекурсия ограничена телефоном
+/// (глубина/число записей — на стороне webui, сервер дополнительно режет
+/// по [`MAX_PHONE_ENTRIES`] суммарно).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneDirSnapshot {
+    /// Имя расшаренной папки (для заголовка панели).
+    pub root: String,
+    /// Листинги по относительным путям (`""` — корень).
+    pub dirs: HashMap<String, Vec<PhoneEntry>>,
+    /// Unix-время снимка (сек).
+    pub ts: u64,
+}
+
+/// Запись листинга телефона.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneEntry {
+    pub name: String,
+    pub kind: String, // "file" | "dir"
+    pub size: u64,
+}
+
+/// Тело `POST /api/phone/list` от телефона (рекурсивный снимок).
+#[derive(Deserialize)]
+struct PhoneDirPayload {
+    /// Имя расшаренной папки.
+    root: String,
+    /// Листинги по относительным путям.
+    dirs: HashMap<String, Vec<PhoneEntry>>,
 }
 
 impl ServerState {
@@ -119,9 +187,93 @@ impl ServerState {
             root: RwLock::new(cfg.root.clone()),
             last_activity: AtomicU64::new(now_secs()),
             upload_slots: Semaphore::new(cfg.max_concurrent_uploads),
+            phone_dir: RwLock::new(None),
+            pending_fetches: StdMutex::new(HashMap::new()),
+            phone_jobs: StdMutex::new(VecDeque::new()),
             cfg,
             events,
         })
+    }
+
+    /// Последний снимок листинга телефона (`None` — недоступен).
+    #[must_use]
+    pub async fn phone_dir(&self) -> Option<PhoneDirSnapshot> {
+        self.phone_dir.read().await.clone()
+    }
+
+    /// Сбрасывает снимок и снимает все активные fetch-и (при остановке канала).
+    pub async fn clear_phone_dir(&self) {
+        *self.phone_dir.write().await = None;
+        self.drop_fetches();
+    }
+
+    /// Обновляет снимок и рассылает событие `phoneDirListed`.
+    async fn set_phone_dir(&self, root: String, dirs: HashMap<String, Vec<PhoneEntry>>) {
+        *self.phone_dir.write().await = Some(PhoneDirSnapshot {
+            root,
+            dirs,
+            ts: now_secs(),
+        });
+        // Клон snapshot-а для события берём из state — единый источник.
+        if let Some(snapshot) = self.phone_dir.read().await.clone() {
+            self.emit(PhoneLinkEvent::PhoneDirListed {
+                root: snapshot.root,
+                dirs: snapshot.dirs,
+            });
+        }
+    }
+
+    /// Регистрирует запрос файла у телефона. Возвращает receiver для ответа.
+    pub(crate) fn register_fetch(
+        &self,
+        request_id: String,
+    ) -> tokio::sync::oneshot::Receiver<Vec<u8>> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.pending_fetches
+            .lock()
+            .expect("pending_fetches мьютекс")
+            .insert(request_id, tx);
+        rx
+    }
+
+    /// Телефон отвечает байтами файла. `false` — requestId не найден
+    /// (истёк таймаут или уже отвечен).
+    fn complete_fetch(&self, request_id: &str, bytes: Vec<u8>) -> bool {
+        match self
+            .pending_fetches
+            .lock()
+            .expect("pending_fetches мьютекс")
+            .remove(request_id)
+        {
+            Some(tx) => tx.send(bytes).is_ok(),
+            None => false,
+        }
+    }
+
+    /// Ставит задание в очередь телефона (fetch от ПК).
+    pub fn queue_phone_job(&self, job: PhoneJob) {
+        self.phone_jobs
+            .lock()
+            .expect("phone_jobs мьютекс")
+            .push_back(job);
+    }
+
+    /// Телефон забирает очередное задание (`GET /api/phone/poll`).
+    /// `None` — очередь пуста.
+    fn pop_phone_job(&self) -> Option<PhoneJob> {
+        self.phone_jobs
+            .lock()
+            .expect("phone_jobs мьютекс")
+            .pop_front()
+    }
+
+    /// Снимает все активные fetch-и (при остановке канала).
+    fn drop_fetches(&self) {
+        self.pending_fetches
+            .lock()
+            .expect("pending_fetches мьютекс")
+            .clear();
+        self.phone_jobs.lock().expect("phone_jobs мьютекс").clear();
     }
 
     /// Текущий корень песочницы.
@@ -147,7 +299,7 @@ impl ServerState {
         now_secs().saturating_sub(self.last_activity.load(Ordering::Relaxed))
     }
 
-    fn emit(&self, event: PhoneLinkEvent) {
+    pub(crate) fn emit(&self, event: PhoneLinkEvent) {
         (self.events)(event);
     }
 
@@ -170,6 +322,13 @@ fn random_id() -> String {
     let mut bytes = [0u8; 8];
     rand::rng().fill_bytes(&mut bytes);
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Публичный генератор id запросов файла (используется сервисом для
+/// `phoneFileRequested` — того же формата, что и трансферы).
+#[must_use]
+pub fn random_id_public() -> String {
+    random_id()
 }
 
 /// Событие в JSON-ответе об ошибке.
@@ -198,7 +357,8 @@ fn sandbox_err(state: &ServerState, e: SandboxError) -> Response {
 }
 
 /// Роутер сервера.
-#[must_use]
+///
+/// `Router` уже `#[must_use]` — собственный атрибут дал бы `double_must_use`.
 pub fn router(state: Arc<ServerState>) -> Router {
     let api = Router::new()
         .route("/api/health", get(health))
@@ -206,6 +366,9 @@ pub fn router(state: Arc<ServerState>) -> Router {
         .route("/api/list", get(list))
         .route("/api/download", get(download))
         .route("/api/zip", post(zip))
+        .route("/api/phone/list", post(phone_list_post))
+        .route("/api/phone/stream/{request_id}", post(phone_stream_post))
+        .route("/api/phone/poll", get(phone_poll))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
@@ -216,7 +379,7 @@ pub fn router(state: Arc<ServerState>) -> Router {
         .with_state(state)
 }
 
-/// Запускает сервер на готовом слушателе до отмены `shutdown`.
+/// Запускает HTTPS-сервер на готовом слушателе до отмены `shutdown`.
 ///
 /// Слушатель передаётся снаружи (а не создаётся здесь), чтобы порт и факт
 /// bind-а были известны вызывающему до старта задачи.
@@ -227,13 +390,45 @@ pub async fn serve(
     listener: TcpListener,
     state: Arc<ServerState>,
     shutdown: CancellationToken,
+    tls: crate::core::phone_link::tls::TlsMaterial,
 ) -> io::Result<()> {
     let app = router(state);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            shutdown.cancelled().await;
-        })
-        .await
+    // rustls 0.23 требует явной установки CryptoProvider до первого
+    // использования. `install_default` идемпотентен (вернёт Err если уже
+    // установлен — игнорируем).
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let config = axum_server::tls_rustls::RustlsConfig::from_pem(
+        tls.leaf_chain_pem.into_bytes(),
+        tls.leaf_key_pem.into_bytes(),
+    )
+    .await?;
+    // Создаём независимый `Handle` и подключаем к серверу — `axum-server`
+    // не предоставляет `with_graceful_shutdown` из коробки, поэтому без
+    // собственного handle мы не сможем корректно попросить сервер
+    // завершиться после shutdown-сигнала.
+    let handle = axum_server::Handle::new();
+    // ВАЖНО: from_tcp_rustls принимает std-listener и становится ВЛАДЕЛЬЦЕМ
+    // порта. Конвертация tokio → std: `into_std()` (неблокирующий флаг
+    // axum-server снимает сам в `bind_incoming`).
+    let std_listener = listener.into_std()?;
+    let server =
+        axum_server::tls_rustls::from_tcp_rustls(std_listener, config).handle(handle.clone());
+    let serve_fut = server.serve(app.into_make_service());
+    tokio::pin!(serve_fut);
+    // Ловушка `tokio::select! { biased; shutdown => graceful, serve => … }`:
+    // после отмены токена ветка shutdown остаётся Ready навсегда и с `biased`
+    // вытесняет poll ветки `serve` — сервер зависает. Поэтому после первого
+    // срабатывания выходим из select и ждём завершение `serve` напрямую.
+    tokio::select! {
+        _ = shutdown.cancelled() => {
+            // `graceful_shutdown(None)` — ждать опустошения всех соединений
+            // без таймаута: пока телефон докачивает файл, сервер держит
+            // соединение.
+            handle.graceful_shutdown(None);
+            serve_fut.await
+        }
+        r = &mut serve_fut => r,
+    }
 }
 
 /// Токен-аутентификация `/api/*`: `Authorization: Bearer <tk>` или `?tk=`.
@@ -291,13 +486,22 @@ async fn health(State(state): State<Arc<ServerState>>) -> Json<HealthResponse> {
 
 #[derive(Deserialize)]
 struct UploadQuery {
+    /// Имя файла (последний сегмент).
     name: String,
+    /// Относительный путь внутри песочницы, в который грузится файл.
+    /// Дефолт `""` — корень песочницы. Папка должна уже существовать
+    /// (либо берётся из `cwd`, присылаемого браузером файлов). Создавать
+    /// директории по upload нельзя — иначе телефон может «создать»
+    /// что-то вне легитимного дерева.
+    #[serde(default)]
+    path: String,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UploadResponse {
     final_name: String,
+    final_path: String,
     bytes: u64,
 }
 
@@ -323,11 +527,38 @@ async fn upload(
         Ok(r) => r,
         Err(e) => return sandbox_err(&state, SandboxError::RootUnavailable(e)),
     };
-    let final_path = sandbox::next_free_path(&root_c, &name);
+    // Резолв целевой папки внутри песочницы. Папка должна существовать
+    // (upload не создаёт директорий): `path == ""` — корень, иное — rel-путь,
+    // прошедший `validate_rel_path` и `canonicalize` (симлинк-побег не пройдёт).
+    let target_dir = match sandbox::resolve_in_root(&root, &q.path).await {
+        Ok(p) => p,
+        Err(SandboxError::NotFound(_)) => {
+            return sandbox_err(&state, SandboxError::NotFound(q.path.clone()))
+        }
+        Err(e) => return sandbox_err(&state, e),
+    };
+    if !tokio::fs::metadata(&target_dir)
+        .await
+        .map(|m| m.is_dir())
+        .unwrap_or(false)
+    {
+        return sandbox_err(
+            &state,
+            SandboxError::NotADirectory(format!("цель upload не директория: {}", q.path)),
+        );
+    }
+
+    let final_path = sandbox::next_free_path(&target_dir, &name);
     let final_name = final_path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| name.clone());
+    // final_rel — относительный путь внутри песочницы, для показа в UI
+    // (канонический префикс на ФС там виден как «/var/home/...» и нечитаем).
+    let final_rel = final_path
+        .strip_prefix(&root_c)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| final_name.clone());
 
     let id = random_id();
     let expected = headers
@@ -337,7 +568,10 @@ async fn upload(
         .unwrap_or(0);
     state.emit(PhoneLinkEvent::UploadStarted { id: id.clone(), name: name.clone(), size: expected });
 
-    let temp = root_c.join(format!("{TEMP_PREFIX}{id}.part"));
+    // Temp пишем рядом с целью — иначе параллельные upload-ы в одну папку
+    // делят один temp-каталог и порождают «.duoleaf-<id>.part» под именами,
+    // которые можно случайно перезаписать.
+    let temp = target_dir.join(format!("{TEMP_PREFIX}{id}.part"));
     match stream_to_file(&state, &id, &name, &temp, &final_path, body).await {
         Ok(bytes) => {
             state.emit(PhoneLinkEvent::UploadDone {
@@ -346,7 +580,12 @@ async fn upload(
                 final_name: final_name.clone(),
                 bytes,
             });
-            Json(UploadResponse { final_name, bytes }).into_response()
+            Json(UploadResponse {
+                final_name,
+                final_path: final_rel,
+                bytes,
+            })
+            .into_response()
         }
         Err(failure) => {
             // Лучшее усилие: не оставлять мусорный temp при ошибке.
@@ -439,6 +678,86 @@ struct SharedEntry {
     kind: SharedKind,
     size: u64,
     mtime: u64,
+}
+
+/// `GET /api/phone/poll` — телефон забирает очередное задание на чтение
+/// файла. Пустая очередь → `{}` (не 204: webui ожидает JSON).
+async fn phone_poll(State(state): State<Arc<ServerState>>) -> Response {
+    match state.pop_phone_job() {
+        Some(job) => Json(job).into_response(),
+        None => Json(serde_json::json!({})).into_response(),
+    }
+}
+
+/// `POST /api/phone/list` — телефон присылает рекурсивный снимок расшаренной
+/// папки.
+///
+/// Санитизация: ключи dirs — относительные пути без `..`; имена записей —
+/// без разделителей/`..`/управляющих символов; суммарно не больше
+/// [`MAX_PHONE_ENTRIES`] записей.
+async fn phone_list_post(
+    State(state): State<Arc<ServerState>>,
+    Json(payload): Json<PhoneDirPayload>,
+) -> Response {
+    let root = payload.root.trim().to_string();
+    if root.is_empty() {
+        return err_json(StatusCode::BAD_REQUEST, "пустое имя расшаренной папки");
+    }
+    let total: usize = payload.dirs.values().map(Vec::len).sum();
+    if total > MAX_PHONE_ENTRIES {
+        return err_json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &format!("слишком много записей: {total} > {MAX_PHONE_ENTRIES}"),
+        );
+    }
+    let mut dirs = HashMap::with_capacity(payload.dirs.len());
+    for (dir, entries) in payload.dirs {
+        let dir = dir.trim().trim_matches('/').to_string();
+        if !dir.is_empty() && dir.split('/').any(|seg| seg == ".." || seg.is_empty()) {
+            return err_json(StatusCode::FORBIDDEN, &format!("недопустимый dir: {dir}"));
+        }
+        let mut clean = Vec::with_capacity(entries.len());
+        for entry in entries {
+            if sandbox::sanitize_upload_name(&entry.name).is_err() {
+                return err_json(
+                    StatusCode::FORBIDDEN,
+                    &format!("недопустимое имя: {}", entry.name),
+                );
+            }
+            if entry.kind != "file" && entry.kind != "dir" {
+                return err_json(
+                    StatusCode::FORBIDDEN,
+                    &format!("недопустимый kind: {}", entry.kind),
+                );
+            }
+            clean.push(entry);
+        }
+        dirs.insert(dir, clean);
+    }
+    // Корень обязан быть: пустой снимок бессмысленен.
+    dirs.entry(String::new()).or_default();
+    state.set_phone_dir(root, dirs).await;
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// `POST /api/phone/stream/{request_id}` — телефон отвечает байтами файла
+/// на запрос ПК (`phoneFileRequested`).
+async fn phone_stream_post(
+    State(state): State<Arc<ServerState>>,
+    axum::extract::Path(request_id): axum::extract::Path<String>,
+    body: Body,
+) -> Response {
+    match BodyExt::collect(body).await {
+        Ok(collected) => {
+            let bytes = collected.to_bytes().to_vec();
+            if state.complete_fetch(&request_id, bytes) {
+                StatusCode::NO_CONTENT.into_response()
+            } else {
+                err_json(StatusCode::GONE, "запрос не найден или уже отвечен")
+            }
+        }
+        Err(e) => err_json(StatusCode::BAD_REQUEST, &format!("тело: {e}")),
+    }
 }
 
 async fn list(State(state): State<Arc<ServerState>>, Query(q): Query<PathQuery>) -> Response {
@@ -680,7 +999,6 @@ async fn zip(State(state): State<Arc<ServerState>>, Json(req): Json<ZipRequest>)
 mod tests {
     use super::*;
 
-    use std::collections::HashMap;
     use std::sync::Mutex as StdMutex;
 
     use axum::http::Request as HttpRequest;
@@ -734,6 +1052,8 @@ mod tests {
             PhoneLinkEvent::DownloadDone { .. } => "downloadDone",
             PhoneLinkEvent::TargetMissing => "targetMissing",
             PhoneLinkEvent::Stopped { .. } => "stopped",
+            PhoneLinkEvent::PhoneDirListed { .. } => "phoneDirListed",
+            PhoneLinkEvent::PhoneFileRequested { .. } => "phoneFileRequested",
         }
     }
 
@@ -841,6 +1161,7 @@ mod tests {
         let bytes = body_bytes(resp).await;
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(json["finalName"], "big.bin");
+        assert_eq!(json["finalPath"], "big.bin");
         assert_eq!(json["bytes"], (300 * 1024) as u64);
 
         let written = std::fs::read(tmp.path().join("big.bin")).unwrap();
@@ -910,6 +1231,96 @@ mod tests {
 
     fn urlencode(s: &str) -> String {
         s.bytes().map(|b| format!("%{b:02X}")).collect()
+    }
+
+    /// Регрессия бага: телефон загружал файл всегда в корень песочницы, потому что
+    /// серверный `upload` игнорировал целевую папку. С `?path=subdir` файл обязан
+    /// оказаться ВНУТРИ подпапки, иначе выбор текущей директории в браузере
+    /// телефона ни на что не влияет.
+    #[tokio::test]
+    async fn upload_respects_path_into_subdirectory() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("subdir")).unwrap();
+        let (state, token, _log) = make_state(tmp.path(), None);
+
+        let resp = router(state.clone())
+            .oneshot(
+                authed(
+                    HttpRequest::post(
+                        "/api/upload?name=in_sub.bin&path=subdir",
+                    )
+                    .header(header::CONTENT_LENGTH, 5),
+                    &token,
+                )
+                .body(Body::from(b"hello".to_vec()))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_bytes(resp).await;
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["finalName"], "in_sub.bin");
+        // finalPath — относительный путь внутри песочницы, для показа в UI.
+        assert_eq!(json["finalPath"], "subdir/in_sub.bin");
+        assert_eq!(json["bytes"], 5u64);
+
+        let in_sub = std::fs::read(tmp.path().join("subdir").join("in_sub.bin")).unwrap();
+        assert_eq!(in_sub, b"hello");
+        assert!(!tmp.path().join("in_sub.bin").exists(), "не должен оказаться в корне");
+    }
+
+    #[tokio::test]
+    async fn upload_rejects_traversal_in_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, token, _log) = make_state(tmp.path(), None);
+        let resp = router(state.clone())
+            .oneshot(
+                authed(
+                    HttpRequest::post(
+                        "/api/upload?name=x.bin&path=../escape",
+                    ),
+                    &token,
+                )
+                .body(Body::from(b"x".to_vec()))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        // Песок отказывает ДО записи — `..` → UnsafePath → HTTP 403.
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn upload_rejects_missing_target_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, token, _log) = make_state(tmp.path(), None);
+        let resp = router(state.clone())
+            .oneshot(
+                authed(
+                    HttpRequest::post(
+                        "/api/upload?name=x.bin&path=nope",
+                    ),
+                    &token,
+                )
+                .body(Body::from(b"x".to_vec()))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        // Нет целевой директории — телефон не должен иметь права создавать
+        // директории внутри песочницы (это удар по UX-ожиданию + потенциальная
+        // атака через вложенные пути). Конкретный код 4xx не важен — главное,
+        // что НЕ записано и клиент увидит ошибку.
+        assert!(resp.status().is_client_error());
+        assert!(
+            !tmp.path().join("nope").join("x.bin").exists(),
+            "файл не должен появиться в несуществующей папке"
+        );
+        assert!(
+            !tmp.path().join("x.bin").exists(),
+            "файл не должен оказаться в корне"
+        );
     }
 
     #[tokio::test]
@@ -1096,6 +1507,196 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 
+    /// Регрессия контракта «расшаренная папка телефона»: `POST /api/phone/list`
+    /// обновляет снимок и эмитит `phoneDirListed`; мусор (`..`-dir, плохие
+    /// имена/kind) отвергается до записи снимка.
+    #[tokio::test]
+    async fn phone_list_updates_snapshot_and_emits_event() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, _token, log) = make_state(tmp.path(), None);
+
+        // Снимка ещё нет.
+        assert!(state.phone_dir().await.is_none());
+
+        let body = serde_json::json!({
+            "root": "Camera",
+            "dirs": {
+                "": [
+                    { "name": "sub", "kind": "dir", "size": 0 },
+                    { "name": "photo.jpg", "kind": "file", "size": 12345 }
+                ],
+                "sub": [
+                    { "name": "deep.png", "kind": "file", "size": 7 }
+                ]
+            }
+        })
+        .to_string();
+        let resp = router(state.clone())
+            .oneshot(
+                authed(
+                    HttpRequest::post("/api/phone/list")
+                        .header(header::CONTENT_TYPE, "application/json"),
+                    &_token,
+                )
+                .body(Body::from(body))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+        let snapshot = state.phone_dir().await.expect("снимок записан");
+        assert_eq!(snapshot.root, "Camera");
+        assert_eq!(snapshot.dirs[""].len(), 2);
+        assert_eq!(snapshot.dirs["sub"][0].name, "deep.png");
+        assert!(snapshot.dirs[""][1].size == 12345);
+
+        assert!(
+            wait_for_kind(&log, "phoneDirListed").await,
+            "событие phoneDirListed должно прийти на ПК"
+        );
+
+        // `..` в ключе dir — отказ.
+        let bad_dir = serde_json::json!({ "root": "c", "dirs": { "../escape": [] } }).to_string();
+        let resp = router(state.clone())
+            .oneshot(
+                authed(
+                    HttpRequest::post("/api/phone/list")
+                        .header(header::CONTENT_TYPE, "application/json"),
+                    &_token,
+                )
+                .body(Body::from(bad_dir))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Плохое имя записи — отказ.
+        let bad_name = serde_json::json!({
+            "root": "c",
+            "dirs": { "": [{ "name": "a/b", "kind": "file", "size": 1 }] }
+        })
+        .to_string();
+        let resp = router(state.clone())
+            .oneshot(
+                authed(
+                    HttpRequest::post("/api/phone/list")
+                        .header(header::CONTENT_TYPE, "application/json"),
+                    &_token,
+                )
+                .body(Body::from(bad_name))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Плохой kind — отказ.
+        let bad_kind = serde_json::json!({
+            "root": "c",
+            "dirs": { "": [{ "name": "x", "kind": "symlink", "size": 1 }] }
+        })
+        .to_string();
+        let resp = router(state)
+            .oneshot(
+                authed(
+                    HttpRequest::post("/api/phone/list")
+                        .header(header::CONTENT_TYPE, "application/json"),
+                    &_token,
+                )
+                .body(Body::from(bad_kind))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    /// Полный цикл «ПК просит файл у телефона»: register → event →
+    /// `POST /api/phone/stream/{id}` → байты получены.
+    #[tokio::test]
+    async fn phone_fetch_roundtrip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, token, log) = make_state(tmp.path(), None);
+
+        // Телефон расшарил папку (иначе fetch отклоняется до запроса).
+        let body = serde_json::json!({
+            "root": "Camera",
+            "dirs": { "": [{ "name": "doc.pdf", "kind": "file", "size": 4 }] }
+        })
+        .to_string();
+        let resp = router(state.clone())
+            .oneshot(
+                authed(
+                    HttpRequest::post("/api/phone/list")
+                        .header(header::CONTENT_TYPE, "application/json"),
+                    &token,
+                )
+                .body(Body::from(body))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+        // «ПК» регистрирует запрос.
+        let request_id = random_id();
+        let rx = state.register_fetch(request_id.clone());
+        state.emit(PhoneLinkEvent::PhoneFileRequested {
+            request_id: request_id.clone(),
+            path: "doc.pdf".into(),
+        });
+
+        // Телефон отвечает стримом.
+        let resp = router(state.clone())
+            .oneshot(
+                authed(
+                    HttpRequest::post(format!("/api/phone/stream/{request_id}"))
+                        .header(header::CONTENT_LENGTH, 4),
+                    &token,
+                )
+                .body(Body::from(b"PDF!".to_vec()))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+        let bytes = rx.await.expect("байты файла");
+        assert_eq!(bytes, b"PDF!");
+
+        assert!(
+            wait_for_kind(&log, "phoneFileRequested").await,
+            "событие phoneFileRequested дошло до подписчиков"
+        );
+
+        // Повторный ответ с тем же id — GONE (запрос уже закрыт).
+        let resp = router(state)
+            .oneshot(
+                authed(
+                    HttpRequest::post(format!("/api/phone/stream/{request_id}")),
+                    &token,
+                )
+                .body(Body::from(b"xx".to_vec()))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::GONE);
+    }
+
+    #[tokio::test]
+    async fn phone_fetch_rejected_without_shared_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, _token, _log) = make_state(tmp.path(), None);
+        assert!(state.phone_dir().await.is_none());
+        // Через сервис: нет снимка — отказ до регистрации запроса.
+        let svc = crate::core::phone_link::PhoneLinkService::new();
+        let err = svc.fetch_phone_file("doc.pdf").await.expect_err("нет канала");
+        assert!(err.contains("не запущен"), "фактическое: {err}");
+    }
+
     #[tokio::test]
     async fn zip_packs_selected_files() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1226,8 +1827,13 @@ mod tests {
         let (state, _token, _log) = make_state(tmp.path(), None);
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let shutdown = CancellationToken::new();
-        let task = tokio::spawn(serve(listener, state, shutdown.clone()));
+        let ca = crate::core::phone_link::tls::load_or_create_ca().unwrap();
+        let tls = ca
+            .issue_leaf(&[std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)])
+            .unwrap();
+        let task = tokio::spawn(serve(listener, state, shutdown.clone(), tls));
         shutdown.cancel();
+        eprintln!("[test] shutdown cancelled, awaiting task");
         // Graceful shutdown без соединений завершается быстро.
         tokio::time::timeout(Duration::from_secs(5), task)
             .await

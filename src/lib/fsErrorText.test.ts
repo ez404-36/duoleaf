@@ -41,6 +41,9 @@ const PARAM_SAMPLES: Readonly<Record<Exclude<FsErrorCode, "other">, FsErrorParam
   archiveSourceMissing: { path: "/srv/gone" },
   archiveUnsafeEntry: { path: "../../etc/passwd" },
   searchInvalidPattern: {},
+  phoneLinkAlreadyRunning: {},
+  phoneLinkNoNetwork: {},
+  phoneLinkStartFailed: {},
 };
 
 describe("fsErrorCodeText", () => {

@@ -40,6 +40,7 @@ import * as bookmarksService from "@/services/bookmarks";
 import * as recentFilesService from "@/services/recentFiles";
 import type { SavedPanelSession } from "@/settings/sessionStore";
 import { loadPanelSession, savePanelSession } from "@/settings/sessionStore";
+import { loadPhoneLinkTarget, savePhoneLinkTarget } from "@/settings/settingsStore";
 import { FilePanel } from "./FilePanel";
 import { FileViewer } from "./FileViewer";
 import { FileEditor } from "./FileEditor";
@@ -47,6 +48,7 @@ import { PropertiesDialog } from "./PropertiesDialog";
 import { SearchDialog } from "./SearchDialog";
 import { ArchiveDialog } from "./ArchiveDialog";
 import type { ArchiveMode } from "./ArchiveDialog";
+import { PhoneLinkDialog } from "./PhoneLinkDialog";
 import { PromptDialog } from "./PromptDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { HostKeyPrompt } from "./HostKeyPrompt";
@@ -252,6 +254,14 @@ export interface DualPanelManagerProps {
    * уходит в {@link onError} как фолбэк (обратная совместимость).
    */
   readonly notify?: (message: string, variant: ToastVariant) => void;
+  /**
+   * Диалог Phone Link открыт (состоянием владеет AppShell — диалог не должен
+   * теряться при внутренних ре-рендерах менеджера). Необязателен для
+   * обратной совместимости DI-тестов.
+   */
+  readonly phoneLinkOpen?: boolean;
+  /** Закрытие диалога Phone Link (сервер продолжает работать до idle-автостопа). */
+  readonly onPhoneLinkClose?: () => void;
 }
 
 interface ViewerState {
@@ -352,6 +362,8 @@ export function DualPanelManager({
   initialPath,
   onError,
   notify: notifyProp,
+  phoneLinkOpen = false,
+  onPhoneLinkClose,
 }: DualPanelManagerProps): JSX.Element {
   const {
     t,
@@ -488,7 +500,7 @@ export function DualPanelManager({
           }
           pendingPathRef.current[side] = null;
         }
-        if (source.kind === "local" || deps.remoteHomeDir === undefined) {
+        if (source.kind !== "remote" || deps.remoteHomeDir === undefined) {
           return Promise.resolve(initialPath);
         }
         return deps.remoteHomeDir(source.alias, source.user);
@@ -634,6 +646,55 @@ export function DualPanelManager({
   // Клавиатурные/кликовые операции всегда работают с активной панелью, поэтому
   // сброс неактивной безопасен.
   const inactivePanel = activeId === "left" ? right : left;
+
+  // ── Phone Link (диалог «Телефон») ─────────────────────────────────────────
+  // Дефолтная цель приёма: последняя применённая (персист), иначе папка
+  // активной ЛОКАЛЬНОЙ панели; если активная remote — локальная папка второй
+  // панели, иначе домашняя директория. Вычисляется на момент открытия диалога.
+  const phoneLinkInitialTarget = useMemo(() => {
+    const persisted = loadPhoneLinkTarget(tabsStorage());
+    if (persisted !== null) {
+      return persisted;
+    }
+    const activeLocal = activePanel.source.kind === "local" ? activePanel.path : null;
+    if (activeLocal !== null) {
+      return activeLocal;
+    }
+    const inactiveLocal = inactivePanel.source.kind === "local" ? inactivePanel.path : null;
+    return inactiveLocal ?? initialPath;
+    // Пересчёт только на открытие диалога: цель не должна «убегать» при
+    // навигации панелей, пока диалог открыт.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phoneLinkOpen, initialPath]);
+
+  /** Персист применённой цели Phone Link (последний выбор переживает рестарт). */
+  const onPhoneLinkTargetApplied = useCallback((root: string) => {
+    savePhoneLinkTarget(tabsStorage(), root);
+  }, []);
+
+  /**
+   * Папка приёма изменилась (uploadDone): перезагружаются локальные панели,
+   * показывающие ту же папку. Корень приходит каноническим из backend —
+   * трейлинг-слэш нормализуется перед сравнением.
+   */
+  const onPhoneLinkEntriesChanged = useCallback(
+    (dir: string) => {
+      const normalize = (p: string): string => p.replace(/\/+$/, "") || "/";
+      const target = normalize(dir);
+      for (const panel of [left, right]) {
+        if (panel.source.kind === "local" && normalize(panel.path) === target) {
+          void panel.reload();
+        }
+      }
+    },
+    [left, right],
+  );
+
+  /** Листинг локальной директории для автодополнения пути цели Phone Link. */
+  const phoneLinkListDir = useCallback(
+    (dir: string) => deps.loadDir(LOCAL_SOURCE, dir),
+    [deps],
+  );
   const inactiveHasSelection = inactivePanel.selected.size > 0;
   const clearInactiveSelection = inactivePanel.clearSelection;
   useEffect(() => {
@@ -1069,7 +1130,8 @@ export function DualPanelManager({
   // state и будет вызван позже, при разрешении конкретного диалога.
   const changeSource = useCallback(
     async (side: PanelId, source: PanelSource, path?: string, onSettled?: () => void) => {
-      if (source.kind === "local" || deps.connect === undefined) {
+      // phone-источник подключается мгновенно (без SSH-handshake).
+      if (source.kind !== "remote" || deps.connect === undefined) {
         applySourceChange(side, source, path);
         onSettled?.();
         return;
@@ -2590,6 +2652,19 @@ export function DualPanelManager({
           mode={archiveMode}
           onDone={() => void activePanel.reload()}
           onClose={() => setArchiveMode(null)}
+        />
+      )}
+      {phoneLinkOpen && onPhoneLinkClose !== undefined && (
+        <PhoneLinkDialog
+          initialTarget={phoneLinkInitialTarget}
+          onTargetApplied={onPhoneLinkTargetApplied}
+          onEntriesChanged={onPhoneLinkEntriesChanged}
+          onClose={onPhoneLinkClose}
+          deps={{
+            // Листинг локальной ФС для автодополнения — тот же `deps.loadDir`,
+            // что и у панелей (единый источник, а не отдельный сервис).
+            listDir: phoneLinkListDir,
+          }}
         />
       )}
       {multiRenameState !== null && (

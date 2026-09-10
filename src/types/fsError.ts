@@ -35,6 +35,9 @@ export type FsErrorCode =
   | "archiveSourceMissing"
   | "archiveUnsafeEntry"
   | "searchInvalidPattern"
+  | "phoneLinkAlreadyRunning"
+  | "phoneLinkNoNetwork"
+  | "phoneLinkStartFailed"
   | "other";
 
 /**
@@ -61,6 +64,9 @@ export const FS_ERROR_CODES: readonly FsErrorCode[] = [
   "archiveSourceMissing",
   "archiveUnsafeEntry",
   "searchInvalidPattern",
+  "phoneLinkAlreadyRunning",
+  "phoneLinkNoNetwork",
+  "phoneLinkStartFailed",
   "other",
 ];
 

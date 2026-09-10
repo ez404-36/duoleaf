@@ -92,6 +92,19 @@ describe("AppShell", () => {
     expect(screen.getByTestId("settings-dialog")).toBeInTheDocument();
   });
 
+  it("кнопка «Телефон» открывает диалог Phone Link", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />,
+    );
+    await screen.findByTestId("dual-panel");
+    await user.click(screen.getByTestId("open-phone-link"));
+    expect(screen.getByTestId("phone-link-dialog")).toBeInTheDocument();
+    // Закрытие возвращает состояние (кнопка снова доступна, диалога нет).
+    await user.click(screen.getByTestId("phone-link-close"));
+    expect(screen.queryByTestId("phone-link-dialog")).not.toBeInTheDocument();
+  });
+
   it("локализуется на EN при английской локали (кнопка настроек)", () => {
     renderWithProviders(
       <AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />,

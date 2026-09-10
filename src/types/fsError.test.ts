@@ -41,6 +41,9 @@ describe("isFsErrorCode", () => {
       "archiveSourceMissing",
       "archiveUnsafeEntry",
       "searchInvalidPattern",
+      "phoneLinkAlreadyRunning",
+      "phoneLinkNoNetwork",
+      "phoneLinkStartFailed",
       "other",
     ]);
   });

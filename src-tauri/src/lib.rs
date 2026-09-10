@@ -34,6 +34,10 @@ pub fn run() {
         builder = builder.manage(state);
     }
 
+    // Канал Phone Link: opt-in-состояние, сервер стартует только командой
+    // `phone_link_start` — никогда автоматически при запуске приложения.
+    builder = builder.manage(commands::phone_link::PhoneLinkState::new());
+
     builder
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
@@ -58,6 +62,7 @@ pub fn run() {
             commands::fs::fs_local_mkdir,
             commands::fs::fs_local_create_file,
             commands::fs::fs_local_write_text,
+            commands::fs::fs_local_write_bytes,
             commands::fs::fs_local_rename,
             commands::fs::fs_local_delete,
             commands::fs::fs_local_trash,
@@ -94,6 +99,12 @@ pub fn run() {
             commands::archive::archive_extract_local,
             commands::archive::archive_create_remote,
             commands::archive::archive_extract_remote,
+            commands::phone_link::phone_link_start,
+            commands::phone_link::phone_link_stop,
+            commands::phone_link::phone_link_status,
+            commands::phone_link::phone_link_set_root,
+            commands::phone_link::phone_link_phone_dir,
+            commands::phone_link::phone_link_fetch_phone_file,
         ])
         .run(tauri::generate_context!())
         .expect("ошибка запуска Tauri-приложения");

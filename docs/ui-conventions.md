@@ -88,6 +88,7 @@
     - архивы: `archiveUnknownFormat` (params: `name`) | `archiveSourceMissing` |
       `archiveUnsafeEntry` (оба — params: `path`);
     - поиск: `searchInvalidPattern`;
+    - Phone Link: `phoneLinkAlreadyRunning` | `phoneLinkNoNetwork` | `phoneLinkStartFailed`;
     - `other` — всё прочее (показывается технический `message`).
   - **Переиспользование, а не дублирование.** Ошибки ввода-вывода любого домена
     (`~/.ssh/config`, файлы архива, обход дерева при поиске) маппятся в коды **ФС** — «Нет
@@ -557,6 +558,35 @@
   `FsError("archiveUnknownFormat", …, { name })` — **тот же код**, что и backend
   (`ArchiveError::UnknownFormat`): одна причина отказа не должна иметь двух формулировок в
   зависимости от того, кто её обнаружил раньше.
+
+### Диалог Phone Link (PhoneLinkDialog)
+
+- **Компонент:** `src/components/PhoneLinkDialog.tsx` (+ `.module.css`)
+- **Назначение:** передача файлов «телефон ↔ ПК» по QR-коду — QR-карточка подключения,
+  выбор целевой папки приёма, список трансферов, старт/стоп канала. Открывается кнопкой
+  «Телефон» в шапке `AppShell`; состоянием открыт/закрыт владеет `AppShell`, рендерит
+  `DualPanelManager` (как `ArchiveDialog`).
+- **Пропсы / варианты:** `initialTarget` (дефолтная цель с учётом персиста — считает
+  вызывающий), `onTargetApplied(root)` (персист цели), `onEntriesChanged(dir)` (reload
+  локальных панелей с совпавшим путём после `uploadDone`), `onClose`, `deps?` (частичное
+  переопределение: `start`/`stop`/`status`/`setRoot`/`listDir`/`copyUrl`/`listenEvents`).
+- **Правила:**
+  - Сервер opt-in — стартует только кнопкой «Запустить», никогда автоматически; при закрытии
+    диалога продолжает работать до idle-автостопа (15 мин) или ручного стопа.
+  - Смена цели на лету («Применить») не меняет QR/токен; цель по умолчанию — активная
+    локальная панель (remote-активная → вторая локальная → home), последний выбор
+    персистится (`duoleaf.phoneLink.target`).
+  - QR — inline-SVG от backend (крейт `qrcode`, тёмный на белом всегда — сканируемость не
+    зависит от темы ПК); при нескольких LAN-кандидатах — селектор адреса, QR у каждого свой.
+  - События трансферов приходят в `phoneLink://event` (discriminated union по `kind`,
+    валидация type guard-ом на границе — `types/phoneLink.ts`): список трансферов
+    агрегируется по id, `uploadDone`/`uploadFailed`/`downloadDone`/`stopped`/`targetMissing`
+    дополнительно отражаются тостами (успех — success, ожидаемые сбои — warning).
+  - Обязательные предупреждения: HTTP без шифрования (только доверенная LAN) и подсказка
+    про файрвол/доступ к локальной сети (Windows/macOS).
+  - Ошибка хранится как `FsError`, переводится `fsErrorText` при рендере; ошибки канала —
+    коды `phoneLink*`.
+  - Escape/оверлей закрывают диалог (не останавливая сервер).
 
 ### Диалог настроек (SettingsDialog)
 

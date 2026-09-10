@@ -332,6 +332,39 @@ pub fn write_text(path: &Path, contents: &str) -> Result<(), LocalFsError> {
     Ok(())
 }
 
+/// Атомарно пишет бинарные байты в файл (используется приёмником копий из
+/// телефона: fetch через Tauri-IPC отдаёт `Vec<u8>`).
+///
+/// # Errors
+/// [`LocalFsError::Io`] при сбое записи/переименования или если у пути нет
+/// родительской директории.
+pub fn write_bytes(path: &Path, contents: &[u8]) -> Result<(), LocalFsError> {
+    let parent = path.parent().ok_or_else(|| {
+        LocalFsError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "у пути нет родительской директории",
+        ))
+    })?;
+
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(LocalFsError::NonUtf8Name)?;
+
+    let tmp = parent.join(format!(".{file_name}.duoleaf-tmp-{}", std::process::id()));
+    let write_result = fs::write(&tmp, contents);
+    if let Err(e) = write_result {
+        fs::remove_file(&tmp).ok();
+        return Err(LocalFsError::Io(e));
+    }
+
+    if let Err(e) = fs::rename(&tmp, path) {
+        fs::remove_file(&tmp).ok();
+        return Err(LocalFsError::Io(e));
+    }
+    Ok(())
+}
+
 /// Переименовывает/перемещает запись.
 ///
 /// # Errors

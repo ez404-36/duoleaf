@@ -304,6 +304,39 @@ export const ru = {
   "archive.create": "Создать",
   "archive.extract": "Распаковать",
 
+  // Phone Link (передача «телефон ↔ ПК» по QR)
+  "phoneLink.open": "Телефон",
+  "phoneLink.title": "Передача файлов на телефон",
+  "phoneLink.status.running": "Канал запущен ({host})",
+  "phoneLink.status.stopped": "Канал остановлен",
+  "phoneLink.idle": "нет активности: {secs} с",
+  "phoneLink.qrHint": "Отсканируйте QR-код камерой телефона",
+  "phoneLink.endpoint": "Адрес",
+  "phoneLink.copyUrl": "Копировать ссылку",
+  "phoneLink.copied": "Ссылка скопирована",
+  "phoneLink.target": "Папка на ПК",
+  "phoneLink.applyTarget": "Применить",
+  "phoneLink.start": "Запустить",
+  "phoneLink.stop": "Остановить",
+  "phoneLink.securityWarning":
+    "Передача идёт по HTTP без шифрования — используйте только в доверенной домашней сети.",
+  "phoneLink.firewallHint":
+    "Телефон не подключается? Разрешите Duoleaf в файрволе (Windows) и в доступе к локальной сети (macOS).",
+  "phoneLink.targetMissing": "Целевая папка недоступна — выберите другую",
+  "phoneLink.transfers": "Передачи",
+  "phoneLink.transfers.empty": "Нет передач",
+  "phoneLink.upload": "Приём",
+  "phoneLink.download": "Отдача",
+  "phoneLink.transfer.done": "готово",
+  "phoneLink.transfer.failed": "ошибка",
+  "phoneLink.uploadDoneToast": "Получен файл «{name}»",
+  "phoneLink.uploadFailedToast": "Ошибка приёма «{name}»: {message}",
+  "phoneLink.downloadDoneToast": "Файл «{name}» отдан телефону",
+  "phoneLink.stopped.idle": "Канал остановлен автоматически (нет активности)",
+  "phoneLink.stopped.manual": "Канал остановлен",
+  "phoneLink.fingerprint": "Отпечаток сертификата: {fp} — на телефоне при первом заходе подтвердите доверие",
+  "phoneLink.phoneShared": "Телефон расшарил папку: {root} — откройте её через селектор «Телефон» в панели",
+
   // Свойства / права
   "props.title": "Свойства",
   "props.mode": "Права (mode)",
@@ -325,6 +358,7 @@ export const ru = {
   "hostSelector.label": "Источник панели",
   "hostSelector.open": "Выбрать источник панели",
   "hostSelector.local": "Локальная ФС",
+  "hostSelector.phone": "Телефон (расшаренная папка)",
   "hostSelector.empty": "SSH-хостов нет — добавьте запись в ~/.ssh/config.",
   "hostSelector.connecting": "Подключение к {alias}…",
   "hostSelector.connectError": "Не удалось подключиться к {alias}: {message}",
@@ -378,6 +412,11 @@ export const ru = {
 
   // Ошибки поиска
   "fsError.searchInvalidPattern": "Неверный шаблон поиска",
+
+  // Ошибки Phone Link
+  "fsError.phoneLinkAlreadyRunning": "Канал связи с телефоном уже запущен",
+  "fsError.phoneLinkNoNetwork": "Не найден сетевой адрес для QR-кода",
+  "fsError.phoneLinkStartFailed": "Не удалось запустить канал связи с телефоном",
 
   // Toast
   "toast.dismiss": "Закрыть уведомление",
@@ -648,6 +687,39 @@ export const en: Record<MessageKey, string> = {
   "archive.create": "Create",
   "archive.extract": "Extract",
 
+  // Phone Link (phone ↔ PC transfer via QR)
+  "phoneLink.open": "Phone",
+  "phoneLink.title": "Phone file transfer",
+  "phoneLink.status.running": "Channel is running ({host})",
+  "phoneLink.status.stopped": "Channel is stopped",
+  "phoneLink.idle": "idle: {secs}s",
+  "phoneLink.qrHint": "Scan the QR code with your phone camera",
+  "phoneLink.endpoint": "Address",
+  "phoneLink.copyUrl": "Copy link",
+  "phoneLink.copied": "Link copied",
+  "phoneLink.target": "Folder on this PC",
+  "phoneLink.applyTarget": "Apply",
+  "phoneLink.start": "Start",
+  "phoneLink.stop": "Stop",
+  "phoneLink.securityWarning":
+    "Transfer uses unencrypted HTTP — use it in a trusted home network only.",
+  "phoneLink.firewallHint":
+    "Phone can't connect? Allow Duoleaf in the firewall (Windows) and local network access (macOS).",
+  "phoneLink.targetMissing": "Target folder is unavailable — choose another one",
+  "phoneLink.transfers": "Transfers",
+  "phoneLink.transfers.empty": "No transfers",
+  "phoneLink.upload": "Receive",
+  "phoneLink.download": "Send",
+  "phoneLink.transfer.done": "done",
+  "phoneLink.transfer.failed": "failed",
+  "phoneLink.uploadDoneToast": "Received file “{name}”",
+  "phoneLink.uploadFailedToast": "Failed to receive “{name}”: {message}",
+  "phoneLink.downloadDoneToast": "File “{name}” sent to phone",
+  "phoneLink.stopped.idle": "Channel stopped automatically (no activity)",
+  "phoneLink.stopped.manual": "Channel stopped",
+  "phoneLink.fingerprint": "Certificate fingerprint: {fp} — confirm trust on the phone at first visit",
+  "phoneLink.phoneShared": "Phone shared folder: {root} — open it via the “Phone” selector in the panel",
+
   "props.title": "Properties",
   "props.mode": "Permissions (mode)",
   "props.owner": "Owner",
@@ -666,6 +738,7 @@ export const en: Record<MessageKey, string> = {
   "hostSelector.label": "Panel source",
   "hostSelector.open": "Choose panel source",
   "hostSelector.local": "Local FS",
+  "hostSelector.phone": "Phone (shared folder)",
   "hostSelector.empty": "No SSH hosts — add an entry to ~/.ssh/config.",
   "hostSelector.connecting": "Connecting to {alias}…",
   "hostSelector.connectError": "Failed to connect to {alias}: {message}",
@@ -708,6 +781,11 @@ export const en: Record<MessageKey, string> = {
     "The archive contains an unsafe path “{path}” — extraction cancelled",
 
   "fsError.searchInvalidPattern": "Invalid search pattern",
+
+  // Phone Link errors
+  "fsError.phoneLinkAlreadyRunning": "The phone link channel is already running",
+  "fsError.phoneLinkNoNetwork": "No network address found for the QR code",
+  "fsError.phoneLinkStartFailed": "Failed to start the phone link channel",
 
   "toast.dismiss": "Dismiss notification",
 };

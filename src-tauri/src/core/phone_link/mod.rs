@@ -8,10 +8,15 @@
 //! - [`net`] — кандидаты LAN-адресов, hostname;
 //! - `server` — axum-роутер и хендлеры (Шаг 2);
 //! - `webui` — встроенная страница телефона (Шаг 3);
-//! - фасад `PhoneLinkService` — жизненный цикл сервера (Шаг 4).
+//! - [`service`] — фасад `PhoneLinkService`: жизненный цикл сервера, QR,
+//!   idle-автостоп (Шаг 4).
 
 pub mod net;
 pub mod sandbox;
 pub mod server;
+pub mod service;
+pub mod tls;
 pub mod token;
 pub mod webui;
+
+pub use service::{PhoneLinkEndpoint, PhoneLinkService, PhoneLinkStartError, PhoneLinkStatus};

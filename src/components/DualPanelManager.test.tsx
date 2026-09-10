@@ -3696,3 +3696,146 @@ describe("DualPanelManager — сохранение вкладок после п
     expect(localStorage.getItem("duoleaf.session.left")).toBeNull();
   });
 });
+
+describe("DualPanelManager — Phone Link", () => {
+  const runningStatus = {
+    running: true,
+    port: 53123,
+    host: "pc",
+    root: "/home",
+    idleSecs: 0,
+    endpoints: [],
+  };
+
+  it("phoneLinkOpen рендерит диалог с целью активной локальной панели", async () => {
+    const deps = makeDeps();
+    render(
+      <DualPanelManager
+        deps={deps}
+        initialPath="/home"
+        phoneLinkOpen
+        onPhoneLinkClose={vi.fn()}
+      />,
+    );
+    await screen.findAllByTestId("panel-row-a.txt");
+    expect(await screen.findByTestId("phone-link-dialog")).toBeInTheDocument();
+    // Дефолтная цель — путь активной панели (persists нет, панель local).
+    expect(screen.getByTestId("phone-link-target")).toHaveValue("/home");
+  });
+
+  it("uploadDone в папке панели перезагружает локальную панель", async () => {
+    const deps = makeDeps();
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "phone_link_status"
+          ? runningStatus
+          : cmd === "ssh_list_hosts" || cmd === "bookmarks_list" || cmd === "history_list"
+            ? []
+            : undefined,
+      ),
+    );
+    let handler: ((e: { payload: unknown }) => void) | undefined;
+    vi.mocked(listen).mockImplementation(
+      ((event: string, h: (e: { payload: unknown }) => void) => {
+        if (event === "phoneLink://event") {
+          handler = h;
+        }
+        return Promise.resolve(() => {});
+      }) as unknown as typeof listen,
+    );
+    render(
+      <DualPanelManager
+        deps={deps}
+        initialPath="/home"
+        phoneLinkOpen
+        onPhoneLinkClose={vi.fn()}
+      />,
+    );
+    // Статус применён: канал running с корнем /home.
+    expect(await screen.findByText(/Канал запущен/)).toBeInTheDocument();
+    const before = (deps.loadDir as ReturnType<typeof vi.fn>).mock.calls.length;
+    handler?.({
+      payload: { kind: "uploadDone", id: "x1", name: "f.bin", finalName: "f.bin", bytes: 1 },
+    });
+    await waitFor(() => {
+      const after = (deps.loadDir as ReturnType<typeof vi.fn>).mock.calls.length;
+      expect(after).toBeGreaterThan(before);
+    });
+  });
+
+  it("цель применяется в другом пути — панель не перезагружается", async () => {
+    const deps = makeDeps();
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "phone_link_status"
+          ? { ...runningStatus, root: "/tmp/other" }
+          : cmd === "ssh_list_hosts" || cmd === "bookmarks_list" || cmd === "history_list"
+            ? []
+            : undefined,
+      ),
+    );
+    let handler: ((e: { payload: unknown }) => void) | undefined;
+    vi.mocked(listen).mockImplementation(
+      ((event: string, h: (e: { payload: unknown }) => void) => {
+        if (event === "phoneLink://event") {
+          handler = h;
+        }
+        return Promise.resolve(() => {});
+      }) as unknown as typeof listen,
+    );
+    render(
+      <DualPanelManager
+        deps={deps}
+        initialPath="/home"
+        phoneLinkOpen
+        onPhoneLinkClose={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText(/Канал запущен/)).toBeInTheDocument();
+    const before = (deps.loadDir as ReturnType<typeof vi.fn>).mock.calls.length;
+    handler?.({
+      payload: { kind: "uploadDone", id: "x2", name: "f.bin", finalName: "f.bin", bytes: 1 },
+    });
+    // Панель показывает /home, приём шёл в /tmp/other — reload не нужен.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const after = (deps.loadDir as ReturnType<typeof vi.fn>).mock.calls.length;
+    expect(after).toBe(before);
+  });
+
+  it("применённая цель персистится в localStorage", async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "phone_link_status"
+          ? runningStatus
+          : cmd === "phone_link_set_root"
+            ? { ...runningStatus, root: "/tmp/new" }
+            : cmd === "ssh_list_hosts" || cmd === "bookmarks_list" || cmd === "history_list"
+              ? []
+              : undefined,
+      ),
+    );
+    render(
+      <DualPanelManager
+        deps={deps}
+        initialPath="/home"
+        phoneLinkOpen
+        onPhoneLinkClose={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText(/Канал запущен/)).toBeInTheDocument();
+    // Смена цели кнопкой «Применить» — пользовательский выбор, он персистится.
+    const input = await screen.findByTestId("phone-link-target");
+    await user.clear(input);
+    await user.type(input, "/tmp/new");
+    await user.click(screen.getByTestId("phone-link-apply"));
+    await waitFor(() => {
+      expect(localStorage.getItem("duoleaf.phoneLink.target")).toBe("/tmp/new");
+    });
+  });
+});

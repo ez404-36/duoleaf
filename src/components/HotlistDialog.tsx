@@ -214,7 +214,12 @@ export function HotlistDialog({
       { value: HOST_FILTER_ALL_VALUE, label: t("hotlist.filter.hostAll") },
       ...hostOptions.map((source) => ({
         value: encodeHostFilter(source),
-        label: source.kind === "local" ? t("hostSelector.local") : source.alias,
+        label:
+          source.kind === "local"
+            ? t("hostSelector.local")
+            : source.kind === "phone"
+              ? t("hostSelector.phone")
+              : source.alias,
       })),
     ],
     [hostOptions, t],

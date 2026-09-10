@@ -51,6 +51,7 @@ const KEYMAP_KEY = "duoleaf.keymap";
 const SHOW_FBAR_KEY = "duoleaf.showFunctionKeyBar";
 const FBAR_ACTIONS_KEY = "duoleaf.functionKeyBarActions";
 const RESTORE_TABS_KEY = "duoleaf.restoreTabsOnStartup";
+const PHONE_LINK_TARGET_KEY = "duoleaf.phoneLink.target";
 
 const THEME_VALUES: readonly ThemePreference[] = ["light", "dark"];
 
@@ -235,6 +236,30 @@ export function saveRestoreTabsOnStartup(
   restoreTabsOnStartup: boolean,
 ): void {
   safeSet(storage, RESTORE_TABS_KEY, String(restoreTabsOnStartup));
+}
+
+/**
+ * Последняя применённая цель приёма Phone Link (диалог «Телефон»). Пустая
+ * строка и прочие не-пути игнорируются при чтении — цель обязана быть
+ * абсолютным путём (песочница канала — только локальная директория).
+ * Деградация без `localStorage` — как у остальных настроек.
+ */
+
+/** Читает последнюю цель Phone Link (`null` — не задана/некорректна). */
+export function loadPhoneLinkTarget(storage: Storage | undefined): string | null {
+  if (storage === undefined) {
+    return null;
+  }
+  const raw = safeGet(storage, PHONE_LINK_TARGET_KEY);
+  if (raw === null || raw.length === 0 || !raw.startsWith("/")) {
+    return null;
+  }
+  return raw;
+}
+
+/** Сохраняет цель Phone Link (тихо игнорирует сбой записи). */
+export function savePhoneLinkTarget(storage: Storage | undefined, target: string): void {
+  safeSet(storage, PHONE_LINK_TARGET_KEY, target);
 }
 
 function safeGet(storage: Storage, key: string): string | null {

@@ -9,8 +9,95 @@ import type { PanelSource } from "@/types/panel";
 import type { DualPanelDeps } from "./DualPanelManager";
 import * as fs from "@/services/fs";
 import * as sshInventory from "@/services/sshInventory";
+import { fetchPhoneDir, fetchPhoneFile } from "@/services/phoneLink";
+import type { PhoneDirSnapshot } from "@/types/phoneLink";
 import { copyTextToClipboard } from "@/services/clipboard";
 import { joinPath } from "@/lib/fsPath";
+
+/** Отказ для мутаций phone-источника (read-only: браузер телефона не даёт записи). */
+function phoneReadOnly(): Error {
+  return new Error("Папка телефона доступна только для чтения");
+}
+
+/** Снимок папки телефона или `null` (телефон ещё не расшарил). */
+async function phoneSnapshot(): Promise<PhoneDirSnapshot | null> {
+  try {
+    return await fetchPhoneDir();
+  } catch {
+    return null;
+  }
+}
+
+/** Листинг из снимка телефона → FileEntry[] (`mtime` — время снимка). */
+function phoneListing(snapshot: PhoneDirSnapshot, rel: string): FileEntry[] {
+  const entries = snapshot.dirs[rel];
+  if (entries === undefined) {
+    return [];
+  }
+  return entries.map((e) => ({
+    name: e.name,
+    kind: e.kind === "dir" ? ("directory" as const) : ("file" as const),
+    size: e.kind === "dir" ? null : e.size,
+    uid: null,
+    gid: null,
+    permissions: null,
+    atime: null,
+    mtime: snapshot.ts,
+    birthtime: null,
+  }));
+}
+
+/**
+ * Копирует файлы из расшаренной папки телефона на локальную ФС:
+ * `fetchPhoneFile` → `fs.writeBytes`. Директории обходятся по снимку
+ * (файлы на всех уровнях поддерева). Move на телефоне невозможен —
+ * всегда копия.
+ */
+async function copyFromPhone(
+  fromDir: string,
+  to: PanelSource,
+  toDir: string,
+  entries: readonly FileEntry[],
+): Promise<void> {
+  if (to.kind !== "local") {
+    throw new Error("Копировать файлы с телефона можно только на локальную ФС");
+  }
+  const snapshot = await phoneSnapshot();
+  if (snapshot === null) {
+    throw new Error("Телефон не расшарил папку (или канал остановлен)");
+  }
+  for (const entry of entries) {
+    const rel = joinPath(fromDir, entry.name);
+    if (entry.kind === "directory") {
+      // Поддерево из снимка: все файлы под `rel/`.
+      const prefix = `${rel}/`;
+      const localDir = joinPath(toDir, entry.name);
+      await fs.makeDir({ kind: "local" }, localDir);
+      for (const dirKey of Object.keys(snapshot.dirs)) {
+        if (dirKey === rel || dirKey.startsWith(prefix)) {
+          // Воссоздаём структуру папок.
+          const subRel = dirKey === rel ? "" : dirKey.slice(prefix.length);
+          if (subRel !== "") {
+            await fs.makeDir({ kind: "local" }, joinPath(localDir, subRel));
+          }
+          for (const child of snapshot.dirs[dirKey] ?? []) {
+            if (child.kind !== "file") {
+              continue;
+            }
+            const childRel = dirKey === rel ? child.name : `${dirKey}/${child.name}`;
+            const bytes = await fetchPhoneFile(childRel);
+            const localPath =
+              subRel === "" ? joinPath(localDir, child.name) : joinPath(localDir, `${subRel}/${child.name}`);
+            await fs.writeBytes(localPath, bytes);
+          }
+        }
+      }
+    } else {
+      const bytes = await fetchPhoneFile(rel);
+      await fs.writeBytes(joinPath(toDir, entry.name), bytes);
+    }
+  }
+}
 
 /**
  * Копирует/перемещает записи между источниками через backend-команду
@@ -26,6 +113,13 @@ async function copyEntries(
   entries: readonly FileEntry[],
   move: boolean,
 ): Promise<void> {
+  if (from.kind === "phone") {
+    await copyFromPhone(fromDir, to, toDir, entries);
+    return;
+  }
+  if (to.kind === "phone") {
+    throw phoneReadOnly();
+  }
   for (const entry of entries) {
     const srcPath = joinPath(fromDir, entry.name);
     const dstPath = joinPath(toDir, entry.name);
@@ -50,7 +144,14 @@ async function copyEntries(
 /** Строит дефолтные зависимости на основе fs-сервиса. */
 export function makeDefaultPanelDeps(): DualPanelDeps {
   return {
-    loadDir: (source, path) => fs.listDir(source, path),
+    loadDir: (source, path) => {
+      if (source.kind === "phone") {
+        return phoneSnapshot().then((snapshot) =>
+          snapshot === null ? [] : phoneListing(snapshot, path.replace(/^\/+|\/+$/g, "")),
+        );
+      }
+      return fs.listDir(source, path);
+    },
     viewFile: (source, path) => {
       if (source.kind === "local") {
         return fs.viewLocalFile(path);

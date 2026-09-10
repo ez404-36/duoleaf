@@ -50,6 +50,9 @@ const CODE_KEYS: Readonly<Record<Exclude<FsErrorCode, "other">, MessageKey>> = {
   archiveSourceMissing: "fsError.archiveSourceMissing",
   archiveUnsafeEntry: "fsError.archiveUnsafeEntry",
   searchInvalidPattern: "fsError.searchInvalidPattern",
+  phoneLinkAlreadyRunning: "fsError.phoneLinkAlreadyRunning",
+  phoneLinkNoNetwork: "fsError.phoneLinkNoNetwork",
+  phoneLinkStartFailed: "fsError.phoneLinkStartFailed",
 };
 
 /**

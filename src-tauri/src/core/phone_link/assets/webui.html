@@ -119,7 +119,16 @@
         <button id="pickCamera" class="ghost" type="button"></button>
       </div>
     </div>
+    <div class="hint" id="t-upTarget"></div>
     <div class="xfer" id="xfer"></div>
+  </section>
+
+  <section>
+    <h2 id="t-shareTitle">Папка телефона на компьютере</h2>
+    <div class="btnrow">
+      <button id="pickDir" class="ghost" type="button"></button>
+    </div>
+    <div class="hint" id="t-shareState"></div>
   </section>
 
   <section>
@@ -159,14 +168,30 @@
       files: "Файлы компьютера", pick: "Выбрать файлы", camera: "Камера",
       empty: "Папка пуста", dlOne: "Скачать выбранное", dlZip: "Скачать ZIP",
       root: "Компьютер", hint: "Общая папка задаётся на компьютере в диалоге Phone Link.",
-      connected: "связь ок", offline: "нет связи", dir: "папка"
+      upTarget: function (rel) { return "→ " + (rel === "" ? "корень песочницы" : rel); },
+      connected: "связь ок", offline: "нет связи", dir: "папка",
+      shareTitle: "Папка телефона на компьютере", share: "Поделиться папкой",
+      shareOk: function (n) { return "Расшарено: " + n; },
+      shareNone: "Папка не выбрана. Файлы появятся на компьютере после выбора.",
+      shareUnsupported: "Браузер не поддерживает выбор папки (нужен Chrome/Edge/Safari в HTTPS).",
+      shareDenied: "Доступ к папке не выдан.",
+      shareReadErr: "Ошибка чтения папки: ",
+      netErr: "ошибка сети"
     },
     en: {
       upTitle: "Send to computer", upHint: "Drop files here or pick manually",
       files: "Computer files", pick: "Pick files", camera: "Camera",
       empty: "Folder is empty", dlOne: "Download selected", dlZip: "Download ZIP",
       root: "Computer", hint: "The shared folder is set on the computer in the Phone Link dialog.",
-      connected: "online", offline: "offline", dir: "folder"
+      upTarget: function (rel) { return "→ " + (rel === "" ? "sandbox root" : rel); },
+      connected: "online", offline: "offline", dir: "folder",
+      shareTitle: "Phone folder on computer", share: "Share folder",
+      shareOk: function (n) { return "Shared: " + n; },
+      shareNone: "No folder picked. Files appear on the computer after you pick one.",
+      shareUnsupported: "Browser does not support folder picking (Chrome/Edge/Safari over HTTPS required).",
+      shareDenied: "Folder access denied.",
+      shareReadErr: "Folder read error: ",
+      netErr: "network error"
     }
   }[L];
   document.getElementById("t-upTitle").textContent = T.upTitle;
@@ -207,6 +232,8 @@
   }).catch(function () { setStatus(false, T.offline); });
 
   // ── upload ───────────────────────────────────────────────────────────────
+  // Текущая директория передаётся в `?path=<cwd>` — иначе сервер (upload)
+  // пишет всегда в корень песочницы, и выбор папки в браузере игнорируется.
   var xfer = document.getElementById("xfer");
   function uploadFile(file) {
     return new Promise(function (resolve) {
@@ -224,7 +251,11 @@
       xfer.appendChild(row);
 
       var xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/upload?name=" + encodeURIComponent(file.name));
+      xhr.open(
+        "POST",
+        "/api/upload?name=" + encodeURIComponent(file.name) +
+          "&path=" + encodeURIComponent(cwd)
+      );
       xhr.setRequestHeader("Authorization", "Bearer " + TOKEN);
       xhr.upload.onprogress = function (e) {
         if (e.lengthComputable) { bar.value = e.loaded; }
@@ -273,6 +304,113 @@
     if (e.dataTransfer && e.dataTransfer.files.length) { uploadAll(e.dataTransfer.files); }
   });
 
+  // ── расшаренная папка телефона (File System Access API) ─────────────────
+  // Требует secure context (HTTPS): поэтому канал работает по TLS.
+  // Телефон сам читает выбранную папку и шлёт листинг на ПК
+  // (`POST /api/phone/list`); по запросу ПК (`phoneFileRequested`)
+  // отдаёт файл через `POST /api/phone/stream/{id}`.
+  var sharedDirHandle = null;
+  var pickDirBtn = document.getElementById("pickDir");
+  var shareState = document.getElementById("shareState");
+  pickDirBtn.textContent = T.share;
+  shareState.textContent = T.shareNone;
+
+  function fsaSupported() {
+    return typeof window.showDirectoryPicker === "function";
+  }
+  if (!fsaSupported()) {
+    shareState.textContent = T.shareUnsupported;
+    pickDirBtn.disabled = true;
+  }
+
+  // Читает дерево handle рекурсивно (глубина ≤4, всего ≤2000 записей)
+  // и шлёт снимок на ПК одним POST. Использует async/await: FSA доступен
+  // только в современных браузерах, где синтаксис гарантированно есть.
+  var WALK_MAX_DEPTH = 4;
+  var WALK_MAX_ENTRIES = 2000;
+
+  async function walkDir(dirHandle, rel, depth, state) {
+    if (depth > WALK_MAX_DEPTH || state.count >= WALK_MAX_ENTRIES) { return; }
+    var entries = [];
+    for await (const entry of dirHandle.values()) {
+      if (state.count >= WALK_MAX_ENTRIES) { break; }
+      if (entry.kind === "directory") {
+        entries.push({ name: entry.name, kind: "dir", size: 0 });
+        state.count++;
+        var childRel = rel === "" ? entry.name : rel + "/" + entry.name;
+        await walkDir(entry, childRel, depth + 1, state);
+      } else {
+        try {
+          var f = await entry.getFile();
+          entries.push({ name: entry.name, kind: "file", size: f.size });
+        } catch (e) {
+          entries.push({ name: entry.name, kind: "file", size: 0 });
+        }
+        state.count++;
+      }
+    }
+    state.dirs[rel] = entries;
+  }
+
+  function shareFolder(handle) {
+    var state = { dirs: {}, count: 0 };
+    return walkDir(handle, "", 1, state).then(function () {
+      return api("/api/phone/list", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ root: handle.name, dirs: state.dirs })
+      });
+    });
+  }
+
+  pickDirBtn.addEventListener("click", function () {
+    if (!fsaSupported()) { return; }
+    window.showDirectoryPicker({ mode: "read" }).then(function (handle) {
+      sharedDirHandle = handle;
+      shareState.textContent = T.shareOk(handle.name);
+      return shareFolder(handle);
+    }).catch(function (e) {
+      if (e && e.name === "AbortError") { return; } // пользователь отменил
+      shareState.textContent = (e && e.name === "NotAllowedError")
+        ? T.shareDenied
+        : T.shareReadErr + String(e);
+    });
+  });
+
+  // ПК запросил файл: читаем из handle и отдаём стримом.
+  function fetchFromHandle(rel) {
+    var segments = rel.split("/").filter(Boolean);
+    var fileName = segments.pop();
+    var dirPromise = Promise.resolve(sharedDirHandle);
+    segments.forEach(function (seg) {
+      dirPromise = dirPromise.then(function (d) { return d.getDirectoryHandle(seg); });
+    });
+    return dirPromise
+      .then(function (d) { return d.getFileHandle(fileName); })
+      .then(function (fh) { return fh.getFile(); })
+      .then(function (file) { return file.arrayBuffer(); });
+  }
+
+  // События с ПК приходят только по long-poll/SSE — их в webui нет, поэтому
+  // телефон опрашивает «ящик запросов» периодическим GET: простое решение
+  // без SSE, совместимое с HTTP/1.1 + graceful shutdown. Если запрос есть —
+  // отдаём файл.
+  setInterval(function () {
+    if (!sharedDirHandle) { return; }
+    api("/api/phone/poll").then(function (r) { return r.json(); }).then(function (job) {
+      if (!job || !job.requestId) { return; }
+      return fetchFromHandle(job.path).then(function (buf) {
+        return api("/api/phone/stream/" + encodeURIComponent(job.requestId), {
+          method: "POST",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: buf
+        });
+      }).catch(function (e) {
+        shareState.textContent = T.shareReadErr + String(e);
+      });
+    }).catch(function () { /* сеть пропала — попробуем в следующий тик */ });
+  }, 1000);
+
   // ── браузер общей папки ──────────────────────────────────────────────────
   var cwd = "";
   var selected = {};
@@ -317,6 +455,7 @@
         renderCrumbs();
         refreshButtons();
         filesEl.innerHTML = "";
+        document.getElementById("t-upTarget").textContent = T.upTarget(cwd);
         document.getElementById("t-empty").style.display =
           entries.length ? "none" : "block";
         entries.forEach(function (e) {
@@ -358,32 +497,109 @@
       });
   }
 
+  // ── скачивание с ПК на телефон (XHR + progress) ─────────────────────────
+  // Используем XHR вместо `fetch`/`location.href`:
+  // 1) `onprogress` даёт живой прогресс-бар в той же `.xfer`-полосе, что
+  //    и upload — единый визуальный язык трансфера;
+  // 2) `responseType=blob` позволяет одним блоком получить файл, скачать
+  //    его через `URL.createObjectURL` + `<a download>` (мобильные браузеры
+  //    без этого сохраняют с «случайным» именем).
+  // Регресс-тест в `src/phoneLinkWebui.test.ts` ловит замену обратно на
+  // fetch/blob / location.href.
+  function downloadViaXhr(label, method, url, body, filename) {
+    return new Promise(function (resolve) {
+      var row = document.createElement("div");
+      row.className = "row";
+      var nm = document.createElement("div");
+      nm.className = "nm";
+      var nameEl = document.createElement("span");
+      nameEl.textContent = label;
+      var sizeEl = document.createElement("span");
+      sizeEl.textContent = "…";
+      nm.appendChild(nameEl); nm.appendChild(sizeEl);
+      var bar = document.createElement("progress");
+      bar.max = 1; bar.value = 0;
+      row.appendChild(nm); row.appendChild(bar);
+      xfer.appendChild(row);
+
+      var xhr = new XMLHttpRequest();
+      xhr.open(method, url);
+      xhr.setRequestHeader("Authorization", "Bearer " + TOKEN);
+      if (method === "POST") {
+        xhr.setRequestHeader("Content-Type", "application/json");
+      }
+      // Важно: blob до окончания — иначе onprogress не дойдёт до total.
+      xhr.responseType = "blob";
+      xhr.upload.onprogress = function () { /* POST: пусто для скачивания */ };
+      xhr.onprogress = function (e) {
+        if (e.lengthComputable) {
+          bar.max = e.total;
+          bar.value = e.loaded;
+          sizeEl.textContent = fmtSize(e.loaded) + " / " + fmtSize(e.total);
+        }
+      };
+      xhr.onload = function () {
+        if (xhr.status === 200) {
+          var blob = xhr.response;
+          // На мобильном Safari иногда отдаёт общий `Content-Length`,
+          // даже когда `lengthComputable` не выставлялся — заполним fallback.
+          if (bar.max === 1 && blob && blob.size > 0) {
+            bar.max = blob.size;
+            bar.value = blob.size;
+            sizeEl.textContent = fmtSize(blob.size);
+          } else {
+            bar.value = bar.max;
+          }
+          row.className = "row done";
+          var a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = filename;
+          a.style.display = "none";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+        } else {
+          row.className = "row fail";
+          sizeEl.textContent = "HTTP " + xhr.status;
+        }
+        resolve();
+      };
+      xhr.onerror = function () {
+        row.className = "row fail";
+        sizeEl.textContent = T.dir === "folder" ? "network error" : "ошибка сети";
+        resolve();
+      };
+      if (method === "POST") {
+        xhr.send(JSON.stringify(body || {}));
+      } else {
+        xhr.send();
+      }
+    });
+  }
+
   dlBtn.addEventListener("click", function () {
     var paths = Object.keys(selected);
     if (paths.length !== 1) { return; }
-    location.href = "/api/download?path=" + encodeURIComponent(paths[0]) + "&tk=" + TOKEN;
+    var path = paths[0];
+    var name = path.split("/").pop() || path;
+    var url = "/api/download?path=" + encodeURIComponent(path)
+      + "&tk=" + encodeURIComponent(TOKEN);
+    dlBtn.disabled = true;
+    downloadViaXhr(name, "GET", url, null, name)
+      .then(function () { refreshButtons(); });
   });
 
   zipBtn.addEventListener("click", function () {
     var paths = Object.keys(selected);
     if (!paths.length) { return; }
+    var label = paths.length === 1
+      ? (paths[0].split("/").pop() + ".zip")
+      : (paths.length + " files.zip");
+    var url = "/api/zip?tk=" + encodeURIComponent(TOKEN);
     zipBtn.disabled = true;
-    api("/api/zip", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ paths: paths })
-    }).then(function (r) { return r.blob(); }).then(function (blob) {
-      var a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "duoleaf-files.zip";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
-    }).catch(function (e) {
-      document.getElementById("err").textContent = String(e);
-      document.getElementById("err").style.display = "block";
-    }).then(function () { refreshButtons(); });
+    downloadViaXhr(label, "POST", url, { paths: paths }, "duoleaf-files.zip")
+      .then(function () { refreshButtons(); });
   });
 
   loadDir("");

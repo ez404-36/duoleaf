@@ -34,16 +34,19 @@ pub fn usable_lan(v: Ipv4Addr) -> bool {
 
 /// Все кандидаты IPv4 для QR: основной первым, далее остальные интерфейсы,
 /// дедуплицировано. Может быть пуст (изолированное окружение без сети).
+///
+/// Возвращает `IpAddr` (не только IPv4) — caller-ы используют `&[IpAddr]` для
+/// SAN-расширений TLS-сертификата и других тип-универсальных API.
 #[must_use]
-pub fn lan_ipv4_candidates() -> Vec<Ipv4Addr> {
-    let mut out: Vec<Ipv4Addr> = Vec::new();
+pub fn lan_ipv4_candidates() -> Vec<IpAddr> {
+    let mut out: Vec<IpAddr> = Vec::new();
     if let Some(primary) = primary_lan_ipv4() {
-        out.push(primary);
+        out.push(IpAddr::V4(primary));
     }
     for (_, addr) in local_ip_address::list_afinet_netifas().unwrap_or_default() {
         if let IpAddr::V4(v4) = addr {
-            if usable_lan(v4) && !out.contains(&v4) {
-                out.push(v4);
+            if usable_lan(v4) && !out.contains(&IpAddr::V4(v4)) {
+                out.push(IpAddr::V4(v4));
             }
         }
     }
@@ -65,9 +68,8 @@ mod tests {
 
     #[test]
     fn primary_lan_ipv4_is_usable_or_none() {
-        match primary_lan_ipv4() {
-            Some(v4) => assert!(usable_lan(v4)),
-            None => {}
+        if let Some(v4) = primary_lan_ipv4() {
+            assert!(usable_lan(v4));
         }
     }
 
@@ -75,9 +77,14 @@ mod tests {
     fn lan_candidates_deduplicated_and_usable() {
         let candidates = lan_ipv4_candidates();
         let mut seen = std::collections::HashSet::new();
-        for v4 in &candidates {
-            assert!(usable_lan(*v4), "негодный кандидат: {v4}");
-            assert!(seen.insert(*v4), "дубликат кандидата: {v4}");
+        for addr in &candidates {
+            // Кандидаты — только IPv4 (loopback/multicast отсеяны).
+            let v4 = match addr {
+                IpAddr::V4(v) => *v,
+                IpAddr::V6(_) => panic!("ожидался IPv4, получен {addr}"),
+            };
+            assert!(usable_lan(v4), "негодный кандидат: {v4}");
+            assert!(seen.insert(v4), "дубликат кандидата: {v4}");
         }
     }
 

@@ -7,12 +7,12 @@ tags:
   - network
   - ui
   - security
-status: draft
+status: done
 priority: medium
 linkedDialogIds: []
 createdBy: dev-user
 createdAt: "2026-09-02T12:00:00.000Z"
-updatedAt: "2026-09-02T12:00:00.000Z"
+updatedAt: "2026-09-02T18:30:00.000Z"
 linkedIdeaIds: []
 linkedReviewIds: []
 ---

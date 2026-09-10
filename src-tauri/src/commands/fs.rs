@@ -156,6 +156,14 @@ pub fn fs_local_write_text(path: String, contents: String) -> Result<(), Command
     local_fs::write_text(&PathBuf::from(path), &contents).map_err(CommandError::from_err)
 }
 
+/// Атомарно записывает бинарные байты в локальный файл (приёмник копий из
+/// телефона: fetch через Tauri-IPC приходит как `Vec<u8>`, см.
+/// `phone_link_fetch_phone_file`).
+#[tauri::command]
+pub fn fs_local_write_bytes(path: String, contents: Vec<u8>) -> Result<(), CommandError> {
+    local_fs::write_bytes(&PathBuf::from(path), &contents).map_err(CommandError::from_err)
+}
+
 /// Переименовывает локальную запись.
 #[tauri::command]
 pub fn fs_local_rename(from: String, to: String) -> Result<(), CommandError> {

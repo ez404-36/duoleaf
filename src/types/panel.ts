@@ -20,9 +20,29 @@ export type PanelId = "left" | "right";
  */
 export type PanelSource =
   | { readonly kind: "local" }
-  | { readonly kind: "remote"; readonly alias: string; readonly user?: string };
+  | { readonly kind: "remote"; readonly alias: string; readonly user?: string }
+  /** Расшаренная папка телефона через Phone Link (read-only). */
+  | { readonly kind: "phone" };
 
 export const LOCAL_SOURCE: PanelSource = { kind: "local" };
+/** Источник «расшаренная папка телефона» (read-only). */
+export const PHONE_SOURCE: PanelSource = { kind: "phone" };
+
+/** Тип после исключения phone-источника (для сужения в fs-операциях). */
+export type LocalOrRemoteSource = Exclude<PanelSource, { readonly kind: "phone" }>;
+
+/**
+ * Guard для функций, работающих только с local/remote ФС: phone-источник
+ * read-only и обслуживается через Phone Link (`services/phoneLink`).
+ * Использует `asserts`-сигнатуру — после вызова TS сужает тип.
+ */
+export function assertNotPhone(source: PanelSource): asserts source is LocalOrRemoteSource {
+  if (source.kind === "phone") {
+    throw new Error(
+      "Файловые операции над расшаренной папкой телефона не поддерживаются (read-only)",
+    );
+  }
+}
 
 /**
  * Type guard для {@link PanelSource}, приходящего из недоверенного источника
@@ -35,7 +55,7 @@ export function isPanelSource(value: unknown): value is PanelSource {
     return false;
   }
   const v = value as Record<string, unknown>;
-  if (v.kind === "local") {
+  if (v.kind === "local" || v.kind === "phone") {
     return true;
   }
   if (v.kind !== "remote" || typeof v.alias !== "string") {
@@ -69,5 +89,7 @@ export function describeSource(source: PanelSource): string {
       return "Локальная ФС";
     case "remote":
       return source.alias;
+    case "phone":
+      return "Телефон";
   }
 }
