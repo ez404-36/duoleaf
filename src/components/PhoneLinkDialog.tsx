@@ -104,6 +104,9 @@ export function PhoneLinkDialog({
   const [error, setError] = useState<FsError | null>(null);
   const [targetMissing, setTargetMissing] = useState(false);
   const [endpointIndex, setEndpointIndex] = useState(0);
+  /** Открыт ли кастомный дропдаун выбора адреса (канон HostSelector). */
+  const [endpointOpen, setEndpointOpen] = useState(false);
+  const endpointMenuRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
   const [targetFocused, setTargetFocused] = useState(false);
   const [rows, setRows] = useState<readonly TransferRow[]>([]);
@@ -259,6 +262,33 @@ export function PhoneLinkDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  // Закрытие дропдауна адреса: клик вне + Escape. stopPropagation в Escape
+  // не даёт событию дойти до window-обработчика диалога (иначе Escape при
+  // открытом меню закрыл бы весь диалог). Клики по пунктам меню и триггеру
+  // гасятся собственными stopPropagation.
+  useEffect(() => {
+    if (!endpointOpen) {
+      return;
+    }
+    const onDocPointer = (e: PointerEvent): void => {
+      if (endpointMenuRef.current !== null && !endpointMenuRef.current.contains(e.target as Node)) {
+        setEndpointOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setEndpointOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onDocPointer);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDocPointer);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [endpointOpen]);
+
   const running = status?.running ?? false;
 
   const start = useCallback(async (): Promise<void> => {
@@ -373,22 +403,52 @@ export function PhoneLinkDialog({
               dangerouslySetInnerHTML={{ __html: endpoint.qrSvg }}
             />
             {status.endpoints.length > 1 && (
-              <label className={styles.endpointRow}>
+              <div className={styles.endpointRow}>
                 <span className={styles.endpointLabel}>{t("phoneLink.endpoint")}</span>
-                <select
-                  className={styles.endpointSelect}
-                  value={endpointIndex}
-                  aria-label={t("phoneLink.endpoint")}
-                  data-testid="phone-link-endpoint"
-                  onChange={(e) => setEndpointIndex(Number(e.target.value))}
-                >
-                  {status.endpoints.map((ep, i) => (
-                    <option key={ep.ip} value={i}>
-                      {ep.ip}:{ep.port}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                <div className={styles.endpointRoot} ref={endpointMenuRef}>
+                  <button
+                    type="button"
+                    className={styles.endpointTrigger}
+                    aria-label={t("phoneLink.endpoint")}
+                    aria-haspopup="true"
+                    aria-expanded={endpointOpen}
+                    data-testid="phone-link-endpoint"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEndpointOpen((v) => !v);
+                    }}
+                  >
+                    {endpoint.ip}:{endpoint.port}
+                  </button>
+                  {endpointOpen && (
+                    <div
+                      className={styles.endpointMenu}
+                      role="menu"
+                      data-testid="phone-link-endpoint-menu"
+                    >
+                      {status.endpoints.map((ep, i) => (
+                        <button
+                          key={ep.ip}
+                          type="button"
+                          role="menuitem"
+                          className={
+                            styles.endpointItem +
+                            (i === endpointIndex ? ` ${styles.endpointItemActive}` : "")
+                          }
+                          data-testid={`phone-link-endpoint-item-${i}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEndpointIndex(i);
+                            setEndpointOpen(false);
+                          }}
+                        >
+                          {ep.ip}:{ep.port}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
             <div className={styles.urlRow}>
               <code className={styles.url}>{endpoint.url}</code>

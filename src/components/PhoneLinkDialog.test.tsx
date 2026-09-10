@@ -240,10 +240,18 @@ describe("PhoneLinkDialog — карточка QR", () => {
     const user = userEvent.setup();
     const deps = makeDeps({ status: vi.fn(() => Promise.resolve(running)) });
     renderDialog(deps);
-    await screen.findByTestId("phone-link-endpoint");
+    const trigger = await screen.findByTestId("phone-link-endpoint");
+    expect(trigger).toHaveTextContent("192.168.1.42:53123");
     expect(screen.getByText("http://192.168.1.42:53123/#tk=AbCdEf")).toBeInTheDocument();
-    await user.selectOptions(screen.getByTestId("phone-link-endpoint"), "1");
+    // Кастомный дропдаун (канон HostSelector): открыть меню → выбрать пункт.
+    await user.click(trigger);
+    const menu = await screen.findByTestId("phone-link-endpoint-menu");
+    expect(menu).toHaveTextContent("10.0.0.5:53123");
+    await user.click(screen.getByTestId("phone-link-endpoint-item-1"));
     expect(screen.getByText("http://10.0.0.5:53123/#tk=AbCdEf")).toBeInTheDocument();
+    expect(screen.getByTestId("phone-link-endpoint")).toHaveTextContent("10.0.0.5:53123");
+    // Меню закрылось после выбора.
+    expect(screen.queryByTestId("phone-link-endpoint-menu")).not.toBeInTheDocument();
   });
 
   it("кнопка копирования зовет copyUrl с URL выбранного эндпоинта", async () => {
