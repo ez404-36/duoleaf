@@ -482,10 +482,13 @@ export function DualPanelManager({
   // `initialPath` (домашняя директория текущего ОС-пользователя, вычисленная
   // один раз в AppShell); для remote — домашняя директория пользователя на
   // сервере (`deps.remoteHomeDir`), т.к. `initialPath` почти наверняка не
-  // существует на удалённой машине. Без `deps.remoteHomeDir` (DI-тесты) —
-  // фолбэк на `initialPath`, как раньше. Если для стороны задан pending-путь
-  // (переключение вкладки на другой источник — либо, при первом маунте,
-  // восстановленный путь сохранённой сессии), он имеет приоритет над home.
+  // существует на удалённой машине; для phone — корень "/" (листинг телефона
+  // строится из снимка с относительными ключами, "" — корень расшаренной
+  // папки, а `initialPath` — локальный путь, которого на телефоне нет). Без
+  // `deps.remoteHomeDir` (DI-тесты) remote деградирует на `initialPath`, как
+  // раньше. Если для стороны задан pending-путь (переключение вкладки на
+  // другой источник — либо, при первом маунте, восстановленный путь
+  // сохранённой сессии), он имеет приоритет над home.
   const resolveInitialPathFor = useCallback(
     (side: PanelId) =>
       (source: PanelSource): Promise<string> => {
@@ -499,6 +502,9 @@ export function DualPanelManager({
             return Promise.resolve(pending.path);
           }
           pendingPathRef.current[side] = null;
+        }
+        if (source.kind === "phone") {
+          return Promise.resolve("/");
         }
         if (source.kind !== "remote" || deps.remoteHomeDir === undefined) {
           return Promise.resolve(initialPath);

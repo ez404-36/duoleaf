@@ -102,4 +102,15 @@ describe("tabGroupKey", () => {
     const remote = { kind: "remote" as const, alias: "web" };
     expect(tabGroupKey(local, "/home", disks)).not.toBe(tabGroupKey(remote, "/home", disks));
   });
+
+  // Регрессия: phone-источник проваливался в local-ветку, и вкладка телефона
+  // на "/" получала ключ local-диска "/" — смешивалась с local-вкладками
+  // корневого диска в одном списке вкладок.
+  it("phone даёт собственный ключ и не смешивается с local на том же пути", () => {
+    const phone = { kind: "phone" as const };
+    const local = { kind: "local" as const };
+    expect(tabGroupKey(phone, "/", disks)).toBe("phone");
+    expect(tabGroupKey(phone, "/DCIM", disks)).toBe(tabGroupKey(phone, "/", disks));
+    expect(tabGroupKey(phone, "/", disks)).not.toBe(tabGroupKey(local, "/", disks));
+  });
 });

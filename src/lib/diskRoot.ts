@@ -75,10 +75,11 @@ export function diskIdForPath(disks: readonly MountPoint[], path: string): strin
 /**
  * Ключ группы вкладок «хост + диск» (см. `usePanelTabs` — фильтрация вкладок
  * по текущему источнику). Remote группируется только по `alias` (для remote
- * нет понятия «диск» — SFTP видит единственную ФС сервера). Local
- * дополнительно учитывает диск-владелец пути ({@link diskIdForPath}), чтобы
- * вкладки на разных локальных дисках (`/`, `/media/user/USB`, …) не
- * смешивались в одном списке — как в Проводнике ОС.
+ * нет понятия «диск» — SFTP видит единственную ФС сервера), phone —
+ * собственным ключом (иначе вкладка телефона на "/" попала бы в группу
+ * local-диска "/"). Local дополнительно учитывает диск-владелец пути
+ * ({@link diskIdForPath}), чтобы вкладки на разных локальных дисках (`/`,
+ * `/media/user/USB`, …) не смешивались в одном списке — как в Проводнике ОС.
  */
 export function tabGroupKey(
   source: PanelSource,
@@ -87,6 +88,9 @@ export function tabGroupKey(
 ): string {
   if (source.kind === "remote") {
     return `remote:${source.alias}`;
+  }
+  if (source.kind === "phone") {
+    return "phone";
   }
   return `local:${diskIdForPath(disks, path)}`;
 }

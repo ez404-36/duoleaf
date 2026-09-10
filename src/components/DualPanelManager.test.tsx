@@ -1450,6 +1450,30 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     expect(deps.connect).not.toHaveBeenCalled();
   });
 
+  // Регрессия: phone-источник не имел своей ветки в resolveInitialPathFor и
+  // открывался на initialPath (домашняя директория ЛОКАЛЬНОГО пользователя,
+  // "/home") — листинг телефона строится из снимка с относительными ключами
+  // ("" — корень), поэтому панель оставалась пустой на чужом пути.
+  it("выбор «Телефон» открывает корень расшаренной папки (/), а не local home", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "phone"
+            ? [file("DCIM", "directory"), file("photo.jpg")]
+            : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(screen.getByTestId("host-selector-phone"));
+    await waitFor(() => expect(deps.loadDir).toHaveBeenCalledWith({ kind: "phone" }, "/"));
+    expect(await screen.findByTestId("panel-row-photo.jpg")).toBeInTheDocument();
+    // local-строк в ЛЕВОЙ панели больше нет (правая остаётся local).
+    expect(screen.getByTestId("panel-list-left").querySelector('[data-testid="panel-row-a.txt"]')).toBeNull();
+  });
+
   it("без deps.connect переключение на remote-источник происходит немедленно", async () => {
     const user = userEvent.setup();
     const deps = makeDeps({

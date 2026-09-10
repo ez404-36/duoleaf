@@ -73,4 +73,19 @@ describe("phone_link webui", () => {
     expect(WEBUI).not.toMatch(/location\.href\s*=\s*"\/api\/download/);
     expect(WEBUI).not.toMatch(/return\s+r\.blob\(\)/);
   });
+
+  // Регрессия: `getElementById("shareState")` ссылался на несуществующий id
+  // (в разметке — `t-shareState`). TypeError на месте первого присваивания
+  // textContent обрывал весь inline-скрипт: кнопка «Поделиться папкой»
+  // оставалась без обработчика, poll-цикл и браузер файлов ПК не запускались,
+  // при этом upload-секция (обвязка выше по коду) продолжала работать —
+  // дефект был почти невидим. Контракт: каждый id из `getElementById("…")`
+  // обязан существовать в разметке.
+  it("каждый getElementById ссылается на существующий id в разметке", () => {
+    const referenced = [...WEBUI.matchAll(/getElementById\("([^"]+)"\)/g)].map((m) => m[1]);
+    expect(referenced.length).toBeGreaterThan(0);
+    for (const id of referenced) {
+      expect(WEBUI, `getElementById("${id}") не найден в HTML`).toContain(`id="${id}"`);
+    }
+  });
 });

@@ -311,7 +311,11 @@
   // отдаёт файл через `POST /api/phone/stream/{id}`.
   var sharedDirHandle = null;
   var pickDirBtn = document.getElementById("pickDir");
-  var shareState = document.getElementById("shareState");
+  // id элемента — `t-shareState` (t-префикс, как у t-upTarget/t-empty).
+  // Регрессия: поиск шёл по имени без префикса, возвращал null, и TypeError
+  // на строке ниже обрывал весь скрипт: кнопка «Поделиться папкой»
+  // оставалась без обработчика, poll-цикл и браузер файлов ПК не запускались.
+  var shareState = document.getElementById("t-shareState");
   pickDirBtn.textContent = T.share;
   shareState.textContent = T.shareNone;
 
