@@ -81,13 +81,30 @@
   font-size: var(--font-size-sm);
 }
 
+/*
+ * Селектор адреса — как и QR выше, элемент «всегда-контрастной» карточки:
+ * фиксированная тёмная пара фон/текст независимо от темы. Без `appearance:
+ * none` WebKitGTK рисует нативный select системными цветами (серый текст
+ * на белом) в тёмной теме — нечитаемо рядом с белым QR.
+ */
 .endpointSelect {
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--color-border-strong);
+  appearance: none;
+  padding: var(--space-1) var(--space-5) var(--space-1) var(--space-2);
+  border: 1px solid #3a4150;
   border-radius: var(--radius-sm);
-  background: var(--color-bg-panel);
-  color: var(--color-text);
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23ffffff' stroke-width='1.5' fill='none'/%3E%3C/svg%3E")
+    no-repeat right 6px center;
+  background-color: #1b1f27;
+  color: #ffffff;
   font: inherit;
+  cursor: pointer;
+}
+
+/* Выпадающий список тоже рисуется системными цветами без явной пары. */
+.endpointSelect option {
+  background: #1b1f27;
+  color: #ffffff;
 }
 
 .urlRow {
