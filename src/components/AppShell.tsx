@@ -29,7 +29,7 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
   const panelDeps = useMemo(() => deps ?? makeDefaultPanelDeps(), [deps]);
   const [initialPath, setInitialPath] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [phoneLinkOpen, setPhoneLinkOpen] = useState(false);
+  const [duoleafLinkOpen, setDuoleafLinkOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -51,11 +51,11 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
         <button
           type="button"
           className={styles.settingsButton}
-          aria-label={t("phoneLink.open")}
-          data-testid="open-phone-link"
-          onClick={() => setPhoneLinkOpen(true)}
+          aria-label={t("duoleafLink.open")}
+          data-testid="open-duoleaf-link"
+          onClick={() => setDuoleafLinkOpen(true)}
         >
-          {t("phoneLink.open")}
+          {t("duoleafLink.open")}
         </button>
         <button
           type="button"
@@ -74,8 +74,8 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
             initialPath={initialPath}
             onError={(message) => show(message, { variant: "error" })}
             notify={(message, variant) => show(message, { variant })}
-            phoneLinkOpen={phoneLinkOpen}
-            onPhoneLinkClose={() => setPhoneLinkOpen(false)}
+            duoleafLinkOpen={duoleafLinkOpen}
+            onDuoleafLinkClose={() => setDuoleafLinkOpen(false)}
           />
         ) : (
           <div className={styles.panelBody}>{t("app.status.initializing")}</div>

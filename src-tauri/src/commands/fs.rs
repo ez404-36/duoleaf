@@ -157,8 +157,8 @@ pub fn fs_local_write_text(path: String, contents: String) -> Result<(), Command
 }
 
 /// Атомарно записывает бинарные байты в локальный файл (приёмник копий из
-/// телефона: fetch через Tauri-IPC приходит как `Vec<u8>`, см.
-/// `phone_link_fetch_phone_file`).
+/// устройства: fetch через Tauri-IPC приходит как `Vec<u8>`, см.
+/// `duoleaf_link_fetch_device_file`).
 #[tauri::command]
 pub fn fs_local_write_bytes(path: String, contents: Vec<u8>) -> Result<(), CommandError> {
     local_fs::write_bytes(&PathBuf::from(path), &contents).map_err(CommandError::from_err)
@@ -230,7 +230,7 @@ pub fn fs_local_read_link(path: String) -> Result<String, CommandError> {
 /// Провайдер пароля из keychain для указанного alias.
 fn keychain_password_provider() -> PasswordProvider {
     use crate::security::{KeyringStore, PasswordStore};
-    Arc::new(|alias: &str| KeyringStore.get_password(alias).ok())
+    Arc::new(|alias: &str| KeyringStore::default().get_password(alias).ok())
 }
 
 /// Публичная обёртка над [`keychain_password_provider`] для переиспользования в

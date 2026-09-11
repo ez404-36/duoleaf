@@ -94,13 +94,15 @@ pub enum FsErrorCode {
     /// Шаблон поиска не скомпилировался (невалидный regex).
     SearchInvalidPattern,
 
-    // --- Phone Link (канал «телефон ↔ ПК») ---
+    // --- Duoleaf Link (канал «устройство ↔ ПК») ---
     /// Канал уже запущен — сначала остановите его.
-    PhoneLinkAlreadyRunning,
+    DuoleafLinkAlreadyRunning,
     /// Не найден пригодный LAN-адрес для QR-кода.
-    PhoneLinkNoNetwork,
+    DuoleafLinkNoNetwork,
     /// Не удалось запустить HTTP-сервер канала.
-    PhoneLinkStartFailed,
+    DuoleafLinkStartFailed,
+    /// Указанный пользователем порт занят другим приложением. Параметр `port`.
+    DuoleafLinkPortInUse,
 
     /// Прочая ошибка — смотреть `message` [`CommandError`].
     Other,
@@ -363,9 +365,10 @@ mod tests {
             (FsErrorCode::ArchiveSourceMissing, "\"archiveSourceMissing\""),
             (FsErrorCode::ArchiveUnsafeEntry, "\"archiveUnsafeEntry\""),
             (FsErrorCode::SearchInvalidPattern, "\"searchInvalidPattern\""),
-            (FsErrorCode::PhoneLinkAlreadyRunning, "\"phoneLinkAlreadyRunning\""),
-            (FsErrorCode::PhoneLinkNoNetwork, "\"phoneLinkNoNetwork\""),
-            (FsErrorCode::PhoneLinkStartFailed, "\"phoneLinkStartFailed\""),
+            (FsErrorCode::DuoleafLinkAlreadyRunning, "\"duoleafLinkAlreadyRunning\""),
+            (FsErrorCode::DuoleafLinkNoNetwork, "\"duoleafLinkNoNetwork\""),
+            (FsErrorCode::DuoleafLinkStartFailed, "\"duoleafLinkStartFailed\""),
+            (FsErrorCode::DuoleafLinkPortInUse, "\"duoleafLinkPortInUse\""),
             (FsErrorCode::Other, "\"other\""),
         ];
         for (code, expected) in pairs {

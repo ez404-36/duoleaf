@@ -32,7 +32,7 @@ export interface SearchHandle {
 
 /** Источник панели → спецификация источника поиска для backend. */
 function searchSource(source: PanelSource): Record<string, unknown> {
-  if (source.kind === "phone") {
+  if (source.kind === "device") {
     throw new Error("поиск в папке телефона не поддерживается");
   }
   return source.kind === "local"

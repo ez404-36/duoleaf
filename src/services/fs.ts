@@ -11,7 +11,7 @@ import type { ViewContent } from "@/types/fsView";
 import { isViewContent } from "@/types/fsView";
 import type { AttrChange } from "@/types/attrs";
 import type { PanelSource } from "@/types/panel";
-import { assertNotPhone } from "@/types/panel";
+import { assertNotDevice } from "@/types/panel";
 import { invokeCommand } from "./command";
 
 function parseEntries(raw: unknown, cmd: string): FileEntry[] {
@@ -23,7 +23,7 @@ function parseEntries(raw: unknown, cmd: string): FileEntry[] {
 
 /** Листинг директории для источника панели. */
 export async function listDir(source: PanelSource, path: string): Promise<FileEntry[]> {
-  assertNotPhone(source);
+  assertNotDevice(source);
   if (source.kind === "local") {
     return parseEntries(await invokeCommand("fs_local_list", { path }), "fs_local_list");
   }
@@ -44,7 +44,7 @@ export async function listDir(source: PanelSource, path: string): Promise<FileEn
  * обычном листинге (см. AGENTS.md — избегать N+1 обхода дерева по SFTP).
  */
 export async function countEntries(source: PanelSource, path: string): Promise<number> {
-  assertNotPhone(source);
+  assertNotDevice(source);
   const result =
     source.kind === "local"
       ? await invokeCommand("fs_local_count_entries", { path })
@@ -61,7 +61,7 @@ export async function countEntries(source: PanelSource, path: string): Promise<n
 
 /** Создаёт директорию. */
 export async function makeDir(source: PanelSource, path: string): Promise<void> {
-  assertNotPhone(source);
+  assertNotDevice(source);
   if (source.kind === "local") {
     await invokeCommand("fs_local_mkdir", { path });
   } else {
@@ -84,7 +84,7 @@ export async function writeTextFile(path: string, contents: string): Promise<voi
 
 /**
  * Атомарно записывает бинарные байты в локальный файл (приёмник копий из
- * телефона: `fetchPhoneFile` → `writeBytes`).
+ * телефона: `fetchDeviceFile` → `writeBytes`).
  */
 export async function writeBytes(path: string, contents: Uint8Array): Promise<void> {
   await invokeCommand("fs_local_write_bytes", { path, contents: Array.from(contents) });
@@ -92,7 +92,7 @@ export async function writeBytes(path: string, contents: Uint8Array): Promise<vo
 
 /** Переименовывает запись. */
 export async function renamePath(source: PanelSource, from: string, to: string): Promise<void> {
-  assertNotPhone(source);
+  assertNotDevice(source);
   if (source.kind === "local") {
     await invokeCommand("fs_local_rename", { from, to });
   } else {
@@ -111,7 +111,7 @@ export async function deletePath(
   path: string,
   isDir: boolean,
 ): Promise<void> {
-  assertNotPhone(source);
+  assertNotDevice(source);
   if (source.kind === "local") {
     await invokeCommand("fs_local_delete", { path });
   } else {
@@ -140,7 +140,7 @@ export async function setAttrs(
   path: string,
   change: AttrChange,
 ): Promise<void> {
-  assertNotPhone(source);
+  assertNotDevice(source);
   if (source.kind === "local") {
     await invokeCommand("fs_local_set_attrs", { path, change });
   } else {
@@ -155,7 +155,7 @@ export async function setAttrs(
 
 /** Читает цель симлинка (для диалога свойств). */
 export async function readLink(source: PanelSource, path: string): Promise<string> {
-  assertNotPhone(source);
+  assertNotDevice(source);
   const result =
     source.kind === "local"
       ? await invokeCommand("fs_local_read_link", { path })
@@ -176,7 +176,7 @@ export async function readLink(source: PanelSource, path: string): Promise<strin
  * поиска), где нет уже готового `FileEntry` из обычного обхода директории.
  */
 export async function statPath(source: PanelSource, path: string): Promise<FileEntry> {
-  assertNotPhone(source);
+  assertNotDevice(source);
   const result =
     source.kind === "local"
       ? await invokeCommand("fs_local_lstat", { path })
@@ -225,7 +225,7 @@ function isDiskUsage(value: unknown): value is DiskUsage {
  * {@link listDir}).
  */
 export async function diskUsage(source: PanelSource, path: string): Promise<DiskUsage | null> {
-  assertNotPhone(source);
+  assertNotDevice(source);
   const result =
     source.kind === "local"
       ? await invokeCommand("fs_local_disk_usage", { path })
@@ -313,7 +313,7 @@ export async function checkWriteAccess(
   source: PanelSource,
   path: string,
 ): Promise<DirWriteCheck> {
-  assertNotPhone(source);
+  assertNotDevice(source);
   if (source.kind !== "local") {
     return PERMISSIVE_WRITE_CHECK;
   }
@@ -440,7 +440,7 @@ export type EndpointSpec =
 
 /** Конвертирует источник панели + путь в спецификацию конечной точки. */
 export function endpointOf(source: PanelSource, path: string): EndpointSpec {
-  assertNotPhone(source);
+  assertNotDevice(source);
   return source.kind === "local"
     ? { kind: "local", path }
     : { kind: "remote", alias: source.alias, path, ...(source.user !== undefined ? { user: source.user } : {}) };

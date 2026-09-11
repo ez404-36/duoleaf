@@ -3,7 +3,7 @@
  */
 import { invokeCommand } from "./command";
 import type { PanelSource } from "@/types/panel";
-import { assertNotPhone } from "@/types/panel";
+import { assertNotDevice } from "@/types/panel";
 
 /** Источник архивации: имя внутри архива + путь на диске/remote. */
 export interface ArchiveSource {
@@ -26,7 +26,7 @@ export async function createArchive(
   dest: string,
   sources: readonly ArchiveSource[],
 ): Promise<void> {
-  assertNotPhone(source);
+  assertNotDevice(source);
   if (source.kind === "local") {
     await invokeCommand("archive_create_local", { dest, sources });
   } else {
@@ -45,7 +45,7 @@ export async function extractArchive(
   src: string,
   destDir: string,
 ): Promise<void> {
-  assertNotPhone(source);
+  assertNotDevice(source);
   if (source.kind === "local") {
     await invokeCommand("archive_extract_local", { src, destDir });
   } else {

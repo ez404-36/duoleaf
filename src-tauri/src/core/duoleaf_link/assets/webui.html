@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<title>Duoleaf Phone Link</title>
+<title>Duoleaf Link</title>
 <style>
   :root {
     --accent: #2f9e44;
@@ -98,6 +98,14 @@
   input[type="checkbox"] { accent-color: var(--accent); width: 18px; height: 18px; }
   .actions { display: flex; gap: 10px; margin-top: 10px; }
   .hint { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  .spin {
+    display: inline-block; width: 13px; height: 13px; margin-right: 6px;
+    border: 2px solid var(--line); border-top-color: var(--accent);
+    border-radius: 50%; vertical-align: -2px;
+    animation: spin .8s linear infinite;
+  }
+  .spin[hidden] { display: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .err-box { color: var(--error); font-size: 14px; display: none; }
   .empty { color: var(--muted); text-align: center; padding: 18px 0; }
 </style>
@@ -105,7 +113,7 @@
 <body>
 <header>
   <div class="logo"></div>
-  <h1 id="host">Duoleaf Phone Link</h1>
+  <h1 id="host">Duoleaf Link</h1>
   <span class="pill err" id="status">…</span>
 </header>
 <main>
@@ -124,11 +132,11 @@
   </section>
 
   <section>
-    <h2 id="t-shareTitle">Папка телефона на компьютере</h2>
+    <h2 id="t-shareTitle">Папка этого устройства на компьютере</h2>
     <div class="btnrow">
       <button id="pickDir" class="ghost" type="button"></button>
     </div>
-    <div class="hint" id="t-shareState"></div>
+    <div class="hint"><span id="shareSpin" class="spin" hidden></span><span id="t-shareState"></span></div>
   </section>
 
   <section>
@@ -167,11 +175,17 @@
       upTitle: "Отправить на компьютер", upHint: "Перетащите файлы сюда или выберите вручную",
       files: "Файлы компьютера", pick: "Выбрать файлы", camera: "Камера",
       empty: "Папка пуста", dlOne: "Скачать выбранное", dlZip: "Скачать ZIP",
-      root: "Компьютер", hint: "Общая папка задаётся на компьютере в диалоге Phone Link.",
+      root: "Компьютер", hint: "Общая папка задаётся на компьютере в диалоге Duoleaf.",
       upTarget: function (rel) { return "→ " + (rel === "" ? "корень песочницы" : rel); },
-      connected: "связь ок", offline: "нет связи", dir: "папка",
-      shareTitle: "Папка телефона на компьютере", share: "Поделиться папкой",
-      shareOk: function (n) { return "Расшарено: " + n; },
+      connected: "связь ок", offline: "нет связи",
+      stale: "ссылка устарела",
+      staleHint: "Канал перезапускался — токен в этой ссылке устарел. Откройте свежую ссылку из приложения: диалог «Duoleaf Link» → QR-код.", dir: "папка",
+      shareTitle: "Папка этого устройства на компьютере", share: "Поделиться папкой",
+      shareOk: function (n, c) { return "Расшарено: " + n + " — записей: " + c; },
+      sharePicked: function (n) { return "Выбрано: " + n + " — чтение папки…"; },
+      shareReading: function (c) { return "Чтение папки… записей: " + c; },
+      shareSending: function (n, c) { return "Отправка снимка «" + n + "» (" + c + ")…"; },
+      shareOpening: "Открываю диалог выбора папки… если диалог не появился — этот браузер не умеет выбирать папки, попробуйте Chrome.",
       shareNone: "Папка не выбрана. Файлы появятся на компьютере после выбора.",
       shareUnsupported: "Браузер не поддерживает выбор папки (нужен Chrome/Edge/Safari в HTTPS).",
       shareDenied: "Доступ к папке не выдан.",
@@ -182,11 +196,17 @@
       upTitle: "Send to computer", upHint: "Drop files here or pick manually",
       files: "Computer files", pick: "Pick files", camera: "Camera",
       empty: "Folder is empty", dlOne: "Download selected", dlZip: "Download ZIP",
-      root: "Computer", hint: "The shared folder is set on the computer in the Phone Link dialog.",
+      root: "Computer", hint: "The shared folder is set on the computer in the Duoleaf dialog.",
       upTarget: function (rel) { return "→ " + (rel === "" ? "sandbox root" : rel); },
-      connected: "online", offline: "offline", dir: "folder",
-      shareTitle: "Phone folder on computer", share: "Share folder",
-      shareOk: function (n) { return "Shared: " + n; },
+      connected: "online", offline: "offline",
+      stale: "link is stale",
+      staleHint: "The channel was restarted — the token in this link has expired. Open the fresh link from the app: Duoleaf Link dialog → QR code.", dir: "folder",
+      shareTitle: "This device's folder on the computer", share: "Share folder",
+      shareOk: function (n, c) { return "Shared: " + n + " — " + c + " entries"; },
+      sharePicked: function (n) { return "Picked: " + n + " — reading folder…"; },
+      shareReading: function (c) { return "Reading folder… entries: " + c; },
+      shareSending: function (n, c) { return "Sending snapshot “" + n + "” (" + c + ")…"; },
+      shareOpening: "Opening the folder picker… if it never shows up, this browser cannot pick folders — try Chrome.",
       shareNone: "No folder picked. Files appear on the computer after you pick one.",
       shareUnsupported: "Browser does not support folder picking (Chrome/Edge/Safari over HTTPS required).",
       shareDenied: "Folder access denied.",
@@ -209,6 +229,13 @@
     opts = opts || {};
     opts.headers = Object.assign({ Authorization: "Bearer " + TOKEN }, opts.headers || {});
     return fetch(path, opts).then(function (r) {
+      if (r.status === 401) {
+        // Токен в ссылке устарел (канал перезапускался) — страница не
+        // авторизуется ни одним запросом; показываем actionable-подсказку.
+        var e = new Error("HTTP 401");
+        e.staleLink = true;
+        throw e;
+      }
       if (!r.ok) { throw new Error("HTTP " + r.status); }
       return r;
     });
@@ -217,6 +244,12 @@
     var el = document.getElementById("status");
     el.textContent = label;
     el.className = "pill" + (ok ? "" : " err");
+  }
+  function showStaleLink() {
+    setStatus(false, T.stale);
+    var err = document.getElementById("err");
+    err.style.display = "block";
+    err.textContent = T.staleHint;
   }
   function fmtSize(n) {
     if (n >= 1073741824) { return (n / 1073741824).toFixed(1) + " GB"; }
@@ -229,7 +262,9 @@
   api("/api/health").then(function (r) { return r.json(); }).then(function (h) {
     document.getElementById("host").textContent = "Duoleaf · " + (h.host || "?");
     setStatus(true, T.connected);
-  }).catch(function () { setStatus(false, T.offline); });
+  }).catch(function (e) {
+    if (e && e.staleLink) { showStaleLink(); } else { setStatus(false, T.offline); }
+  });
 
   // ── upload ───────────────────────────────────────────────────────────────
   // Текущая директория передаётся в `?path=<cwd>` — иначе сервер (upload)
@@ -282,7 +317,7 @@
   }
   function uploadAll(files) {
     var list = Array.prototype.slice.call(files);
-    // Последовательно: телефон не должен валить канал пачкой параллельных
+    // Последовательно: устройство не должно валить канал пачкой параллельных
     // тел; сервер и так ограничивает параллелизм семафором.
     list.reduce(function (p, f) { return p.then(function () { return uploadFile(f); }); },
       Promise.resolve());
@@ -304,11 +339,11 @@
     if (e.dataTransfer && e.dataTransfer.files.length) { uploadAll(e.dataTransfer.files); }
   });
 
-  // ── расшаренная папка телефона (File System Access API) ─────────────────
+  // ── расшаренная папка устройства (File System Access API) ───────────────
   // Требует secure context (HTTPS): поэтому канал работает по TLS.
-  // Телефон сам читает выбранную папку и шлёт листинг на ПК
-  // (`POST /api/phone/list`); по запросу ПК (`phoneFileRequested`)
-  // отдаёт файл через `POST /api/phone/stream/{id}`.
+  // Устройство само читает выбранную папку и шлёт листинг на ПК
+  // (`POST /api/device/list`); по запросу ПК (`deviceFileRequested`)
+  // отдаёт файл через `POST /api/device/stream/{id}`.
   var sharedDirHandle = null;
   var pickDirBtn = document.getElementById("pickDir");
   // id элемента — `t-shareState` (t-префикс, как у t-upTarget/t-empty).
@@ -316,6 +351,7 @@
   // на строке ниже обрывал весь скрипт: кнопка «Поделиться папкой»
   // оставалась без обработчика, poll-цикл и браузер файлов ПК не запускались.
   var shareState = document.getElementById("t-shareState");
+  var shareSpin = document.getElementById("shareSpin");
   pickDirBtn.textContent = T.share;
   shareState.textContent = T.shareNone;
 
@@ -352,6 +388,10 @@
         }
         state.count++;
       }
+      // Живой прогресс чтения (для больших папок видно, что страница жива).
+      if (state.count % 25 === 0) {
+        shareState.textContent = T.shareReading(state.count);
+      }
     }
     state.dirs[rel] = entries;
   }
@@ -359,26 +399,55 @@
   function shareFolder(handle) {
     var state = { dirs: {}, count: 0 };
     return walkDir(handle, "", 1, state).then(function () {
-      return api("/api/phone/list", {
+      // Промежуточный статус: видно и «чтение», и «отправку» — если цепочка
+      // зависает, по строке понятно, на каком шаге.
+      shareState.textContent = T.shareSending(handle.name, state.count);
+      return api("/api/device/list", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ root: handle.name, dirs: state.dirs })
+      }).then(function () {
+        shareSpin.hidden = true;
+        shareState.textContent = T.shareOk(handle.name, state.count);
       });
     });
   }
 
+  // Человекочитаемое имя ошибки (DOMException/Error → "Name: message").
+  function describeErr(e) {
+    return (e && e.name) ? e.name + (e.message ? ": " + e.message : "") : String(e);
+  }
+
   pickDirBtn.addEventListener("click", function () {
     if (!fsaSupported()) { return; }
-    window.showDirectoryPicker({ mode: "read" }).then(function (handle) {
-      sharedDirHandle = handle;
-      shareState.textContent = T.shareOk(handle.name);
-      return shareFolder(handle);
-    }).catch(function (e) {
-      if (e && e.name === "AbortError") { return; } // пользователь отменил
-      shareState.textContent = (e && e.name === "NotAllowedError")
-        ? T.shareDenied
-        : T.shareReadErr + String(e);
-    });
+    // Спиннер и статус — сразу с тапа: в браузерах с обрезанной реализацией
+    // FSA (Яндекс.Браузер) выбор никогда не завершается, и без этого
+    // пользователь не видит вообще никакой реакции.
+    shareSpin.hidden = false;
+    shareState.textContent = T.shareOpening;
+    try {
+      // showDirectoryPicker в частичных реализациях FSA может бросить
+      // синхронно — без try/catch клик умирал молча, без какого-либо
+      // сигнала на странице.
+      window.showDirectoryPicker({ mode: "read" }).then(function (handle) {
+        sharedDirHandle = handle;
+        shareState.textContent = T.sharePicked(handle.name);
+        return shareFolder(handle);
+      }).catch(function (e) {
+        shareSpin.hidden = true;
+        if (e && e.name === "AbortError") {
+          // Пользователь закрыл диалог — сброс к исходному состоянию.
+          shareState.textContent = T.shareNone;
+          return;
+        }
+        shareState.textContent = (e && e.name === "NotAllowedError")
+          ? T.shareDenied
+          : T.shareReadErr + describeErr(e);
+      });
+    } catch (e) {
+      shareSpin.hidden = true;
+      shareState.textContent = T.shareReadErr + describeErr(e);
+    }
   });
 
   // ПК запросил файл: читаем из handle и отдаём стримом.
@@ -396,15 +465,15 @@
   }
 
   // События с ПК приходят только по long-poll/SSE — их в webui нет, поэтому
-  // телефон опрашивает «ящик запросов» периодическим GET: простое решение
+  // устройство опрашивает «ящик запросов» периодическим GET: простое решение
   // без SSE, совместимое с HTTP/1.1 + graceful shutdown. Если запрос есть —
   // отдаём файл.
   setInterval(function () {
     if (!sharedDirHandle) { return; }
-    api("/api/phone/poll").then(function (r) { return r.json(); }).then(function (job) {
+    api("/api/device/poll").then(function (r) { return r.json(); }).then(function (job) {
       if (!job || !job.requestId) { return; }
       return fetchFromHandle(job.path).then(function (buf) {
-        return api("/api/phone/stream/" + encodeURIComponent(job.requestId), {
+        return api("/api/device/stream/" + encodeURIComponent(job.requestId), {
           method: "POST",
           headers: { "Content-Type": "application/octet-stream" },
           body: buf
@@ -496,19 +565,20 @@
         });
       })
       .catch(function (e) {
+        if (e && e.staleLink) { showStaleLink(); return; }
         document.getElementById("err").textContent = String(e);
         document.getElementById("err").style.display = "block";
       });
   }
 
-  // ── скачивание с ПК на телефон (XHR + progress) ─────────────────────────
+  // ── скачивание с ПК на устройство (XHR + progress) ──────────────────────
   // Используем XHR вместо `fetch`/`location.href`:
   // 1) `onprogress` даёт живой прогресс-бар в той же `.xfer`-полосе, что
   //    и upload — единый визуальный язык трансфера;
   // 2) `responseType=blob` позволяет одним блоком получить файл, скачать
   //    его через `URL.createObjectURL` + `<a download>` (мобильные браузеры
   //    без этого сохраняют с «случайным» именем).
-  // Регресс-тест в `src/phoneLinkWebui.test.ts` ловит замену обратно на
+  // Регресс-тест в `src/duoleafLinkWebui.test.ts` ловит замену обратно на
   // fetch/blob / location.href.
   function downloadViaXhr(label, method, url, body, filename) {
     return new Promise(function (resolve) {

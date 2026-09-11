@@ -2,13 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { FileEntry } from "@/types/sftp";
-import type { PhoneLinkEvent, PhoneLinkStatus } from "@/types/phoneLink";
+import type { DuoleafLinkEvent, DuoleafLinkStatus } from "@/types/duoleafLink";
 import { FsError } from "@/types/fsError";
 import { renderWithProviders } from "@/test/renderWithProviders";
-import type { PhoneLinkDialogDeps } from "./PhoneLinkDialog";
-import { PhoneLinkDialog } from "./PhoneLinkDialog";
+import type { DuoleafLinkDialogDeps } from "./DuoleafLinkDialog";
+import { DuoleafLinkDialog } from "./DuoleafLinkDialog";
 
-const stopped: PhoneLinkStatus = {
+const stopped: DuoleafLinkStatus = {
   running: false,
   port: null,
   host: "pc",
@@ -18,7 +18,7 @@ const stopped: PhoneLinkStatus = {
   endpoints: [],
 };
 
-const running: PhoneLinkStatus = {
+const running: DuoleafLinkStatus = {
   running: true,
   port: 53123,
   host: "pc",
@@ -41,7 +41,7 @@ const running: PhoneLinkStatus = {
   ],
 };
 
-function makeDeps(overrides?: Partial<PhoneLinkDialogDeps>): PhoneLinkDialogDeps {
+function makeDeps(overrides?: Partial<DuoleafLinkDialogDeps>): DuoleafLinkDialogDeps {
   return {
     start: vi.fn(() => Promise.resolve(running)),
     stop: vi.fn(() => Promise.resolve()),
@@ -55,8 +55,8 @@ function makeDeps(overrides?: Partial<PhoneLinkDialogDeps>): PhoneLinkDialogDeps
 }
 
 /** Перехватывает обработчик событий канала: возвращает функцию-эмиттер. */
-function captureEmit(deps: PhoneLinkDialogDeps): (e: PhoneLinkEvent) => void {
-  let handler: ((e: PhoneLinkEvent) => void) | undefined;
+function captureEmit(deps: DuoleafLinkDialogDeps): (e: DuoleafLinkEvent) => void {
+  let handler: ((e: DuoleafLinkEvent) => void) | undefined;
   vi.mocked(deps.listenEvents).mockImplementation((onEvent) => {
     handler = onEvent;
     return Promise.resolve(vi.fn());
@@ -65,10 +65,10 @@ function captureEmit(deps: PhoneLinkDialogDeps): (e: PhoneLinkEvent) => void {
 }
 
 /** Рендер с перехватом обработчика событий канала. */
-function renderDialog(deps: PhoneLinkDialogDeps): { emit: (e: PhoneLinkEvent) => void } {
+function renderDialog(deps: DuoleafLinkDialogDeps): { emit: (e: DuoleafLinkEvent) => void } {
   const emit = captureEmit(deps);
   renderWithProviders(
-    <PhoneLinkDialog
+    <DuoleafLinkDialog
       initialTarget="/home/user"
       onTargetApplied={vi.fn()}
       onEntriesChanged={vi.fn()}
@@ -79,25 +79,25 @@ function renderDialog(deps: PhoneLinkDialogDeps): { emit: (e: PhoneLinkEvent) =>
   return { emit };
 }
 
-describe("PhoneLinkDialog — жизненный цикл", () => {
+describe("DuoleafLinkDialog — жизненный цикл", () => {
   it("при открытии запрашивает статус и показывает остановленный канал", async () => {
     const deps = makeDeps();
     renderDialog(deps);
     await waitFor(() => expect(deps.status).toHaveBeenCalled());
-    expect(screen.getByTestId("phone-link-status")).toHaveTextContent("Канал остановлен");
-    expect(screen.queryByTestId("phone-link-qr")).not.toBeInTheDocument();
+    expect(screen.getByTestId("duoleaf-link-status")).toHaveTextContent("Канал остановлен");
+    expect(screen.queryByTestId("duoleaf-link-qr")).not.toBeInTheDocument();
   });
 
   it("запущенный ранее канал сразу показывает QR и корень", async () => {
     const deps = makeDeps({ status: vi.fn(() => Promise.resolve(running)) });
     renderDialog(deps);
-    const statusLine = await screen.findByTestId("phone-link-status");
+    const statusLine = await screen.findByTestId("duoleaf-link-status");
     expect(statusLine).toHaveTextContent("Канал запущен");
-    expect(screen.getByTestId("phone-link-qr")).toBeInTheDocument();
+    expect(screen.getByTestId("duoleaf-link-qr")).toBeInTheDocument();
     // QR-SVG встроен в карточку.
-    expect(screen.getByTestId("phone-link-qr-image").querySelector("svg")).not.toBeNull();
+    expect(screen.getByTestId("duoleaf-link-qr-image").querySelector("svg")).not.toBeNull();
     // Инпут цели синхронизирован с корнем сервера.
-    expect(screen.getByTestId("phone-link-target")).toHaveValue("/home/user/docs");
+    expect(screen.getByTestId("duoleaf-link-target")).toHaveValue("/home/user/docs");
   });
 
   it("старт запускает канал с целью и сообщает onTargetApplied", async () => {
@@ -106,7 +106,7 @@ describe("PhoneLinkDialog — жизненный цикл", () => {
     const onTargetApplied = vi.fn();
     vi.mocked(deps.listenEvents).mockImplementation(() => Promise.resolve(vi.fn()));
     renderWithProviders(
-      <PhoneLinkDialog
+      <DuoleafLinkDialog
         initialTarget="/home/user/inbox"
         onTargetApplied={onTargetApplied}
         onEntriesChanged={vi.fn()}
@@ -114,23 +114,74 @@ describe("PhoneLinkDialog — жизненный цикл", () => {
         deps={deps}
       />,
     );
-    await screen.findByTestId("phone-link-start");
-    await user.click(screen.getByTestId("phone-link-start"));
-    await waitFor(() => expect(deps.start).toHaveBeenCalledWith("/home/user/inbox"));
+    await screen.findByTestId("duoleaf-link-start");
+    await user.click(screen.getByTestId("duoleaf-link-start"));
+    // Дефолтный порт веб-интерфейса (services/duoleafLink, 46000) уходит в start.
+    await waitFor(() => expect(deps.start).toHaveBeenCalledWith("/home/user/inbox", 46000));
     await waitFor(() => expect(onTargetApplied).toHaveBeenCalledWith("/home/user/docs"));
-    expect(await screen.findByTestId("phone-link-qr")).toBeInTheDocument();
+    expect(await screen.findByTestId("duoleaf-link-qr")).toBeInTheDocument();
   });
 
-  it("ошибка старта переводится по коду phoneLinkNoNetwork", async () => {
+  it("поле порта по умолчанию содержит 46000", async () => {
+    const deps = makeDeps();
+    renderDialog(deps);
+    expect(await screen.findByTestId("duoleaf-link-port")).toHaveValue("46000");
+  });
+
+  it("явный порт из поля уходит в start", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    renderDialog(deps);
+    await screen.findByTestId("duoleaf-link-start");
+    const portInput = screen.getByTestId("duoleaf-link-port");
+    await user.clear(portInput);
+    await user.type(portInput, "5555");
+    await user.click(screen.getByTestId("duoleaf-link-start"));
+    await waitFor(() => expect(deps.start).toHaveBeenCalledWith("/home/user", 5555));
+  });
+
+  it("очищенный порт = авто (undefined передаётся в start)", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    renderDialog(deps);
+    await screen.findByTestId("duoleaf-link-start");
+    await user.clear(screen.getByTestId("duoleaf-link-port"));
+    await user.click(screen.getByTestId("duoleaf-link-start"));
+    await waitFor(() => expect(deps.start).toHaveBeenCalledWith("/home/user", undefined));
+  });
+
+  it("некорректный порт блокирует старт и показывает предупреждение", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    renderDialog(deps);
+    await screen.findByTestId("duoleaf-link-start");
+    const portInput = screen.getByTestId("duoleaf-link-port");
+    await user.clear(portInput);
+    await user.type(portInput, "70000");
+    expect(screen.getByTestId("duoleaf-link-start")).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("1 до 65535");
+    expect(deps.start).not.toHaveBeenCalled();
+  });
+
+  it("запущенный канал показывает фактический порт в (заблокированном) поле", async () => {
+    const deps = makeDeps({ status: vi.fn(() => Promise.resolve(running)) });
+    renderDialog(deps);
+    await screen.findByTestId("duoleaf-link-qr");
+    const portInput = screen.getByTestId("duoleaf-link-port");
+    expect(portInput).toHaveValue("53123");
+    expect(portInput).toBeDisabled();
+  });
+
+  it("ошибка старта переводится по коду duoleafLinkNoNetwork", async () => {
     const user = userEvent.setup();
     const deps = makeDeps({
       start: vi.fn(() =>
-        Promise.reject(new FsError("phoneLinkNoNetwork", "нет LAN-адреса")),
+        Promise.reject(new FsError("duoleafLinkNoNetwork", "нет LAN-адреса")),
       ),
     });
     renderDialog(deps);
-    await screen.findByTestId("phone-link-start");
-    await user.click(screen.getByTestId("phone-link-start"));
+    await screen.findByTestId("duoleaf-link-start");
+    await user.click(screen.getByTestId("duoleaf-link-start"));
     expect(await screen.findByRole("alert")).toHaveTextContent("сетевой адрес");
   });
 
@@ -145,8 +196,8 @@ describe("PhoneLinkDialog — жизненный цикл", () => {
       .mockResolvedValueOnce(running)
       .mockResolvedValue(stopped);
     renderDialog(deps);
-    await screen.findByTestId("phone-link-stop");
-    await user.click(screen.getByTestId("phone-link-stop"));
+    await screen.findByTestId("duoleaf-link-stop");
+    await user.click(screen.getByTestId("duoleaf-link-stop"));
     await waitFor(() => expect(deps.stop).toHaveBeenCalled());
     expect(await screen.findByText("Канал остановлен")).toBeInTheDocument();
   });
@@ -156,7 +207,7 @@ describe("PhoneLinkDialog — жизненный цикл", () => {
     const deps = makeDeps({ status: vi.fn(() => Promise.resolve(running)) });
     const onTargetApplied = vi.fn();
     renderWithProviders(
-      <PhoneLinkDialog
+      <DuoleafLinkDialog
         initialTarget="/home/user"
         onTargetApplied={onTargetApplied}
         onEntriesChanged={vi.fn()}
@@ -164,22 +215,22 @@ describe("PhoneLinkDialog — жизненный цикл", () => {
         deps={deps}
       />,
     );
-    const input = await screen.findByTestId("phone-link-target");
+    const input = await screen.findByTestId("duoleaf-link-target");
     await user.clear(input);
     await user.type(input, "/tmp/phone");
-    await user.click(screen.getByTestId("phone-link-apply"));
+    await user.click(screen.getByTestId("duoleaf-link-apply"));
     await waitFor(() => expect(deps.setRoot).toHaveBeenCalledWith("/tmp/phone"));
     await waitFor(() => expect(onTargetApplied).toHaveBeenCalledWith("/tmp/phone"));
   });
 });
 
-describe("PhoneLinkDialog — события", () => {
+describe("DuoleafLinkDialog — события", () => {
   it("uploadDone обновляет строку, зовёт onEntriesChanged с корнем и тост", async () => {
     const deps = makeDeps({ status: vi.fn(() => Promise.resolve(running)) });
     const onEntriesChanged = vi.fn();
     const emit = captureEmit(deps);
     renderWithProviders(
-      <PhoneLinkDialog
+      <DuoleafLinkDialog
         initialTarget="/home/user"
         onTargetApplied={vi.fn()}
         onEntriesChanged={onEntriesChanged}
@@ -188,12 +239,12 @@ describe("PhoneLinkDialog — события", () => {
       />,
     );
     // События летят после применения корня из статуса запущенного канала.
-    await screen.findByTestId("phone-link-qr");
+    await screen.findByTestId("duoleaf-link-qr");
     emit({ kind: "uploadStarted", id: "a1", name: "photo.jpg", size: 1024 });
     emit({ kind: "uploadProgress", id: "a1", bytes: 512 });
     emit({ kind: "uploadDone", id: "a1", name: "photo.jpg", finalName: "photo (1).jpg", bytes: 1024 });
     await waitFor(() => expect(onEntriesChanged).toHaveBeenCalledWith("/home/user/docs"));
-    const list = await screen.findByTestId("phone-link-transfers");
+    const list = await screen.findByTestId("duoleaf-link-transfers");
     expect(list).toHaveTextContent("photo (1).jpg");
     expect(list).toHaveTextContent("готово");
   });
@@ -203,7 +254,7 @@ describe("PhoneLinkDialog — события", () => {
     const { emit } = renderDialog(deps);
     emit({ kind: "uploadStarted", id: "b1", name: "big.bin", size: 10 });
     emit({ kind: "uploadFailed", id: "b1", name: "big.bin", message: "обрыв" });
-    const list = await screen.findByTestId("phone-link-transfers");
+    const list = await screen.findByTestId("duoleaf-link-transfers");
     expect(list).toHaveTextContent("ошибка");
   });
 
@@ -211,16 +262,16 @@ describe("PhoneLinkDialog — события", () => {
     const deps = makeDeps();
     const { emit } = renderDialog(deps);
     emit({ kind: "targetMissing" });
-    expect(await screen.findByTestId("phone-link-target-missing")).toBeInTheDocument();
+    expect(await screen.findByTestId("duoleaf-link-target-missing")).toBeInTheDocument();
   });
 
   it("stopped сбрасывает канал в UI", async () => {
     const deps = makeDeps({ status: vi.fn(() => Promise.resolve(running)) });
     const { emit } = renderDialog(deps);
-    await screen.findByTestId("phone-link-stop");
+    await screen.findByTestId("duoleaf-link-stop");
     emit({ kind: "stopped", reason: "idle" });
     await waitFor(() =>
-      expect(screen.getByTestId("phone-link-status")).toHaveTextContent("Канал остановлен"),
+      expect(screen.getByTestId("duoleaf-link-status")).toHaveTextContent("Канал остановлен"),
     );
   });
 
@@ -229,29 +280,29 @@ describe("PhoneLinkDialog — события", () => {
     const { emit } = renderDialog(deps);
     emit({ kind: "downloadStarted", id: "c1", name: "doc.pdf", size: 5 });
     emit({ kind: "downloadDone", id: "c1", name: "doc.pdf", bytes: 5 });
-    const list = await screen.findByTestId("phone-link-transfers");
+    const list = await screen.findByTestId("duoleaf-link-transfers");
     expect(list).toHaveTextContent("Отдача");
     expect(list).toHaveTextContent("doc.pdf");
   });
 });
 
-describe("PhoneLinkDialog — карточка QR", () => {
+describe("DuoleafLinkDialog — карточка QR", () => {
   it("селектор эндпоинтов переключает QR и URL", async () => {
     const user = userEvent.setup();
     const deps = makeDeps({ status: vi.fn(() => Promise.resolve(running)) });
     renderDialog(deps);
-    const trigger = await screen.findByTestId("phone-link-endpoint");
+    const trigger = await screen.findByTestId("duoleaf-link-endpoint");
     expect(trigger).toHaveTextContent("192.168.1.42:53123");
     expect(screen.getByText("http://192.168.1.42:53123/#tk=AbCdEf")).toBeInTheDocument();
     // Кастомный дропдаун (канон HostSelector): открыть меню → выбрать пункт.
     await user.click(trigger);
-    const menu = await screen.findByTestId("phone-link-endpoint-menu");
+    const menu = await screen.findByTestId("duoleaf-link-endpoint-menu");
     expect(menu).toHaveTextContent("10.0.0.5:53123");
-    await user.click(screen.getByTestId("phone-link-endpoint-item-1"));
+    await user.click(screen.getByTestId("duoleaf-link-endpoint-item-1"));
     expect(screen.getByText("http://10.0.0.5:53123/#tk=AbCdEf")).toBeInTheDocument();
-    expect(screen.getByTestId("phone-link-endpoint")).toHaveTextContent("10.0.0.5:53123");
+    expect(screen.getByTestId("duoleaf-link-endpoint")).toHaveTextContent("10.0.0.5:53123");
     // Меню закрылось после выбора.
-    expect(screen.queryByTestId("phone-link-endpoint-menu")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("duoleaf-link-endpoint-menu")).not.toBeInTheDocument();
   });
 
   it("кнопка копирования зовет copyUrl с URL выбранного эндпоинта", async () => {
@@ -259,19 +310,19 @@ describe("PhoneLinkDialog — карточка QR", () => {
     const copyUrl = vi.fn(() => Promise.resolve());
     const deps = makeDeps({ status: vi.fn(() => Promise.resolve(running)), copyUrl });
     renderDialog(deps);
-    await screen.findByTestId("phone-link-copy");
-    await user.click(screen.getByTestId("phone-link-copy"));
+    await screen.findByTestId("duoleaf-link-copy");
+    await user.click(screen.getByTestId("duoleaf-link-copy"));
     expect(copyUrl).toHaveBeenCalledWith("http://192.168.1.42:53123/#tk=AbCdEf");
   });
 });
 
-describe("PhoneLinkDialog — закрытие", () => {
+describe("DuoleafLinkDialog — закрытие", () => {
   it("Escape и кнопка отмены закрывают диалог", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     const deps = makeDeps();
     renderWithProviders(
-      <PhoneLinkDialog
+      <DuoleafLinkDialog
         initialTarget="/home/user"
         onTargetApplied={vi.fn()}
         onEntriesChanged={vi.fn()}
@@ -279,15 +330,15 @@ describe("PhoneLinkDialog — закрытие", () => {
         deps={deps}
       />,
     );
-    await screen.findByTestId("phone-link-close");
-    await user.click(screen.getByTestId("phone-link-close"));
+    await screen.findByTestId("duoleaf-link-close");
+    await user.click(screen.getByTestId("duoleaf-link-close"));
     expect(onClose).toHaveBeenCalledTimes(1);
     await user.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 });
 
-describe("PhoneLinkDialog — автодополнение пути", () => {
+describe("DuoleafLinkDialog — автодополнение пути", () => {
   const dirEntry = (name: string): FileEntry => ({
     name,
     kind: "directory",
@@ -308,13 +359,13 @@ describe("PhoneLinkDialog — автодополнение пути", () => {
       ),
     });
     renderDialog(deps);
-    const input = await screen.findByTestId("phone-link-target");
+    const input = await screen.findByTestId("duoleaf-link-target");
     // Инпут предзаполнен initialTarget — очищаем перед набором частичного пути.
     await user.clear(input);
     await user.click(input);
     await user.type(input, "/home/user/Doc");
     // Подсказки появились после дебаунса листинга.
-    const options = await screen.findByTestId("phone-link-suggestions");
+    const options = await screen.findByTestId("duoleaf-link-suggestions");
     expect(options).toHaveTextContent("Documents");
     // Регрессия: click не доходит (blur размонтирует список) и голое имя
     // затирало путь. Выбор через mousedown дополняет путь с разделителем.

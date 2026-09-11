@@ -41,9 +41,10 @@ describe("isFsErrorCode", () => {
       "archiveSourceMissing",
       "archiveUnsafeEntry",
       "searchInvalidPattern",
-      "phoneLinkAlreadyRunning",
-      "phoneLinkNoNetwork",
-      "phoneLinkStartFailed",
+      "duoleafLinkAlreadyRunning",
+      "duoleafLinkNoNetwork",
+      "duoleafLinkStartFailed",
+      "duoleafLinkPortInUse",
       "other",
     ]);
   });

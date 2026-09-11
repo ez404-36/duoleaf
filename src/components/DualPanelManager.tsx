@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import { LOCAL_SOURCE, sameSource } from "@/types/panel";
+import type { DuoleafLinkEvent } from "@/types/duoleafLink";
 import type { ViewContent } from "@/types/fsView";
 import type { ToastVariant } from "@/toast/ToastContext";
 import type { AttrChange } from "@/types/attrs";
@@ -40,7 +41,7 @@ import * as bookmarksService from "@/services/bookmarks";
 import * as recentFilesService from "@/services/recentFiles";
 import type { SavedPanelSession } from "@/settings/sessionStore";
 import { loadPanelSession, savePanelSession } from "@/settings/sessionStore";
-import { loadPhoneLinkTarget, savePhoneLinkTarget } from "@/settings/settingsStore";
+import { loadDuoleafLinkTarget, saveDuoleafLinkTarget } from "@/settings/settingsStore";
 import { FilePanel } from "./FilePanel";
 import { FileViewer } from "./FileViewer";
 import { FileEditor } from "./FileEditor";
@@ -48,7 +49,7 @@ import { PropertiesDialog } from "./PropertiesDialog";
 import { SearchDialog } from "./SearchDialog";
 import { ArchiveDialog } from "./ArchiveDialog";
 import type { ArchiveMode } from "./ArchiveDialog";
-import { PhoneLinkDialog } from "./PhoneLinkDialog";
+import { DuoleafLinkDialog } from "./DuoleafLinkDialog";
 import { PromptDialog } from "./PromptDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { HostKeyPrompt } from "./HostKeyPrompt";
@@ -239,6 +240,16 @@ export interface DualPanelDeps {
    * прежнем пути (текущее поведение для DI-тестов без реального backend).
    */
   readonly remoteHomeDir?: (alias: string, user?: string) => Promise<string>;
+  /**
+   * Подписка на события канала Duoleaf Link (`duoleafLink://event`). Нужна
+   * менеджеру для живого обновления панелей на device-источнике: событие
+   * `deviceDirListed` (телефон прислал снимок расшаренной папки) перезагружает
+   * их листинг без пере-выбора источника вручную. Необязателен: если не
+   * задан (DI-тесты), панели обновляются только пере-выбором источника.
+   */
+  readonly listenLinkEvents?: (
+    onEvent: (event: DuoleafLinkEvent) => void,
+  ) => Promise<() => void>;
 }
 
 export interface DualPanelManagerProps {
@@ -255,13 +266,13 @@ export interface DualPanelManagerProps {
    */
   readonly notify?: (message: string, variant: ToastVariant) => void;
   /**
-   * Диалог Phone Link открыт (состоянием владеет AppShell — диалог не должен
+   * Диалог Duoleaf Link открыт (состоянием владеет AppShell — диалог не должен
    * теряться при внутренних ре-рендерах менеджера). Необязателен для
    * обратной совместимости DI-тестов.
    */
-  readonly phoneLinkOpen?: boolean;
-  /** Закрытие диалога Phone Link (сервер продолжает работать до idle-автостопа). */
-  readonly onPhoneLinkClose?: () => void;
+  readonly duoleafLinkOpen?: boolean;
+  /** Закрытие диалога Duoleaf Link (сервер продолжает работать до idle-автостопа). */
+  readonly onDuoleafLinkClose?: () => void;
 }
 
 interface ViewerState {
@@ -362,8 +373,8 @@ export function DualPanelManager({
   initialPath,
   onError,
   notify: notifyProp,
-  phoneLinkOpen = false,
-  onPhoneLinkClose,
+  duoleafLinkOpen = false,
+  onDuoleafLinkClose,
 }: DualPanelManagerProps): JSX.Element {
   const {
     t,
@@ -503,7 +514,7 @@ export function DualPanelManager({
           }
           pendingPathRef.current[side] = null;
         }
-        if (source.kind === "phone") {
+        if (source.kind === "device") {
           return Promise.resolve("/");
         }
         if (source.kind !== "remote" || deps.remoteHomeDir === undefined) {
@@ -653,12 +664,12 @@ export function DualPanelManager({
   // сброс неактивной безопасен.
   const inactivePanel = activeId === "left" ? right : left;
 
-  // ── Phone Link (диалог «Телефон») ─────────────────────────────────────────
+  // ── Duoleaf Link (диалог «Устройство») ─────────────────────────────────────────
   // Дефолтная цель приёма: последняя применённая (персист), иначе папка
   // активной ЛОКАЛЬНОЙ панели; если активная remote — локальная папка второй
   // панели, иначе домашняя директория. Вычисляется на момент открытия диалога.
-  const phoneLinkInitialTarget = useMemo(() => {
-    const persisted = loadPhoneLinkTarget(tabsStorage());
+  const duoleafLinkInitialTarget = useMemo(() => {
+    const persisted = loadDuoleafLinkTarget(tabsStorage());
     if (persisted !== null) {
       return persisted;
     }
@@ -671,11 +682,11 @@ export function DualPanelManager({
     // Пересчёт только на открытие диалога: цель не должна «убегать» при
     // навигации панелей, пока диалог открыт.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phoneLinkOpen, initialPath]);
+  }, [duoleafLinkOpen, initialPath]);
 
-  /** Персист применённой цели Phone Link (последний выбор переживает рестарт). */
-  const onPhoneLinkTargetApplied = useCallback((root: string) => {
-    savePhoneLinkTarget(tabsStorage(), root);
+  /** Персист применённой цели Duoleaf Link (последний выбор переживает рестарт). */
+  const onDuoleafLinkTargetApplied = useCallback((root: string) => {
+    saveDuoleafLinkTarget(tabsStorage(), root);
   }, []);
 
   /**
@@ -683,7 +694,7 @@ export function DualPanelManager({
    * показывающие ту же папку. Корень приходит каноническим из backend —
    * трейлинг-слэш нормализуется перед сравнением.
    */
-  const onPhoneLinkEntriesChanged = useCallback(
+  const onDuoleafLinkEntriesChanged = useCallback(
     (dir: string) => {
       const normalize = (p: string): string => p.replace(/\/+$/, "") || "/";
       const target = normalize(dir);
@@ -696,11 +707,56 @@ export function DualPanelManager({
     [left, right],
   );
 
-  /** Листинг локальной директории для автодополнения пути цели Phone Link. */
-  const phoneLinkListDir = useCallback(
+  /** Листинг локальной директории для автодополнения пути цели Duoleaf Link. */
+  const duoleafLinkListDir = useCallback(
     (dir: string) => deps.loadDir(LOCAL_SOURCE, dir),
     [deps],
   );
+
+  // ── Живое обновление device-панелей (Duoleaf Link) ───────────────────────────
+  // Событие `deviceDirListed` (телефон прислал снимок расшаренной папки)
+  // перезагружает панели на phone-источнике: без этого панель, выбранная ДО
+  // расшаривания, оставалась бы пустой до ручного пере-выбора источника.
+  // Свежие панели достаются через ref: подписка живёт весь маунт, и замыкание
+  // не должно зависеть от идентичности panel-объектов каждого рендера.
+  const linkPanelsReloadRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    linkPanelsReloadRef.current = () => {
+      for (const panel of [left, right]) {
+        if (panel.source.kind === "device") {
+          void panel.reload();
+        }
+      }
+    };
+  });
+
+  const listenLinkEvents = deps.listenLinkEvents;
+  useEffect(() => {
+    if (listenLinkEvents === undefined) {
+      return;
+    }
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listenLinkEvents((event) => {
+      if (event.kind === "deviceDirListed") {
+        linkPanelsReloadRef.current();
+      }
+    })
+      .then((off) => {
+        if (disposed) {
+          off();
+        } else {
+          unlisten = off;
+        }
+      })
+      .catch(() => {
+        // Без подписки панели обновляются пере-выбором источника вручную.
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [listenLinkEvents]);
   const inactiveHasSelection = inactivePanel.selected.size > 0;
   const clearInactiveSelection = inactivePanel.clearSelection;
   useEffect(() => {
@@ -2660,16 +2716,16 @@ export function DualPanelManager({
           onClose={() => setArchiveMode(null)}
         />
       )}
-      {phoneLinkOpen && onPhoneLinkClose !== undefined && (
-        <PhoneLinkDialog
-          initialTarget={phoneLinkInitialTarget}
-          onTargetApplied={onPhoneLinkTargetApplied}
-          onEntriesChanged={onPhoneLinkEntriesChanged}
-          onClose={onPhoneLinkClose}
+      {duoleafLinkOpen && onDuoleafLinkClose !== undefined && (
+        <DuoleafLinkDialog
+          initialTarget={duoleafLinkInitialTarget}
+          onTargetApplied={onDuoleafLinkTargetApplied}
+          onEntriesChanged={onDuoleafLinkEntriesChanged}
+          onClose={onDuoleafLinkClose}
           deps={{
             // Листинг локальной ФС для автодополнения — тот же `deps.loadDir`,
             // что и у панелей (единый источник, а не отдельный сервис).
-            listDir: phoneLinkListDir,
+            listDir: duoleafLinkListDir,
           }}
         />
       )}

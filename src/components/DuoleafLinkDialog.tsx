@@ -1,13 +1,14 @@
 import type { JSX } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { PhoneLinkEvent, PhoneLinkStatus } from "@/types/phoneLink";
+import type { DuoleafLinkEvent, DuoleafLinkStatus } from "@/types/duoleafLink";
 import {
-  fetchPhoneLinkStatus as defaultStatus,
-  listenPhoneLinkEvents as defaultListenEvents,
-  setPhoneLinkRoot as defaultSetRoot,
-  startPhoneLink as defaultStart,
-  stopPhoneLink as defaultStop,
-} from "@/services/phoneLink";
+  DEFAULT_DUOLEAF_LINK_PORT,
+  fetchDuoleafLinkStatus as defaultStatus,
+  listenDuoleafLinkEvents as defaultListenEvents,
+  setDuoleafLinkRoot as defaultSetRoot,
+  startDuoleafLink as defaultStart,
+  stopDuoleafLink as defaultStop,
+} from "@/services/duoleafLink";
 import { copyTextToClipboard } from "@/services/clipboard";
 import type { ListDir } from "@/hooks/usePathSuggestions";
 import { usePathSuggestions } from "@/hooks/usePathSuggestions";
@@ -18,7 +19,7 @@ import { fsErrorText } from "@/lib/fsErrorText";
 import { formatSize } from "@/lib/fileSort";
 import { useSettings } from "@/settings/useSettings";
 import { useToast } from "@/toast/useToast";
-import styles from "./PhoneLinkDialog.module.css";
+import styles from "./DuoleafLinkDialog.module.css";
 
 /** Строка списка трансферов (агрегирует события по id). */
 interface TransferRow {
@@ -34,18 +35,19 @@ interface TransferRow {
 }
 
 /** Инъекция зависимостей — для тестируемости без Tauri. */
-export interface PhoneLinkDialogDeps {
-  readonly start: (root: string) => Promise<PhoneLinkStatus>;
+export interface DuoleafLinkDialogDeps {
+  /** `port` не задан (undefined) — ОС выбирает свободный порт сама. */
+  readonly start: (root: string, port?: number) => Promise<DuoleafLinkStatus>;
   readonly stop: () => Promise<void>;
-  readonly status: () => Promise<PhoneLinkStatus>;
-  readonly setRoot: (root: string) => Promise<PhoneLinkStatus>;
+  readonly status: () => Promise<DuoleafLinkStatus>;
+  readonly setRoot: (root: string) => Promise<DuoleafLinkStatus>;
   /** Листинг локальной директории для автодополнения пути цели. */
   readonly listDir: ListDir;
   readonly copyUrl: (url: string) => Promise<void>;
-  readonly listenEvents: (onEvent: (event: PhoneLinkEvent) => void) => Promise<() => void>;
+  readonly listenEvents: (onEvent: (event: DuoleafLinkEvent) => void) => Promise<() => void>;
 }
 
-const defaultDeps: PhoneLinkDialogDeps = {
+const defaultDeps: DuoleafLinkDialogDeps = {
   start: defaultStart,
   stop: defaultStop,
   status: defaultStatus,
@@ -57,7 +59,7 @@ const defaultDeps: PhoneLinkDialogDeps = {
   listenEvents: defaultListenEvents,
 };
 
-export interface PhoneLinkDialogProps {
+export interface DuoleafLinkDialogProps {
   /** Дефолтная цель приёма (уже с учётом персиста — считает вызывающий). */
   readonly initialTarget: string;
   /** Успешно применённая цель (персист + reload панелей — на вызывающем). */
@@ -68,35 +70,37 @@ export interface PhoneLinkDialogProps {
   readonly onClose: () => void;
   /**
    * Переопределение зависимостей (тесты / интеграция). Частичное: не заданные
-   * члены берутся из дефолтов (`services/phoneLink` + буфер обмена).
+   * члены берутся из дефолтов (`services/duoleafLink` + буфер обмена).
    */
-  readonly deps?: Partial<PhoneLinkDialogDeps>;
+  readonly deps?: Partial<DuoleafLinkDialogDeps>;
 }
 
 /** Верхний предел списка трансферов (старые строки вытесняются). */
 const MAX_ROWS = 50;
 
 /**
- * Диалог Phone Link: QR-карточка подключения, выбор целевой папки, список
+ * Диалог Duoleaf Link: QR-карточка подключения, выбор целевой папки, список
  * трансферов и управление каналом. Кастомный overlay (паттерн ArchiveDialog).
  */
-export function PhoneLinkDialog({
+export function DuoleafLinkDialog({
   initialTarget,
   onTargetApplied,
   onEntriesChanged,
   onClose,
   deps: depsOverrides,
-}: PhoneLinkDialogProps): JSX.Element {
+}: DuoleafLinkDialogProps): JSX.Element {
   const { t } = useSettings();
   const { show } = useToast();
   // Мерж дефолтов с переопределениями мемоизирован: эффекты ниже зависят от
   // идентичности `deps` — литерал пересоздавал бы подписку на каждом рендере.
-  const deps = useMemo<PhoneLinkDialogDeps>(
+  const deps = useMemo<DuoleafLinkDialogDeps>(
     () => ({ ...defaultDeps, ...depsOverrides }),
     [depsOverrides],
   );
-  const [status, setStatus] = useState<PhoneLinkStatus | null>(null);
+  const [status, setStatus] = useState<DuoleafLinkStatus | null>(null);
   const [targetDraft, setTargetDraft] = useState(initialTarget);
+  /** Порт веб-интерфейса канала (строкой — поле ввода; пусто = авто). */
+  const [portDraft, setPortDraft] = useState(String(DEFAULT_DUOLEAF_LINK_PORT));
   /** Применённый корень песочницы (по нему приходит uploadDone). */
   const [appliedTarget, setAppliedTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -111,7 +115,7 @@ export function PhoneLinkDialog({
   const [targetFocused, setTargetFocused] = useState(false);
   const [rows, setRows] = useState<readonly TransferRow[]>([]);
   /** Корень расшаренной телефоном папки (`null` — не расшарена). */
-  const [phoneSharedRoot, setPhoneSharedRoot] = useState<string | null>(null);
+  const [deviceSharedRoot, setDeviceSharedRoot] = useState<string | null>(null);
   /** Живой корень для обработчика событий (стейт не виден в замыкании). */
   const appliedTargetRef = useRef<string | null>(null);
 
@@ -132,6 +136,12 @@ export function PhoneLinkDialog({
           setAppliedTarget(s.root);
           appliedTargetRef.current = s.root;
           setTargetDraft(s.root);
+        }
+        // Канал уже работает (в т.ч. с портом 0 — ОС выбрала сама):
+        // показываем в поле ФАКТИЧЕСКИЙ порт, чтобы поле всегда отражало
+        // реальность и повторный старт после стопа переиспользовал его.
+        if (s.running && s.port !== null) {
+          setPortDraft(String(s.port));
         }
       })
       .catch(() => {
@@ -177,7 +187,7 @@ export function PhoneLinkDialog({
                   : r,
               ),
             );
-            show(t("phoneLink.uploadDoneToast", { name: event.finalName }), { variant: "success" });
+            show(t("duoleafLink.uploadDoneToast", { name: event.finalName }), { variant: "success" });
             {
               const root = appliedTargetRef.current;
               if (root !== null) {
@@ -188,7 +198,7 @@ export function PhoneLinkDialog({
           case "uploadFailed":
             setRows((prev) => prev.map((r) => (r.id === event.id ? { ...r, state: "failed" } : r)));
             show(
-              t("phoneLink.uploadFailedToast", { name: event.name, message: event.message }),
+              t("duoleafLink.uploadFailedToast", { name: event.name, message: event.message }),
               { variant: "warning" },
             );
             break;
@@ -198,16 +208,16 @@ export function PhoneLinkDialog({
                 r.id === event.id ? { ...r, bytes: event.bytes, state: "done" } : r,
               ),
             );
-            show(t("phoneLink.downloadDoneToast", { name: event.name }), { variant: "info" });
+            show(t("duoleafLink.downloadDoneToast", { name: event.name }), { variant: "info" });
             break;
           case "targetMissing":
             setTargetMissing(true);
-            show(t("phoneLink.targetMissing"), { variant: "warning" });
+            show(t("duoleafLink.targetMissing"), { variant: "warning" });
             break;
-          case "phoneDirListed":
-            setPhoneSharedRoot(event.root);
+          case "deviceDirListed":
+            setDeviceSharedRoot(event.root);
             break;
-          case "phoneFileRequested":
+          case "deviceFileRequested":
             setRows((prev) => [
               {
                 id: event.requestId,
@@ -223,14 +233,14 @@ export function PhoneLinkDialog({
             break;
           case "stopped":
             setRows([]);
-            setPhoneSharedRoot(null);
+            setDeviceSharedRoot(null);
             setStatus((prev) =>
               prev === null ? null : { ...prev, running: false, endpoints: [], port: null },
             );
             show(
               event.reason === "idle"
-                ? t("phoneLink.stopped.idle")
-                : t("phoneLink.stopped.manual"),
+                ? t("duoleafLink.stopped.idle")
+                : t("duoleafLink.stopped.manual"),
               { variant: "info" },
             );
             break;
@@ -291,11 +301,28 @@ export function PhoneLinkDialog({
 
   const running = status?.running ?? false;
 
+  // Порт применяется только при СТАРТЕ канала (перезапускать слушателя на
+  // лету нельзя — QR/токен у телефона уже в ходу). Пусто = порт 0 (авто).
+  const parsedPort = useMemo<{ port: number | undefined; error: string | null }>(() => {
+    const trimmed = portDraft.trim();
+    if (trimmed === "") {
+      return { port: undefined, error: null };
+    }
+    const n = Number(trimmed);
+    if (!Number.isInteger(n) || n < 1 || n > 65535) {
+      return { port: undefined, error: t("duoleafLink.portInvalid") };
+    }
+    return { port: n, error: null };
+  }, [portDraft, t]);
+
   const start = useCallback(async (): Promise<void> => {
+    if (parsedPort.error !== null) {
+      return;
+    }
     setError(null);
     setBusy(true);
     try {
-      const next = await deps.start(targetDraft);
+      const next = await deps.start(targetDraft, parsedPort.port);
       setStatus(next);
       setTargetMissing(false);
       if (next.root !== null) {
@@ -308,7 +335,7 @@ export function PhoneLinkDialog({
     } finally {
       setBusy(false);
     }
-  }, [deps, targetDraft, onTargetApplied]);
+  }, [deps, targetDraft, parsedPort, onTargetApplied]);
 
   const stop = useCallback(async (): Promise<void> => {
     setError(null);
@@ -354,7 +381,7 @@ export function PhoneLinkDialog({
     try {
       await deps.copyUrl(endpoint.url);
       setCopied(true);
-      show(t("phoneLink.copied"), { variant: "info" });
+      show(t("duoleafLink.copied"), { variant: "info" });
     } catch {
       show(endpoint.url, { variant: "info" });
     }
@@ -366,53 +393,53 @@ export function PhoneLinkDialog({
         className={styles.dialog}
         role="dialog"
         aria-modal="true"
-        aria-label={t("phoneLink.title")}
-        data-testid="phone-link-dialog"
+        aria-label={t("duoleafLink.title")}
+        data-testid="duoleaf-link-dialog"
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 className={styles.title}>{t("phoneLink.title")}</h2>
+        <h2 className={styles.title}>{t("duoleafLink.title")}</h2>
 
-        <p className={styles.statusLine} data-testid="phone-link-status">
+        <p className={styles.statusLine} data-testid="duoleaf-link-status">
           {running && status !== null
-            ? `${t("phoneLink.status.running", { host: status.host })} · ${t("phoneLink.idle", { secs: status.idleSecs })}`
-            : t("phoneLink.status.stopped")}
+            ? `${t("duoleafLink.status.running", { host: status.host })} · ${t("duoleafLink.idle", { secs: status.idleSecs })}`
+            : t("duoleafLink.status.stopped")}
         </p>
 
         {running && status?.tlsFingerprint != null && (
-          <p className={styles.hint} data-testid="phone-link-fingerprint">
-            {t("phoneLink.fingerprint", {
+          <p className={styles.hint} data-testid="duoleaf-link-fingerprint">
+            {t("duoleafLink.fingerprint", {
               fp: `${status.tlsFingerprint.slice(0, 16)}…`,
             })}
           </p>
         )}
 
-        {phoneSharedRoot !== null && (
-          <p className={styles.hint} data-testid="phone-link-phone-shared">
-            {t("phoneLink.phoneShared", { root: phoneSharedRoot })}
+        {deviceSharedRoot !== null && (
+          <p className={styles.hint} data-testid="duoleaf-link-device-shared">
+            {t("duoleafLink.deviceShared", { root: deviceSharedRoot })}
           </p>
         )}
 
         {running && endpoint !== undefined && status !== null && (
-          <div className={styles.qrCard} data-testid="phone-link-qr">
-            <p className={styles.qrHint}>{t("phoneLink.qrHint")}</p>
+          <div className={styles.qrCard} data-testid="duoleaf-link-qr">
+            <p className={styles.qrHint}>{t("duoleafLink.qrHint")}</p>
             <div
               className={styles.qr}
-              data-testid="phone-link-qr-image"
+              data-testid="duoleaf-link-qr-image"
               // QR-SVG генерирует наш backend (крейт qrcode) из URL с токеном —
               // не пользовательский ввод; XML-декларация вырезана на backend.
               dangerouslySetInnerHTML={{ __html: endpoint.qrSvg }}
             />
             {status.endpoints.length > 1 && (
               <div className={styles.endpointRow}>
-                <span className={styles.endpointLabel}>{t("phoneLink.endpoint")}</span>
+                <span className={styles.endpointLabel}>{t("duoleafLink.endpoint")}</span>
                 <div className={styles.endpointRoot} ref={endpointMenuRef}>
                   <button
                     type="button"
                     className={styles.endpointTrigger}
-                    aria-label={t("phoneLink.endpoint")}
+                    aria-label={t("duoleafLink.endpoint")}
                     aria-haspopup="true"
                     aria-expanded={endpointOpen}
-                    data-testid="phone-link-endpoint"
+                    data-testid="duoleaf-link-endpoint"
                     onClick={(e) => {
                       e.stopPropagation();
                       setEndpointOpen((v) => !v);
@@ -424,7 +451,7 @@ export function PhoneLinkDialog({
                     <div
                       className={styles.endpointMenu}
                       role="menu"
-                      data-testid="phone-link-endpoint-menu"
+                      data-testid="duoleaf-link-endpoint-menu"
                     >
                       {status.endpoints.map((ep, i) => (
                         <button
@@ -435,7 +462,7 @@ export function PhoneLinkDialog({
                             styles.endpointItem +
                             (i === endpointIndex ? ` ${styles.endpointItemActive}` : "")
                           }
-                          data-testid={`phone-link-endpoint-item-${i}`}
+                          data-testid={`duoleaf-link-endpoint-item-${i}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             setEndpointIndex(i);
@@ -456,23 +483,23 @@ export function PhoneLinkDialog({
                 type="button"
                 className={styles.button}
                 onClick={() => void copyUrl()}
-                data-testid="phone-link-copy"
+                data-testid="duoleaf-link-copy"
               >
-                {t("phoneLink.copyUrl")}
+                {t("duoleafLink.copyUrl")}
               </button>
             </div>
-            {copied && <p className={styles.copiedHint}>{t("phoneLink.copied")}</p>}
+            {copied && <p className={styles.copiedHint}>{t("duoleafLink.copied")}</p>}
           </div>
         )}
 
         <label className={styles.field}>
-          <span className={styles.label}>{t("phoneLink.target")}</span>
+          <span className={styles.label}>{t("duoleafLink.target")}</span>
           <input
             className={styles.input}
             type="text"
             value={targetDraft}
-            aria-label={t("phoneLink.target")}
-            data-testid="phone-link-target"
+            aria-label={t("duoleafLink.target")}
+            data-testid="duoleaf-link-target"
             spellCheck={false}
             onChange={(e) => setTargetDraft(e.target.value)}
             onFocus={() => setTargetFocused(true)}
@@ -488,8 +515,34 @@ export function PhoneLinkDialog({
               : {})}
           />
         </label>
+        <label className={styles.field}>
+          <span className={styles.label}>{t("duoleafLink.port")}</span>
+          <input
+            className={styles.input}
+            type="text"
+            inputMode="numeric"
+            value={portDraft}
+            disabled={running}
+            placeholder={t("duoleafLink.portAuto")}
+            aria-label={t("duoleafLink.port")}
+            data-testid="duoleaf-link-port"
+            spellCheck={false}
+            onChange={(e) => setPortDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void (running ? applyTarget() : start());
+              }
+            }}
+          />
+        </label>
+        {parsedPort.error !== null && (
+          <p className={styles.warning} role="alert">
+            {parsedPort.error}
+          </p>
+        )}
         {suggestions.length > 0 && targetFocused && (
-          <ul className={styles.suggestions} data-testid="phone-link-suggestions">
+          <ul className={styles.suggestions} data-testid="duoleaf-link-suggestions">
             {suggestions.map((s) => (
               <li key={s}>
                 <button
@@ -514,13 +567,13 @@ export function PhoneLinkDialog({
         )}
 
         {targetMissing && (
-          <p className={styles.warning} data-testid="phone-link-target-missing" role="alert">
-            {t("phoneLink.targetMissing")}
+          <p className={styles.warning} data-testid="duoleaf-link-target-missing" role="alert">
+            {t("duoleafLink.targetMissing")}
           </p>
         )}
 
-        <p className={styles.warning}>{t("phoneLink.securityWarning")}</p>
-        <p className={styles.hint}>{t("phoneLink.firewallHint")}</p>
+        <p className={styles.warning}>{t("duoleafLink.securityWarning")}</p>
+        <p className={styles.hint}>{t("duoleafLink.firewallHint")}</p>
 
         {error !== null && (
           <p className={styles.error} role="alert">
@@ -529,26 +582,26 @@ export function PhoneLinkDialog({
         )}
 
         <section className={styles.transfers}>
-          <h3 className={styles.transfersTitle}>{t("phoneLink.transfers")}</h3>
+          <h3 className={styles.transfersTitle}>{t("duoleafLink.transfers")}</h3>
           {rows.length === 0 ? (
-            <p className={styles.hint}>{t("phoneLink.transfers.empty")}</p>
+            <p className={styles.hint}>{t("duoleafLink.transfers.empty")}</p>
           ) : (
-            <ul className={styles.transferList} data-testid="phone-link-transfers">
+            <ul className={styles.transferList} data-testid="duoleaf-link-transfers">
               {rows.map((row) => (
                 <li key={row.id} className={styles.transferRow} data-state={row.state}>
                   <span className={styles.transferDir}>
                     {row.direction === "upload"
-                      ? t("phoneLink.upload")
-                      : t("phoneLink.download")}
+                      ? t("duoleafLink.upload")
+                      : t("duoleafLink.download")}
                   </span>
                   <span className={styles.transferName} title={row.finalName ?? row.name}>
                     {row.finalName ?? row.name}
                   </span>
                   <span className={styles.transferMeta}>
                     {row.state === "done"
-                      ? t("phoneLink.transfer.done")
+                      ? t("duoleafLink.transfer.done")
                       : row.state === "failed"
-                        ? t("phoneLink.transfer.failed")
+                        ? t("duoleafLink.transfer.failed")
                         : formatSize(row.bytes, false)}
                     {row.state === "active" && row.size > 0
                       ? ` / ${formatSize(row.size, false)}`
@@ -568,29 +621,29 @@ export function PhoneLinkDialog({
                 className={styles.primary}
                 disabled={busy || targetDraft === appliedTarget}
                 onClick={() => void applyTarget()}
-                data-testid="phone-link-apply"
+                data-testid="duoleaf-link-apply"
               >
-                {t("phoneLink.applyTarget")}
+                {t("duoleafLink.applyTarget")}
               </button>
               <button
                 type="button"
                 className={styles.button}
                 disabled={busy}
                 onClick={() => void stop()}
-                data-testid="phone-link-stop"
+                data-testid="duoleaf-link-stop"
               >
-                {t("phoneLink.stop")}
+                {t("duoleafLink.stop")}
               </button>
             </>
           ) : (
             <button
               type="button"
               className={styles.primary}
-              disabled={busy}
+              disabled={busy || parsedPort.error !== null}
               onClick={() => void start()}
-              data-testid="phone-link-start"
+              data-testid="duoleaf-link-start"
             >
-              {t("phoneLink.start")}
+              {t("duoleafLink.start")}
             </button>
           )}
           <button
@@ -598,7 +651,7 @@ export function PhoneLinkDialog({
             className={styles.button}
             disabled={busy}
             onClick={onClose}
-            data-testid="phone-link-close"
+            data-testid="duoleaf-link-close"
           >
             {t("action.cancel")}
           </button>

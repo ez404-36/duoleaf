@@ -1,10 +1,10 @@
 /**
- * Типы канала Phone Link, зеркалящие Rust `core::phone_link::service` и
- * `core::phone_link::server` (передача файлов «телефон ↔ ПК» по QR-коду).
+ * Типы канала Duoleaf Link, зеркалящие Rust `core::duoleaf_link::service` и
+ * `core::duoleaf_link::server` (передача файлов «устройство ↔ ПК» по QR-коду).
  */
 
-/** Один адрес подключения телефона (зеркало `PhoneLinkEndpoint`). */
-export interface PhoneLinkEndpoint {
+/** Один адрес подключения телефона (зеркало `DuoleafLinkEndpoint`). */
+export interface DuoleafLinkEndpoint {
   readonly ip: string;
   readonly port: number;
   /** Полный URL c токеном в фрагменте `#tk=` (не уходит в HTTP-запросы). */
@@ -13,45 +13,45 @@ export interface PhoneLinkEndpoint {
   readonly qrSvg: string;
 }
 
-/** Статус канала (зеркало `PhoneLinkStatus`, команда `phone_link_status`). */
-export interface PhoneLinkStatus {
+/** Статус канала (зеркало `DuoleafLinkStatus`, команда `duoleaf_link_status`). */
+export interface DuoleafLinkStatus {
   readonly running: boolean;
   readonly port: number | null;
   readonly host: string;
   readonly root: string | null;
   readonly idleSecs: number;
-  readonly endpoints: readonly PhoneLinkEndpoint[];
+  readonly endpoints: readonly DuoleafLinkEndpoint[];
   /** SHA-256 fingerprint leaf-сертификата канала (при запущенном канале). */
   readonly tlsFingerprint: string | null;
 }
 
 /** Причина остановки канала (зеркало `StopReason`). */
-export type PhoneLinkStopReason = "idle" | "manual";
+export type DuoleafLinkStopReason = "idle" | "manual";
 
 /**
- * Запись листинга расшаренной папки телефона (зеркало `PhoneEntry`).
+ * Запись листинга расшаренной папки телефона (зеркало `DeviceEntry`).
  */
-export interface PhoneEntry {
+export interface DeviceEntry {
   readonly name: string;
   readonly kind: "file" | "dir";
   readonly size: number;
 }
 
 /**
- * Снимок расшаренной папки телефона (зеркало `PhoneDirSnapshot`):
+ * Снимок расшаренной папки телефона (зеркало `DeviceDirSnapshot`):
  * дерево «относительный путь → записи», `""` — корень.
  */
-export interface PhoneDirSnapshot {
+export interface DeviceDirSnapshot {
   readonly root: string;
-  readonly dirs: Readonly<Record<string, readonly PhoneEntry[]>>;
+  readonly dirs: Readonly<Record<string, readonly DeviceEntry[]>>;
   readonly ts: number;
 }
 
 /**
- * Событие канала (зеркало `PhoneLinkEvent`, событие `phoneLink://event`).
+ * Событие канала (зеркало `DuoleafLinkEvent`, событие `duoleafLink://event`).
  * Discriminated union по `kind`.
  */
-export type PhoneLinkEvent =
+export type DuoleafLinkEvent =
   | { readonly kind: "uploadStarted"; readonly id: string; readonly name: string; readonly size: number }
   | { readonly kind: "uploadProgress"; readonly id: string; readonly bytes: number }
   | {
@@ -65,21 +65,19 @@ export type PhoneLinkEvent =
   | { readonly kind: "downloadStarted"; readonly id: string; readonly name: string; readonly size: number }
   | { readonly kind: "downloadDone"; readonly id: string; readonly name: string; readonly bytes: number }
   | { readonly kind: "targetMissing" }
-  | { readonly kind: "stopped"; readonly reason: PhoneLinkStopReason }
-  /** Телефон прислал листинг расшаренной папки (снимок одного уровня). */
+  | { readonly kind: "stopped"; readonly reason: DuoleafLinkStopReason }
+  /** Устройство прислал листинг расшаренной папки (рекурсивный снимок). */
   | {
-      readonly kind: "phoneDirListed";
+      readonly kind: "deviceDirListed";
       readonly root: string;
-      readonly dir: string;
-      readonly entries: readonly PhoneEntry[];
+      readonly dirs: Readonly<Record<string, readonly DeviceEntry[]>>;
     }
-  /** ПК запросил файл у телефона (телефон должен ответить стримом). */
-  | { readonly kind: "phoneFileRequested"; readonly requestId: string; readonly path: string }
-  /** Телефон закрыл вкладку / потерян handle расшаренной папки. */
-  | { readonly kind: "phoneLost" };
+  /** ПК запросил файл у телефона (устройство должно ответить стримом). */
+  | { readonly kind: "deviceFileRequested"; readonly requestId: string; readonly path: string }
+  /** Устройство закрыло вкладку / потерян handle расшаренной папки. */
 
-/** Type guard: значение — {@link PhoneLinkEndpoint}. */
-export function isPhoneLinkEndpoint(value: unknown): value is PhoneLinkEndpoint {
+/** Type guard: значение — {@link DuoleafLinkEndpoint}. */
+export function isDuoleafLinkEndpoint(value: unknown): value is DuoleafLinkEndpoint {
   if (typeof value !== "object" || value === null) {
     return false;
   }
@@ -92,8 +90,8 @@ export function isPhoneLinkEndpoint(value: unknown): value is PhoneLinkEndpoint 
   );
 }
 
-/** Type guard: значение — {@link PhoneLinkStatus}. */
-export function isPhoneLinkStatus(value: unknown): value is PhoneLinkStatus {
+/** Type guard: значение — {@link DuoleafLinkStatus}. */
+export function isDuoleafLinkStatus(value: unknown): value is DuoleafLinkStatus {
   if (typeof value !== "object" || value === null) {
     return false;
   }
@@ -105,12 +103,12 @@ export function isPhoneLinkStatus(value: unknown): value is PhoneLinkStatus {
     (v.root === null || typeof v.root === "string") &&
     typeof v.idleSecs === "number" &&
     Array.isArray(v.endpoints) &&
-    v.endpoints.every(isPhoneLinkEndpoint)
+    v.endpoints.every(isDuoleafLinkEndpoint)
   );
 }
 
-/** Type guard: значение — {@link PhoneEntry}. */
-export function isPhoneEntry(value: unknown): value is PhoneEntry {
+/** Type guard: значение — {@link DeviceEntry}. */
+export function isDeviceEntry(value: unknown): value is DeviceEntry {
   if (typeof value !== "object" || value === null) {
     return false;
   }
@@ -122,8 +120,8 @@ export function isPhoneEntry(value: unknown): value is PhoneEntry {
   );
 }
 
-/** Type guard: значение — {@link PhoneDirSnapshot}. */
-export function isPhoneDirSnapshot(value: unknown): value is PhoneDirSnapshot {
+/** Type guard: значение — {@link DeviceDirSnapshot}. */
+export function isDeviceDirSnapshot(value: unknown): value is DeviceDirSnapshot {
   if (typeof value !== "object" || value === null) {
     return false;
   }
@@ -137,17 +135,17 @@ export function isPhoneDirSnapshot(value: unknown): value is PhoneDirSnapshot {
     return false;
   }
   return Object.values(v.dirs as Record<string, unknown>).every(
-    (entries) => Array.isArray(entries) && entries.every(isPhoneEntry),
+    (entries) => Array.isArray(entries) && entries.every(isDeviceEntry),
   );
 }
 
 /**
- * Type guard: значение — {@link PhoneLinkEvent}.
+ * Type guard: значение — {@link DuoleafLinkEvent}.
  *
  * payload события приходит через границу Tauri — форма валидируется на
  * приёме (валидация на границе, а не `as`-каст на месте потребления).
  */
-export function isPhoneLinkEvent(value: unknown): value is PhoneLinkEvent {
+export function isDuoleafLinkEvent(value: unknown): value is DuoleafLinkEvent {
   if (typeof value !== "object" || value === null) {
     return false;
   }
@@ -175,7 +173,7 @@ export function isPhoneLinkEvent(value: unknown): value is PhoneLinkEvent {
       return true;
     case "stopped":
       return v.reason === "idle" || v.reason === "manual";
-    case "phoneDirListed": {
+    case "deviceDirListed": {
       if (
         typeof v.root !== "string" ||
         typeof v.dirs !== "object" ||
@@ -185,13 +183,11 @@ export function isPhoneLinkEvent(value: unknown): value is PhoneLinkEvent {
         return false;
       }
       return Object.values(v.dirs as Record<string, unknown>).every(
-        (entries) => Array.isArray(entries) && entries.every(isPhoneEntry),
+        (entries) => Array.isArray(entries) && entries.every(isDeviceEntry),
       );
     }
-    case "phoneFileRequested":
+    case "deviceFileRequested":
       return typeof v.requestId === "string" && typeof v.path === "string";
-    case "phoneLost":
-      return true;
     default:
       return false;
   }

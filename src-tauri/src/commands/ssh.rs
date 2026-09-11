@@ -184,7 +184,7 @@ pub async fn ssh_connect(
 /// категоризации, переводить нечего, показывается технический текст.
 #[tauri::command]
 pub fn ssh_set_password(alias: String, password: String) -> Result<(), CommandError> {
-    KeyringStore
+    KeyringStore::default()
         .set_password(&alias, &password)
         .map_err(|e| CommandError::other(e.to_string()))
 }
@@ -196,7 +196,7 @@ pub fn ssh_set_password(alias: String, password: String) -> Result<(), CommandEr
 /// [`ssh_set_password`]). Отсутствие записи — не ошибка.
 #[tauri::command]
 pub fn ssh_delete_password(alias: String) -> Result<(), CommandError> {
-    KeyringStore
+    KeyringStore::default()
         .delete_password(&alias)
         .map_err(|e| CommandError::other(e.to_string()))
 }

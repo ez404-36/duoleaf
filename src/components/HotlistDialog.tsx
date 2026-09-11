@@ -217,8 +217,8 @@ export function HotlistDialog({
         label:
           source.kind === "local"
             ? t("hostSelector.local")
-            : source.kind === "phone"
-              ? t("hostSelector.phone")
+            : source.kind === "device"
+              ? t("hostSelector.device")
               : source.alias,
       })),
     ],

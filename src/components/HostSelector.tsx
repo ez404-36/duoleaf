@@ -1,7 +1,7 @@
 import type { JSX } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { PanelSource } from "@/types/panel";
-import { LOCAL_SOURCE, PHONE_SOURCE } from "@/types/panel";
+import { LOCAL_SOURCE, DEVICE_SOURCE } from "@/types/panel";
 import type { SshHost } from "@/types/sshHost";
 import * as sshInventory from "@/services/sshInventory";
 import type { FsError } from "@/types/fsError";
@@ -106,8 +106,8 @@ export function HostSelector({ source, onSelect, deps = defaultDeps }: HostSelec
   const currentLabel =
     source.kind === "local"
       ? t("hostSelector.local")
-      : source.kind === "phone"
-        ? t("hostSelector.phone")
+      : source.kind === "device"
+        ? t("hostSelector.device")
         : source.alias;
 
   const select = (target: PanelSource): void => {
@@ -154,14 +154,14 @@ export function HostSelector({ source, onSelect, deps = defaultDeps }: HostSelec
           <button
             type="button"
             role="menuitem"
-            className={cx(styles.item, source.kind === "phone" && styles.itemActive)}
-            data-testid="host-selector-phone"
+            className={cx(styles.item, source.kind === "device" && styles.itemActive)}
+            data-testid="host-selector-device"
             onClick={(e) => {
               e.stopPropagation();
-              select(PHONE_SOURCE);
+              select(DEVICE_SOURCE);
             }}
           >
-            {t("hostSelector.phone")}
+            {t("hostSelector.device")}
           </button>
           {hosts !== null &&
             (hosts.length === 0 ? (

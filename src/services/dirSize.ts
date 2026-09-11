@@ -34,7 +34,7 @@ export interface DirSizeHandle {
 
 /** Источник панели → спецификация источника подсчёта для backend. */
 function dirSizeSource(source: PanelSource): Record<string, unknown> {
-  if (source.kind === "phone") {
+  if (source.kind === "device") {
     throw new Error("подсчёт размера папки телефона не поддерживается");
   }
   return source.kind === "local"

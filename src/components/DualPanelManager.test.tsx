@@ -9,6 +9,7 @@ import { DRAG_MIME } from "@/lib/dragPayload";
 import type { FileEntry } from "@/types/sftp";
 import type { ViewContent } from "@/types/fsView";
 import type { PanelSource } from "@/types/panel";
+import type { DuoleafLinkEvent } from "@/types/duoleafLink";
 import { FsError } from "@/types/fsError";
 import type { DualPanelDeps } from "./DualPanelManager";
 import { DualPanelManager } from "./DualPanelManager";
@@ -1450,16 +1451,16 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     expect(deps.connect).not.toHaveBeenCalled();
   });
 
-  // Регрессия: phone-источник не имел своей ветки в resolveInitialPathFor и
+  // Регрессия: device-источник не имел своей ветки в resolveInitialPathFor и
   // открывался на initialPath (домашняя директория ЛОКАЛЬНОГО пользователя,
   // "/home") — листинг телефона строится из снимка с относительными ключами
   // ("" — корень), поэтому панель оставалась пустой на чужом пути.
-  it("выбор «Телефон» открывает корень расшаренной папки (/), а не local home", async () => {
+  it("выбор «Устройство» открывает корень расшаренной папки (/), а не local home", async () => {
     const user = userEvent.setup();
     const deps = makeDeps({
       loadDir: vi.fn((source: PanelSource) =>
         Promise.resolve(
-          source.kind === "phone"
+          source.kind === "device"
             ? [file("DCIM", "directory"), file("photo.jpg")]
             : [file("a.txt"), file("dir", "directory")],
         ),
@@ -1467,11 +1468,51 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     });
     await renderReady(deps);
     await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
-    await user.click(screen.getByTestId("host-selector-phone"));
-    await waitFor(() => expect(deps.loadDir).toHaveBeenCalledWith({ kind: "phone" }, "/"));
+    await user.click(screen.getByTestId("host-selector-device"));
+    await waitFor(() => expect(deps.loadDir).toHaveBeenCalledWith({ kind: "device" }, "/"));
     expect(await screen.findByTestId("panel-row-photo.jpg")).toBeInTheDocument();
     // local-строк в ЛЕВОЙ панели больше нет (правая остаётся local).
     expect(screen.getByTestId("panel-list-left").querySelector('[data-testid="panel-row-a.txt"]')).toBeNull();
+  });
+
+  // Регрессия: панель, переключённая на «Устройство» ДО расшаривания папки,
+  // оставалась пустой навсегда — событие deviceDirListed никто не транслировал
+  // в перезагрузку листинга (его слушал только открытый DuoleafLinkDialog).
+  it("deviceDirListed перезагружает device-панель — папка появляется без пере-выбора источника", async () => {
+    const user = userEvent.setup();
+    let deviceShared = false;
+    let onLinkEvent: ((event: DuoleafLinkEvent) => void) | undefined;
+    const deps = makeDeps({
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "device"
+            ? deviceShared
+              ? [file("dc.jpg")]
+              : []
+            : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+      listenLinkEvents: vi.fn((onEvent: (event: DuoleafLinkEvent) => void): Promise<() => void> => {
+        onLinkEvent = onEvent;
+        return Promise.resolve(() => {});
+      }),
+    });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(screen.getByTestId("host-selector-device"));
+    await waitFor(() => expect(deps.loadDir).toHaveBeenCalledWith({ kind: "device" }, "/"));
+    // Снимок ещё не пришёл — панель пуста.
+    expect(
+      screen.getByTestId("panel-list-left").querySelector('[data-testid="panel-row-dc.jpg"]'),
+    ).toBeNull();
+    // Устройство расшарил папку — событие доходит до менеджера, панель обновляется.
+    deviceShared = true;
+    onLinkEvent?.({
+      kind: "deviceDirListed",
+      root: "DCIM",
+      dirs: { "": [{ name: "dc.jpg", kind: "file", size: 1 }] },
+    });
+    expect(await screen.findByTestId("panel-row-dc.jpg")).toBeInTheDocument();
   });
 
   it("без deps.connect переключение на remote-источник происходит немедленно", async () => {
@@ -3731,20 +3772,20 @@ describe("DualPanelManager — Phone Link", () => {
     endpoints: [],
   };
 
-  it("phoneLinkOpen рендерит диалог с целью активной локальной панели", async () => {
+  it("duoleafLinkOpen рендерит диалог с целью активной локальной панели", async () => {
     const deps = makeDeps();
     render(
       <DualPanelManager
         deps={deps}
         initialPath="/home"
-        phoneLinkOpen
-        onPhoneLinkClose={vi.fn()}
+        duoleafLinkOpen
+        onDuoleafLinkClose={vi.fn()}
       />,
     );
     await screen.findAllByTestId("panel-row-a.txt");
-    expect(await screen.findByTestId("phone-link-dialog")).toBeInTheDocument();
+    expect(await screen.findByTestId("duoleaf-link-dialog")).toBeInTheDocument();
     // Дефолтная цель — путь активной панели (persists нет, панель local).
-    expect(screen.getByTestId("phone-link-target")).toHaveValue("/home");
+    expect(screen.getByTestId("duoleaf-link-target")).toHaveValue("/home");
   });
 
   it("uploadDone в папке панели перезагружает локальную панель", async () => {
@@ -3752,7 +3793,7 @@ describe("DualPanelManager — Phone Link", () => {
     const invokeMock = vi.mocked(invoke);
     invokeMock.mockImplementation((cmd: string) =>
       Promise.resolve(
-        cmd === "phone_link_status"
+        cmd === "duoleaf_link_status"
           ? runningStatus
           : cmd === "ssh_list_hosts" || cmd === "bookmarks_list" || cmd === "history_list"
             ? []
@@ -3762,7 +3803,7 @@ describe("DualPanelManager — Phone Link", () => {
     let handler: ((e: { payload: unknown }) => void) | undefined;
     vi.mocked(listen).mockImplementation(
       ((event: string, h: (e: { payload: unknown }) => void) => {
-        if (event === "phoneLink://event") {
+        if (event === "duoleafLink://event") {
           handler = h;
         }
         return Promise.resolve(() => {});
@@ -3772,8 +3813,8 @@ describe("DualPanelManager — Phone Link", () => {
       <DualPanelManager
         deps={deps}
         initialPath="/home"
-        phoneLinkOpen
-        onPhoneLinkClose={vi.fn()}
+        duoleafLinkOpen
+        onDuoleafLinkClose={vi.fn()}
       />,
     );
     // Статус применён: канал running с корнем /home.
@@ -3793,7 +3834,7 @@ describe("DualPanelManager — Phone Link", () => {
     const invokeMock = vi.mocked(invoke);
     invokeMock.mockImplementation((cmd: string) =>
       Promise.resolve(
-        cmd === "phone_link_status"
+        cmd === "duoleaf_link_status"
           ? { ...runningStatus, root: "/tmp/other" }
           : cmd === "ssh_list_hosts" || cmd === "bookmarks_list" || cmd === "history_list"
             ? []
@@ -3803,7 +3844,7 @@ describe("DualPanelManager — Phone Link", () => {
     let handler: ((e: { payload: unknown }) => void) | undefined;
     vi.mocked(listen).mockImplementation(
       ((event: string, h: (e: { payload: unknown }) => void) => {
-        if (event === "phoneLink://event") {
+        if (event === "duoleafLink://event") {
           handler = h;
         }
         return Promise.resolve(() => {});
@@ -3813,8 +3854,8 @@ describe("DualPanelManager — Phone Link", () => {
       <DualPanelManager
         deps={deps}
         initialPath="/home"
-        phoneLinkOpen
-        onPhoneLinkClose={vi.fn()}
+        duoleafLinkOpen
+        onDuoleafLinkClose={vi.fn()}
       />,
     );
     expect(await screen.findByText(/Канал запущен/)).toBeInTheDocument();
@@ -3835,9 +3876,9 @@ describe("DualPanelManager — Phone Link", () => {
     const invokeMock = vi.mocked(invoke);
     invokeMock.mockImplementation((cmd: string) =>
       Promise.resolve(
-        cmd === "phone_link_status"
+        cmd === "duoleaf_link_status"
           ? runningStatus
-          : cmd === "phone_link_set_root"
+          : cmd === "duoleaf_link_set_root"
             ? { ...runningStatus, root: "/tmp/new" }
             : cmd === "ssh_list_hosts" || cmd === "bookmarks_list" || cmd === "history_list"
               ? []
@@ -3848,18 +3889,18 @@ describe("DualPanelManager — Phone Link", () => {
       <DualPanelManager
         deps={deps}
         initialPath="/home"
-        phoneLinkOpen
-        onPhoneLinkClose={vi.fn()}
+        duoleafLinkOpen
+        onDuoleafLinkClose={vi.fn()}
       />,
     );
     expect(await screen.findByText(/Канал запущен/)).toBeInTheDocument();
     // Смена цели кнопкой «Применить» — пользовательский выбор, он персистится.
-    const input = await screen.findByTestId("phone-link-target");
+    const input = await screen.findByTestId("duoleaf-link-target");
     await user.clear(input);
     await user.type(input, "/tmp/new");
-    await user.click(screen.getByTestId("phone-link-apply"));
+    await user.click(screen.getByTestId("duoleaf-link-apply"));
     await waitFor(() => {
-      expect(localStorage.getItem("duoleaf.phoneLink.target")).toBe("/tmp/new");
+      expect(localStorage.getItem("duoleaf.link.target")).toBe("/tmp/new");
     });
   });
 });

@@ -2,21 +2,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { FsError } from "@/types/fsError";
-import type { PhoneLinkStatus } from "@/types/phoneLink";
+import type { DuoleafLinkStatus } from "@/types/duoleafLink";
 import {
-  fetchPhoneDir,
-  fetchPhoneFile,
-  fetchPhoneLinkStatus,
-  listenPhoneLinkEvents,
-  setPhoneLinkRoot,
-  startPhoneLink,
-  stopPhoneLink,
-} from "./phoneLink";
+  fetchDeviceDir,
+  fetchDeviceFile,
+  fetchDuoleafLinkStatus,
+  listenDuoleafLinkEvents,
+  setDuoleafLinkRoot,
+  startDuoleafLink,
+  stopDuoleafLink,
+} from "./duoleafLink";
 
 const invokeMock = vi.mocked(invoke);
 const listenMock = vi.mocked(listen);
 
-const runningStatus: PhoneLinkStatus = {
+const runningStatus: DuoleafLinkStatus = {
   running: true,
   port: 53123,
   host: "pc",
@@ -39,29 +39,36 @@ beforeEach(() => {
   invokeMock.mockResolvedValue(undefined);
 });
 
-describe("startPhoneLink", () => {
-  it("вызывает phone_link_start с корнем и возвращает статус", async () => {
+describe("startDuoleafLink", () => {
+  it("вызывает duoleaf_link_start с корнем и возвращает статус", async () => {
     invokeMock.mockResolvedValueOnce(runningStatus);
-    const status = await startPhoneLink("/home/user");
-    expect(invokeMock).toHaveBeenCalledWith("phone_link_start", { root: "/home/user" });
+    const status = await startDuoleafLink("/home/user");
+    // Порт не задан → null → backend Option=None → bind на 0 (ОС сама).
+    expect(invokeMock).toHaveBeenCalledWith("duoleaf_link_start", { root: "/home/user", port: null });
     expect(status).toEqual(runningStatus);
   });
 
+  it("передаёт явный порт в duoleaf_link_start", async () => {
+    invokeMock.mockResolvedValueOnce(runningStatus);
+    await startDuoleafLink("/home/user", 46000);
+    expect(invokeMock).toHaveBeenCalledWith("duoleaf_link_start", { root: "/home/user", port: 46000 });
+  });
+
   it("нормализует реджект в FsError", async () => {
-    invokeMock.mockRejectedValueOnce({ code: "phoneLinkNoNetwork", params: {}, message: "x" });
-    await expect(startPhoneLink("/home")).rejects.toBeInstanceOf(FsError);
+    invokeMock.mockRejectedValueOnce({ code: "duoleafLinkNoNetwork", params: {}, message: "x" });
+    await expect(startDuoleafLink("/home")).rejects.toBeInstanceOf(FsError);
   });
 
   it("отвергает некорректный статус без as-каста", async () => {
     invokeMock.mockResolvedValueOnce({ running: "yes" });
-    await expect(startPhoneLink("/home")).rejects.toThrow("некорректный статус");
+    await expect(startDuoleafLink("/home")).rejects.toThrow("некорректный статус");
   });
 });
 
-describe("stopPhoneLink / fetchPhoneLinkStatus / setPhoneLinkRoot", () => {
-  it("stop вызывает phone_link_stop", async () => {
-    await stopPhoneLink();
-    expect(invokeMock).toHaveBeenCalledWith("phone_link_stop");
+describe("stopDuoleafLink / fetchDuoleafLinkStatus / setDuoleafLinkRoot", () => {
+  it("stop вызывает duoleaf_link_stop", async () => {
+    await stopDuoleafLink();
+    expect(invokeMock).toHaveBeenCalledWith("duoleaf_link_stop");
   });
 
   it("status валидирует payload", async () => {
@@ -74,24 +81,24 @@ describe("stopPhoneLink / fetchPhoneLinkStatus / setPhoneLinkRoot", () => {
       tlsFingerprint: null,
       endpoints: [],
     });
-    const status = await fetchPhoneLinkStatus();
+    const status = await fetchDuoleafLinkStatus();
     expect(status.running).toBe(false);
   });
 
   it("set_root передаёт путь и возвращает обновлённый статус", async () => {
     invokeMock.mockResolvedValueOnce({ ...runningStatus, root: "/tmp/next" });
-    const status = await setPhoneLinkRoot("/tmp/next");
-    expect(invokeMock).toHaveBeenCalledWith("phone_link_set_root", { root: "/tmp/next" });
+    const status = await setDuoleafLinkRoot("/tmp/next");
+    expect(invokeMock).toHaveBeenCalledWith("duoleaf_link_set_root", { root: "/tmp/next" });
     expect(status.root).toBe("/tmp/next");
   });
 
   it("status с некорректным endpoints отвергается", async () => {
     invokeMock.mockResolvedValueOnce({ ...runningStatus, endpoints: [{ ip: 1 }] });
-    await expect(fetchPhoneLinkStatus()).rejects.toThrow("некорректный статус");
+    await expect(fetchDuoleafLinkStatus()).rejects.toThrow("некорректный статус");
   });
 });
 
-describe("listenPhoneLinkEvents", () => {
+describe("listenDuoleafLinkEvents", () => {
   it("доставляет валидные события и отбрасывает мусор", async () => {
     const unlisten = vi.fn();
     let handler: ((e: { payload: unknown }) => void) | undefined;
@@ -102,9 +109,9 @@ describe("listenPhoneLinkEvents", () => {
       },
     );
     const onEvent = vi.fn();
-    const off = await listenPhoneLinkEvents(onEvent);
+    const off = await listenDuoleafLinkEvents(onEvent);
 
-    expect(listenMock).toHaveBeenCalledWith("phoneLink://event", expect.any(Function));
+    expect(listenMock).toHaveBeenCalledWith("duoleafLink://event", expect.any(Function));
     handler?.({ payload: { kind: "uploadDone", id: "a1", name: "f.bin", finalName: "f.bin", bytes: 10 } });
     expect(onEvent).toHaveBeenCalledWith({
       kind: "uploadDone",
@@ -132,67 +139,67 @@ describe("listenPhoneLinkEvents", () => {
       },
     );
     const onEvent = vi.fn();
-    await listenPhoneLinkEvents(onEvent);
+    await listenDuoleafLinkEvents(onEvent);
 
     handler?.({
       payload: {
-        kind: "phoneDirListed",
+        kind: "deviceDirListed",
         root: "Camera",
         dirs: { "": [{ name: "a.jpg", kind: "file", size: 1 }] },
       },
     });
     expect(onEvent).toHaveBeenLastCalledWith({
-      kind: "phoneDirListed",
+      kind: "deviceDirListed",
       root: "Camera",
       dirs: { "": [{ name: "a.jpg", kind: "file", size: 1 }] },
     });
 
-    handler?.({ payload: { kind: "phoneFileRequested", requestId: "r1", path: "a.jpg" } });
+    handler?.({ payload: { kind: "deviceFileRequested", requestId: "r1", path: "a.jpg" } });
     expect(onEvent).toHaveBeenLastCalledWith({
-      kind: "phoneFileRequested",
+      kind: "deviceFileRequested",
       requestId: "r1",
       path: "a.jpg",
     });
 
     // Мусорные phone-события отбрасываются.
     onEvent.mockClear();
-    handler?.({ payload: { kind: "phoneDirListed", root: 42 } });
-    handler?.({ payload: { kind: "phoneFileRequested", requestId: "r2" } });
+    handler?.({ payload: { kind: "deviceDirListed", root: 42 } });
+    handler?.({ payload: { kind: "deviceFileRequested", requestId: "r2" } });
     expect(onEvent).not.toHaveBeenCalled();
   });
 });
 
-describe("fetchPhoneDir / fetchPhoneFile", () => {
-  it("fetchPhoneDir возвращает снимок", async () => {
+describe("fetchDeviceDir / fetchDeviceFile", () => {
+  it("fetchDeviceDir возвращает снимок", async () => {
     const snapshot = {
       root: "Camera",
       ts: 100,
       dirs: { "": [{ name: "a.jpg", kind: "file", size: 5 }] },
     };
     invokeMock.mockResolvedValueOnce(snapshot);
-    expect(await fetchPhoneDir()).toEqual(snapshot);
+    expect(await fetchDeviceDir()).toEqual(snapshot);
   });
 
-  it("fetchPhoneDir возвращает null для пустого ответа", async () => {
+  it("fetchDeviceDir возвращает null для пустого ответа", async () => {
     invokeMock.mockResolvedValueOnce(null);
-    expect(await fetchPhoneDir()).toBeNull();
+    expect(await fetchDeviceDir()).toBeNull();
   });
 
-  it("fetchPhoneDir отвергает некорректный снимок", async () => {
+  it("fetchDeviceDir отвергает некорректный снимок", async () => {
     invokeMock.mockResolvedValueOnce({ root: 42 });
-    await expect(fetchPhoneDir()).rejects.toThrow("некорректный снимок");
+    await expect(fetchDeviceDir()).rejects.toThrow("некорректный снимок");
   });
 
-  it("fetchPhoneFile конвертирует number[] в Uint8Array", async () => {
+  it("fetchDeviceFile конвертирует number[] в Uint8Array", async () => {
     invokeMock.mockResolvedValueOnce([1, 2, 3]);
-    const bytes = await fetchPhoneFile("a.jpg");
+    const bytes = await fetchDeviceFile("a.jpg");
     expect(bytes).toBeInstanceOf(Uint8Array);
     expect(Array.from(bytes)).toEqual([1, 2, 3]);
-    expect(invokeMock).toHaveBeenCalledWith("phone_link_fetch_phone_file", { path: "a.jpg" });
+    expect(invokeMock).toHaveBeenCalledWith("duoleaf_link_fetch_device_file", { path: "a.jpg" });
   });
 
-  it("fetchPhoneFile отвергает некорректный ответ", async () => {
+  it("fetchDeviceFile отвергает некорректный ответ", async () => {
     invokeMock.mockResolvedValueOnce("binary");
-    await expect(fetchPhoneFile("a.jpg")).rejects.toThrow("некорректный ответ");
+    await expect(fetchDeviceFile("a.jpg")).rejects.toThrow("некорректный ответ");
   });
 });

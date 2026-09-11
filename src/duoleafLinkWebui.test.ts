@@ -22,17 +22,20 @@ import { fileURLToPath } from "node:url";
 // не от cwd, чтобы путь не зависел от того, откуда запущен vitest.
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WEBUI = readFileSync(
-  resolve(ROOT, "src-tauri/src/core/phone_link/assets/webui.html"),
+  resolve(ROOT, "src-tauri/src/core/duoleaf_link/assets/webui.html"),
   "utf8",
 );
 
-describe("phone_link webui", () => {
+describe("duoleaf_link webui", () => {
   it("грузится встроенной константой PAGE", () => {
-    expect(WEBUI).toContain("<title>Duoleaf Phone Link</title>");
+    expect(WEBUI).toContain("<title>Duoleaf Link</title>");
     // Базовая разметка блоков upload/листинга файлов.
     expect(WEBUI).toContain('id="drop"');
     expect(WEBUI).toContain('id="files"');
     expect(WEBUI).toContain('id="crumbs"');
+    // Канал работает с любым устройством (телефон/планшет) — формулировки
+    // без привязки к «телефону».
+    expect(WEBUI).not.toMatch(/[Тт]елефон|Phone/);
   });
 
   it("upload шлёт /api/upload с cwd в параметре path", () => {
@@ -87,5 +90,42 @@ describe("phone_link webui", () => {
     for (const id of referenced) {
       expect(WEBUI, `getElementById("${id}") не найден в HTML`).toContain(`id="${id}"`);
     }
+  });
+
+  // Диагностика реального кейса: выбор папки на телефоне мог молча не
+  // завершаться (частичная реализация FSA / перезагрузка страницы в момент
+  // выбора). Страница обязана показывать статус каждого шага — тап, выбор,
+  // чтение, отправка, готово — и не умирать молча на синхронном исключении.
+  it("расшаривание сообщает статус каждого шага и ловит синхронные ошибки", () => {
+    expect(WEBUI).toMatch(/shareOpening/);
+    expect(WEBUI).toMatch(/sharePicked/);
+    expect(WEBUI).toMatch(/shareReading/);
+    expect(WEBUI).toMatch(/shareSending/);
+    expect(WEBUI).toMatch(/shareOk/);
+    expect(WEBUI).toMatch(/try\s*\{[\s\S]*showDirectoryPicker[\s\S]*\}\s*catch/);
+  });
+
+  // Спиннер на время выбор→чтение→отправка: в Chrome на большой папке
+  // страница «повисала» без признаков жизни (реальный отзыв пользователя).
+   it("показывает спиннер, пока идёт выбор/чтение/отправка папки", () => {
+     expect(WEBUI).toMatch(/id="shareSpin"/);
+     expect(WEBUI).toMatch(/@keyframes\s+spin/);
+     // Спиннер скрыт по умолчанию и переключается hidden-ом на границах потока.
+     expect(WEBUI).toMatch(/\.spin\[hidden\]\s*\{\s*display:\s*none/);
+     expect(WEBUI).toMatch(/shareSpin\.hidden\s*=\s*false/);
+   });
+
+  // Реальный кейс: токен ротируется на каждый старт канала, порт —
+  // фиксированный, поэтому старая вкладка устройства открывается, но все
+  // запросы получают 401. Страница обязана различать 401 («ссылка устарела —
+  // откройте свежую из приложения») от сетевого offline.
+  it("401 помечается как устаревшая ссылка с actionable-подсказкой (ru/en)", () => {
+    expect(WEBUI).toMatch(/r\.status === 401/);
+    expect(WEBUI).toMatch(/staleLink = true/);
+    expect(WEBUI).toMatch(/function showStaleLink/);
+    expect(WEBUI).toMatch(/stale: "ссылка устарела"/);
+    expect(WEBUI).toMatch(/stale: "link is stale"/);
+    expect(WEBUI).toMatch(/Откройте свежую ссылку из приложения/);
+    expect(WEBUI).toMatch(/Open the fresh link from the app/);
   });
 });

@@ -1,8 +1,8 @@
-//! HTTP-сервер Phone Link: axum-роутер, токен-аутентификация, песочница,
+//! HTTP-сервер Duoleaf Link: axum-роутер, токен-аутентификация, песочница,
 //! стриминговые upload/download/zip.
 //!
-//! Контракт (см. план `передача-файлов-телефон-пк-по-qr-коду.md`):
-//! - `GET /` — встроенная страница телефона (без токена: секрет живёт в
+//! Контракт (см. план `передача-файлов-устройство-пк-по-qr-коду.md`):
+//! - `GET /` — встроенная страница устройства (без токена: секрет живёт в
 //!   URL-фрагменте `#tk=`, который не уходит в запросы);
 //! - `/api/*` — токен через `Authorization: Bearer` (страница) или `?tk=`
 //!   (прямые ссылки `<a>`, не умеющие заголовки);
@@ -16,15 +16,17 @@
 
 use std::io;
 use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::task::{Context, Poll};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
-use axum::extract::{Query, Request, State};
+use axum::extract::{ConnectInfo, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
@@ -45,23 +47,34 @@ use super::webui;
 /// Порог накопления байт между событиями прогресса upload (128 КиБ).
 const PROGRESS_CHUNK: u64 = 128 * 1024;
 
-/// Размер буфера чтения при отдаче файла телефону.
+/// Размер буфера чтения при отдаче файла устройствоу.
 const READ_CHUNK: usize = 64 * 1024;
 
 /// Максимум записей в одном ZIP-запросе.
 const MAX_ZIP_ENTRIES: usize = 1000;
 
-/// Максимум записей в одном листинге расшаренной папки телефона.
-const MAX_PHONE_ENTRIES: usize = 5000;
+/// Максимум записей в одном листинге расшаренной папки устройства.
+const MAX_DEVICE_ENTRIES: usize = 5000;
 
-/// Таймаут ожидания ответа телефона на запрос файла (phone → PC fetch).
-pub const PHONE_FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// Rate-limit неудачных auth-попыток (паттерн proc_mix `http_server`):
+/// не более [`AUTH_FAIL_LIMIT`] промахов с одного IP за
+/// [`AUTH_FAIL_WINDOW_SECS`]; переполнивший IP получает 429 ДО сравнения
+/// токена — flood не узнаёт, совпал бы токен.
+const AUTH_FAIL_LIMIT: u32 = 10;
+const AUTH_FAIL_WINDOW_SECS: u64 = 60;
+
+/// Ротация журнала запросов: файл больше этого размера переименовывается в
+/// `<имя>.1` (одна генерация, как в proc_mix `log.rs`).
+const LOG_MAX_BYTES: u64 = 1024 * 1024;
+
+/// Таймаут ожидания ответа устройства на запрос файла (phone → PC fetch).
+pub const DEVICE_FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Время жизни временного zip-файла после отдачи (отложенная уборка).
 const ZIP_TTL: Duration = Duration::from_secs(60 * 60);
 
-/// Приёмник событий Phone Link (в командном слое — `app.emit`).
-pub type EventSink = Arc<dyn Fn(PhoneLinkEvent) + Send + Sync>;
+/// Приёмник событий Duoleaf Link (в командном слое — `app.emit`).
+pub type EventSink = Arc<dyn Fn(DuoleafLinkEvent) + Send + Sync>;
 
 /// Причина остановки канала (для события `stopped`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -73,11 +86,11 @@ pub enum StopReason {
     Manual,
 }
 
-/// Событие канала (DTO события `phoneLink://event`).
+/// Событие канала (DTO события `duoleafLink://event`).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-pub enum PhoneLinkEvent {
-    /// Телефон начал загрузку файла на ПК.
+pub enum DuoleafLinkEvent {
+    /// Устройство начал загрузку файла на ПК.
     UploadStarted { id: String, name: String, size: u64 },
     /// Прогресс загрузки (троттлинг по [`PROGRESS_CHUNK`]).
     UploadProgress { id: String, bytes: u64 },
@@ -85,7 +98,7 @@ pub enum PhoneLinkEvent {
     UploadDone { id: String, name: String, final_name: String, bytes: u64 },
     /// Загрузка сорвалась (сеть/диск/лимит).
     UploadFailed { id: String, name: String, message: String },
-    /// Телефон начал скачивать файл/ZIP с ПК.
+    /// Устройство начал скачивать файл/ZIP с ПК.
     DownloadStarted { id: String, name: String, size: u64 },
     /// Скачивание завершено (поток дочитан до конца).
     DownloadDone { id: String, name: String, bytes: u64 },
@@ -93,19 +106,19 @@ pub enum PhoneLinkEvent {
     TargetMissing,
     /// Канал остановлен (idle-автостоп или вручную).
     Stopped { reason: StopReason },
-    /// Телефон прислал листинг расшаренной папки (рекурсивный снимок).
-    PhoneDirListed {
+    /// Устройство прислал листинг расшаренной папки (рекурсивный снимок).
+    DeviceDirListed {
         /// Имя расшаренной папки.
         root: String,
         /// Листинги по относительным путям.
-        dirs: HashMap<String, Vec<PhoneEntry>>,
+        dirs: HashMap<String, Vec<DeviceEntry>>,
     },
-    /// ПК запросил файл у телефона; телефон должен ответить стримом на
-    /// `POST /api/phone/stream/{request_id}`.
-    PhoneFileRequested { request_id: String, path: String },
+    /// ПК запросил файл у устройства; устройство должен ответить стримом на
+    /// `POST /api/device/stream/{request_id}`.
+    DeviceFileRequested { request_id: String, path: String },
 }
 
-/// Конфигурация сервера Phone Link.
+/// Конфигурация сервера Duoleaf Link.
 pub struct ServerConfig {
     /// Корень песочницы (меняется на лету через [`ServerState::set_root`]).
     pub root: PathBuf,
@@ -115,115 +128,149 @@ pub struct ServerConfig {
     pub max_upload_bytes: Option<u64>,
     /// Максимум одновременных upload (семафор).
     pub max_concurrent_uploads: usize,
+    /// Адреса (IP-литералы), на которых сервер анонсирован — основа
+    /// Host-gate против DNS-rebinding (loopback дописывается в
+    /// [`ServerState::new`]).
+    pub allowed_hosts: Vec<String>,
+    /// Файл журнала запросов (`None` — не писать; DI-тесты).
+    pub request_log: Option<PathBuf>,
 }
 
 /// Разделяемое состояние сервера.
 pub struct ServerState {
     cfg: ServerConfig,
     events: EventSink,
-    /// Мутируемый корень песочницы: смена цели не рвёт сессию телефона.
+    /// Мутируемый корень песочницы: смена цели не рвёт сессию устройства.
     root: RwLock<PathBuf>,
     /// Unix-время последнего авторизованного запроса (для idle-автостопа).
     last_activity: AtomicU64,
     upload_slots: Semaphore,
-    /// Последний снимок листинга расшаренной папки телефона.
-    /// `None` — телефон ещё ничего не прислал (фича недоступна).
-    phone_dir: RwLock<Option<PhoneDirSnapshot>>,
-    /// Активные запросы «ПК просит файл у телефона»: requestId → sender.
-    /// Телефон, получив задание через poll, отвечает
-    /// `POST /api/phone/stream/{requestId}` с телом файла.
+    /// Последний снимок листинга расшаренной папки устройства.
+    /// `None` — устройство ещё ничего не прислал (фича недоступна).
+    device_dir: RwLock<Option<DeviceDirSnapshot>>,
+    /// Активные запросы «ПК просит файл у устройства»: requestId → sender.
+    /// Устройство, получив задание через poll, отвечает
+    /// `POST /api/device/stream/{requestId}` с телом файла.
     pending_fetches: StdMutex<HashMap<String, tokio::sync::oneshot::Sender<Vec<u8>>>>,
-    /// Очередь заданий для телефона (FIFO): телефон забирает по одному
-    /// через `GET /api/phone/poll`.
-    phone_jobs: StdMutex<VecDeque<PhoneJob>>,
+    /// Очередь заданий для устройства (FIFO): устройство забирает по одному
+    /// через `GET /api/device/poll`.
+    device_jobs: StdMutex<VecDeque<DeviceJob>>,
+    /// Разрешённые Host-имена (без порта, lowercase): IP-литералы анонса
+    /// + loopback. См. [`host_gate`].
+    allowed_hosts: Vec<String>,
+    /// Файл журнала запросов; `None` — не писать.
+    request_log: Option<PathBuf>,
+    /// Сериализация аппендов журнала (несколько запросов параллельно).
+    log_lock: StdMutex<()>,
+    /// Неудачные auth-попытки по IP: IP → (счётчик, начало окна unix-сек).
+    /// См. [`AUTH_FAIL_LIMIT`].
+    auth_failures: StdMutex<HashMap<IpAddr, (u32, u64)>>,
 }
 
-/// Задание для телефона: прочитать файл и отдать стримом.
+/// Задание для устройства: прочитать файл и отдать стримом.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct PhoneJob {
+pub struct DeviceJob {
     pub request_id: String,
     pub path: String,
 }
 
-/// Снимок расшаренной папки телефона: дерево «относительный путь → записи».
-/// Ключ `""` — корень расшаренной папки. Рекурсия ограничена телефоном
+/// Снимок расшаренной папки устройства: дерево «относительный путь → записи».
+/// Ключ `""` — корень расшаренной папки. Рекурсия ограничена устройствоом
 /// (глубина/число записей — на стороне webui, сервер дополнительно режет
-/// по [`MAX_PHONE_ENTRIES`] суммарно).
+/// по [`MAX_DEVICE_ENTRIES`] суммарно).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct PhoneDirSnapshot {
+pub struct DeviceDirSnapshot {
     /// Имя расшаренной папки (для заголовка панели).
     pub root: String,
     /// Листинги по относительным путям (`""` — корень).
-    pub dirs: HashMap<String, Vec<PhoneEntry>>,
+    pub dirs: HashMap<String, Vec<DeviceEntry>>,
     /// Unix-время снимка (сек).
     pub ts: u64,
 }
 
-/// Запись листинга телефона.
+/// Запись листинга устройства.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct PhoneEntry {
+pub struct DeviceEntry {
     pub name: String,
     pub kind: String, // "file" | "dir"
     pub size: u64,
 }
 
-/// Тело `POST /api/phone/list` от телефона (рекурсивный снимок).
+/// Тело `POST /api/device/list` от устройства (рекурсивный снимок).
 #[derive(Deserialize)]
-struct PhoneDirPayload {
+struct DeviceDirPayload {
     /// Имя расшаренной папки.
     root: String,
     /// Листинги по относительным путям.
-    dirs: HashMap<String, Vec<PhoneEntry>>,
+    dirs: HashMap<String, Vec<DeviceEntry>>,
 }
 
 impl ServerState {
     /// Строит состояние сервера.
     #[must_use]
     pub fn new(cfg: ServerConfig, events: EventSink) -> Arc<Self> {
+        // Host-gate: к IP-литералам анонса добавляем mDNS-имя (endpoint
+        // `duoleaf.local` из диалога) и loopback — ПК открывает веб-интерфейс
+        // и с localhost (проверка QR без устройства).
+        let mut allowed_hosts = cfg.allowed_hosts.clone();
+        allowed_hosts.extend(
+            [
+                "localhost",
+                "127.0.0.1",
+                "::1",
+                super::mdns::MDNS_HOST_LABEL,
+            ]
+            .iter()
+            .map(|s| (*s).to_string()),
+        );
         Arc::new(Self {
             root: RwLock::new(cfg.root.clone()),
             last_activity: AtomicU64::new(now_secs()),
             upload_slots: Semaphore::new(cfg.max_concurrent_uploads),
-            phone_dir: RwLock::new(None),
+            device_dir: RwLock::new(None),
             pending_fetches: StdMutex::new(HashMap::new()),
-            phone_jobs: StdMutex::new(VecDeque::new()),
+            device_jobs: StdMutex::new(VecDeque::new()),
+            allowed_hosts,
+            request_log: cfg.request_log.clone(),
+            log_lock: StdMutex::new(()),
+            auth_failures: StdMutex::new(HashMap::new()),
             cfg,
             events,
         })
     }
 
-    /// Последний снимок листинга телефона (`None` — недоступен).
+    /// Последний снимок листинга устройства (`None` — недоступен).
     #[must_use]
-    pub async fn phone_dir(&self) -> Option<PhoneDirSnapshot> {
-        self.phone_dir.read().await.clone()
+    pub async fn device_dir(&self) -> Option<DeviceDirSnapshot> {
+        self.device_dir.read().await.clone()
     }
 
     /// Сбрасывает снимок и снимает все активные fetch-и (при остановке канала).
-    pub async fn clear_phone_dir(&self) {
-        *self.phone_dir.write().await = None;
+    pub async fn clear_device_dir(&self) {
+        *self.device_dir.write().await = None;
         self.drop_fetches();
     }
 
     /// Обновляет снимок и рассылает событие `phoneDirListed`.
-    async fn set_phone_dir(&self, root: String, dirs: HashMap<String, Vec<PhoneEntry>>) {
-        *self.phone_dir.write().await = Some(PhoneDirSnapshot {
+    async fn set_device_dir(&self, root: String, dirs: HashMap<String, Vec<DeviceEntry>>) {
+        *self.device_dir.write().await = Some(DeviceDirSnapshot {
             root,
             dirs,
             ts: now_secs(),
         });
         // Клон snapshot-а для события берём из state — единый источник.
-        if let Some(snapshot) = self.phone_dir.read().await.clone() {
-            self.emit(PhoneLinkEvent::PhoneDirListed {
+        if let Some(snapshot) = self.device_dir.read().await.clone() {
+            self.emit(DuoleafLinkEvent::DeviceDirListed {
                 root: snapshot.root,
                 dirs: snapshot.dirs,
             });
         }
     }
 
-    /// Регистрирует запрос файла у телефона. Возвращает receiver для ответа.
+    /// Регистрирует запрос файла у устройства. Возвращает receiver для ответа.
     pub(crate) fn register_fetch(
         &self,
         request_id: String,
@@ -236,7 +283,7 @@ impl ServerState {
         rx
     }
 
-    /// Телефон отвечает байтами файла. `false` — requestId не найден
+    /// Устройство отвечает байтами файла. `false` — requestId не найден
     /// (истёк таймаут или уже отвечен).
     fn complete_fetch(&self, request_id: &str, bytes: Vec<u8>) -> bool {
         match self
@@ -250,20 +297,20 @@ impl ServerState {
         }
     }
 
-    /// Ставит задание в очередь телефона (fetch от ПК).
-    pub fn queue_phone_job(&self, job: PhoneJob) {
-        self.phone_jobs
+    /// Ставит задание в очередь устройства (fetch от ПК).
+    pub fn queue_device_job(&self, job: DeviceJob) {
+        self.device_jobs
             .lock()
-            .expect("phone_jobs мьютекс")
+            .expect("device_jobs мьютекс")
             .push_back(job);
     }
 
-    /// Телефон забирает очередное задание (`GET /api/phone/poll`).
+    /// Устройство забирает очередное задание (`GET /api/device/poll`).
     /// `None` — очередь пуста.
-    fn pop_phone_job(&self) -> Option<PhoneJob> {
-        self.phone_jobs
+    fn pop_device_job(&self) -> Option<DeviceJob> {
+        self.device_jobs
             .lock()
-            .expect("phone_jobs мьютекс")
+            .expect("device_jobs мьютекс")
             .pop_front()
     }
 
@@ -273,7 +320,7 @@ impl ServerState {
             .lock()
             .expect("pending_fetches мьютекс")
             .clear();
-        self.phone_jobs.lock().expect("phone_jobs мьютекс").clear();
+        self.device_jobs.lock().expect("device_jobs мьютекс").clear();
     }
 
     /// Текущий корень песочницы.
@@ -299,13 +346,51 @@ impl ServerState {
         now_secs().saturating_sub(self.last_activity.load(Ordering::Relaxed))
     }
 
-    pub(crate) fn emit(&self, event: PhoneLinkEvent) {
+    pub(crate) fn emit(&self, event: DuoleafLinkEvent) {
         (self.events)(event);
     }
 
     /// Эмитит событие наружу (используется фасадом для `stopped`).
-    pub fn emit_public(&self, event: PhoneLinkEvent) {
+    pub fn emit_public(&self, event: DuoleafLinkEvent) {
         self.emit(event)
+    }
+
+    /// Исчерпал ли IP лимит неудачных auth-попыток в текущем окне.
+    fn auth_fail_exceeded(&self, ip: IpAddr) -> bool {
+        let map = self.auth_failures.lock().expect("auth_failures мьютекс");
+        match map.get(&ip) {
+            Some((count, start)) => {
+                *count >= AUTH_FAIL_LIMIT
+                    && now_secs().saturating_sub(*start) < AUTH_FAIL_WINDOW_SECS
+            }
+            None => false,
+        }
+    }
+
+    /// Регистрирует неудачную auth-попытку IP (новое окно, если старое истекло).
+    fn auth_fail_record(&self, ip: IpAddr) {
+        let mut map = self.auth_failures.lock().expect("auth_failures мьютекс");
+        let now = now_secs();
+        match map.get_mut(&ip) {
+            Some((count, start)) if now.saturating_sub(*start) < AUTH_FAIL_WINDOW_SECS => {
+                *count += 1;
+            }
+            Some((count, start)) => {
+                *count = 1;
+                *start = now;
+            }
+            None => {
+                map.insert(ip, (1, now));
+            }
+        }
+    }
+
+    /// Успешная auth сбрасывает счётчик IP.
+    fn auth_fail_reset(&self, ip: IpAddr) {
+        self.auth_failures
+            .lock()
+            .expect("auth_failures мьютекс")
+            .remove(&ip);
     }
 }
 
@@ -325,7 +410,7 @@ fn random_id() -> String {
 }
 
 /// Публичный генератор id запросов файла (используется сервисом для
-/// `phoneFileRequested` — того же формата, что и трансферы).
+/// `deviceFileRequested` — того же формата, что и трансферы).
 #[must_use]
 pub fn random_id_public() -> String {
     random_id()
@@ -351,7 +436,7 @@ fn sandbox_status(e: &SandboxError) -> StatusCode {
 /// Ответ об ошибке песочницы (с `targetMissing`-событием при пропавшем корне).
 fn sandbox_err(state: &ServerState, e: SandboxError) -> Response {
     if e.is_root_unavailable() {
-        state.emit(PhoneLinkEvent::TargetMissing);
+        state.emit(DuoleafLinkEvent::TargetMissing);
     }
     err_json(sandbox_status(&e), &e.to_string())
 }
@@ -366,9 +451,9 @@ pub fn router(state: Arc<ServerState>) -> Router {
         .route("/api/list", get(list))
         .route("/api/download", get(download))
         .route("/api/zip", post(zip))
-        .route("/api/phone/list", post(phone_list_post))
-        .route("/api/phone/stream/{request_id}", post(phone_stream_post))
-        .route("/api/phone/poll", get(phone_poll))
+        .route("/api/device/list", post(device_list_post))
+        .route("/api/device/stream/{request_id}", post(device_stream_post))
+        .route("/api/device/poll", get(device_poll))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
@@ -376,7 +461,121 @@ pub fn router(state: Arc<ServerState>) -> Router {
     Router::new()
         .route("/", get(index))
         .merge(api)
+        // Host-gate — снаружи auth: чужой Host отсекается до сравнения
+        // токена (fail closed при отсутствии Host).
+        .layer(middleware::from_fn_with_state(state.clone(), host_gate))
+        // Request log — самый внешний слой: пишет и 403 gate-а, и 401 auth-а.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            request_log_middleware,
+        ))
+        // Security-заголовки — на все ответы (страница + API).
+        .layer(middleware::from_fn(security_headers))
         .with_state(state)
+}
+
+/// Security-заголовки для всех ответов. Страница self-contained (инлайн
+/// script/style), внешние ресурсы ей не нужны — CSP запрещает их навсегда,
+/// что исключает целый класс будущих регрессий (внешний скрипт/фрейминг).
+async fn security_headers(req: Request, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        ),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    resp
+}
+
+/// Query-часть URI с замаскированным значением `tk`: токен (попадает в
+/// запасные ссылки скачивания `?tk=`) не должен оседать в журнале.
+fn sanitize_path(path_and_query: &str) -> String {
+    let (path, query) = match path_and_query.split_once('?') {
+        Some((p, q)) => (p, q),
+        None => return path_and_query.to_string(),
+    };
+    let masked: Vec<String> = query
+        .split('&')
+        .map(|kv| {
+            if kv.starts_with("tk=") {
+                "tk=…".to_string()
+            } else {
+                kv.to_string()
+            }
+        })
+        .collect();
+    format!("{path}?{}", masked.join("&"))
+}
+
+/// Host-заголовок без порта; IPv6-литералы — в скобках (`[::1]:8443` →
+/// `::1`). Голый IPv6 (`::1`, несколько `:`) портом не считается.
+fn host_without_port(host: &str) -> &str {
+    if let Some(rest) = host.strip_prefix('[') {
+        return match rest.find(']') {
+            Some(end) => &rest[..end],
+            None => host,
+        };
+    }
+    match host.rfind(':') {
+        // До последнего `:` есть ещё `:` — это голый IPv6, не «host:port».
+        Some(idx) if host[..idx].contains(':') => host,
+        Some(idx) => &host[..idx],
+        None => host,
+    }
+}
+
+/// Разрешён ли Host запроса (защита от DNS-rebinding, паттерн proc_mix
+/// `http_server` guard): страница/API не должны отвечать на чужие имена
+/// (evil.com → LAN IP). Сравнение без учёта регистра, порт не участвует;
+/// завершающая точка имени (`duoleaf.local.` — FQDN-форма) допускается.
+fn is_host_allowed(host: &str, allowed: &[String]) -> bool {
+    let h = host_without_port(host.trim())
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    allowed.iter().any(|a| a == &h)
+}
+
+/// Gate DNS-rebinding: authority запроса (Host-заголовок в HTTP/1.1 или
+/// `:authority` в HTTP/2 — он попадает в `req.uri()` и заголовка `Host`
+/// у h2-клиентов просто НЕТ) обязан быть литералом одного из адресов
+/// анонса или loopback. Стоит ДО auth-middleware и покрывает и страницу,
+/// и `/api/*`; отсутствие authority — fail closed (заимствовано из
+/// proc_mix, дополнено h2-веткой: без неё браузеры, согласовавшие h2 по
+/// ALPN, получали 403 на всё).
+async fn host_gate(
+    State(state): State<Arc<ServerState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let header_host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok());
+    let received = header_host
+        .map(ToOwned::to_owned)
+        .or_else(|| req.uri().host().map(str::to_owned));
+    let allowed = received
+        .as_deref()
+        .map(|h| is_host_allowed(h, &state.allowed_hosts))
+        .unwrap_or(false);
+    if !allowed {
+        // Полученный authority включаем в ответ: единственный способ
+        // диагностировать «какой Host прислал браузер» без доступа к
+        // устройству. Значение уже провалидировано как ASCII (to_str).
+        return err_json(
+            StatusCode::FORBIDDEN,
+            &format!("forbidden host: {}", received.as_deref().unwrap_or("<none>")),
+        );
+    }
+    next.run(req).await
 }
 
 /// Запускает HTTPS-сервер на готовом слушателе до отмены `shutdown`.
@@ -390,7 +589,7 @@ pub async fn serve(
     listener: TcpListener,
     state: Arc<ServerState>,
     shutdown: CancellationToken,
-    tls: crate::core::phone_link::tls::TlsMaterial,
+    tls: crate::core::duoleaf_link::tls::TlsMaterial,
 ) -> io::Result<()> {
     let app = router(state);
     // rustls 0.23 требует явной установки CryptoProvider до первого
@@ -413,7 +612,9 @@ pub async fn serve(
     let std_listener = listener.into_std()?;
     let server =
         axum_server::tls_rustls::from_tcp_rustls(std_listener, config).handle(handle.clone());
-    let serve_fut = server.serve(app.into_make_service());
+    // `with_connect_info` кладёт в extension-ы адрес клиента — нужен
+    // rate-limit-у неудачных auth-попыток.
+    let serve_fut = server.serve(app.into_make_service_with_connect_info::<SocketAddr>());
     tokio::pin!(serve_fut);
     // Ловушка `tokio::select! { biased; shutdown => graceful, serve => … }`:
     // после отмены токена ветка shutdown остаётся Ready навсегда и с `biased`
@@ -422,7 +623,7 @@ pub async fn serve(
     tokio::select! {
         _ = shutdown.cancelled() => {
             // `graceful_shutdown(None)` — ждать опустошения всех соединений
-            // без таймаута: пока телефон докачивает файл, сервер держит
+            // без таймаута: пока устройство докачивает файл, сервер держит
             // соединение.
             handle.graceful_shutdown(None);
             serve_fut.await
@@ -432,11 +633,28 @@ pub async fn serve(
 }
 
 /// Токен-аутентификация `/api/*`: `Authorization: Bearer <tk>` или `?tk=`.
+/// Перед сравнением токена — rate-limit по IP (паттерн proc_mix): переполнивший
+/// лимит промахов IP получает 429, не узнав, совпал бы токен.
 async fn auth_middleware(
     State(state): State<Arc<ServerState>>,
     req: Request,
     next: Next,
 ) -> Response {
+    // IP клиента появляется в extension-ах через
+    // `into_make_service_with_connect_info` (в oneshot-тестах отсутствует —
+    // rate-limit тогда не применяется, сам auth не меняется).
+    let ip = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip());
+    if let Some(ip) = ip {
+        if state.auth_fail_exceeded(ip) {
+            return err_json(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many failed attempts, retry later",
+            );
+        }
+    }
     let presented = req
         .headers()
         .get(header::AUTHORIZATION)
@@ -447,10 +665,60 @@ async fn auth_middleware(
     match presented {
         Some(tk) if state.cfg.token.verify(&tk) => {
             state.touch();
+            if let Some(ip) = ip {
+                state.auth_fail_reset(ip);
+            }
             next.run(req).await
         }
-        _ => err_json(StatusCode::UNAUTHORIZED, "invalid token"),
+        _ => {
+            if let Some(ip) = ip {
+                state.auth_fail_record(ip);
+            }
+            err_json(StatusCode::UNAUTHORIZED, "invalid token")
+        }
     }
+}
+
+/// Журнал запросов (best-effort, паттерн proc_mix `log.rs`): метод, путь
+/// (со замаскированным `tk`), статус, длительность — в файл с ротацией.
+/// Ошибки журнала никогда не валят запрос; `None`-путь — не пишем.
+async fn request_log_middleware(
+    State(state): State<Arc<ServerState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let started = Instant::now();
+    let method = req.method().to_string();
+    let path = sanitize_path(&req.uri().to_string());
+    let resp = next.run(req).await;
+    if let Some(path_buf) = state.request_log.clone() {
+        let line = format!(
+            "{} {} {} {}ms\n",
+            now_secs(),
+            method,
+            path,
+            started.elapsed().as_millis()
+        );
+        let _guard = state.log_lock.lock().expect("log_lock мьютекс");
+        let _ = append_log(&path_buf, &line);
+    }
+    resp
+}
+
+/// Аппендит строку в журнал с ротацией: файл больше [`LOG_MAX_BYTES`]
+/// переименовывается в `<имя>.1` (одна генерация), новый начинается с нуля.
+fn append_log(path: &Path, line: &str) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if fs::metadata(path).map(|m| m.len()).unwrap_or(0) > LOG_MAX_BYTES {
+        let mut rotated = path.as_os_str().to_owned();
+        rotated.push(".1");
+        let _ = fs::rename(path, PathBuf::from(rotated));
+    }
+    use std::io::Write;
+    let mut f = fs::OpenOptions::new().create(true).append(true).open(path)?;
+    f.write_all(line.as_bytes())
 }
 
 /// Значение параметра query-строки (первое вхождение; без percent-декодинга —
@@ -477,7 +745,7 @@ struct HealthResponse {
 
 async fn health(State(state): State<Arc<ServerState>>) -> Json<HealthResponse> {
     Json(HealthResponse {
-        app: "Duoleaf Phone Link",
+        app: "Duoleaf Link",
         version: crate::app_version(),
         host: super::net::host_label(),
         idle_secs: state.idle_secs(),
@@ -491,7 +759,7 @@ struct UploadQuery {
     /// Относительный путь внутри песочницы, в который грузится файл.
     /// Дефолт `""` — корень песочницы. Папка должна уже существовать
     /// (либо берётся из `cwd`, присылаемого браузером файлов). Создавать
-    /// директории по upload нельзя — иначе телефон может «создать»
+    /// директории по upload нельзя — иначе устройство может «создать»
     /// что-то вне легитимного дерева.
     #[serde(default)]
     path: String,
@@ -566,7 +834,7 @@ async fn upload(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
-    state.emit(PhoneLinkEvent::UploadStarted { id: id.clone(), name: name.clone(), size: expected });
+    state.emit(DuoleafLinkEvent::UploadStarted { id: id.clone(), name: name.clone(), size: expected });
 
     // Temp пишем рядом с целью — иначе параллельные upload-ы в одну папку
     // делят один temp-каталог и порождают «.duoleaf-<id>.part» под именами,
@@ -574,7 +842,7 @@ async fn upload(
     let temp = target_dir.join(format!("{TEMP_PREFIX}{id}.part"));
     match stream_to_file(&state, &id, &name, &temp, &final_path, body).await {
         Ok(bytes) => {
-            state.emit(PhoneLinkEvent::UploadDone {
+            state.emit(DuoleafLinkEvent::UploadDone {
                 id,
                 name,
                 final_name: final_name.clone(),
@@ -596,7 +864,7 @@ async fn upload(
                 }
                 UploadFailure::Other(m) => (StatusCode::INTERNAL_SERVER_ERROR, m.clone()),
             };
-            state.emit(PhoneLinkEvent::UploadFailed {
+            state.emit(DuoleafLinkEvent::UploadFailed {
                 id,
                 name,
                 message: message.clone(),
@@ -647,7 +915,7 @@ async fn stream_to_file(
         since_progress += chunk.len() as u64;
         if since_progress >= PROGRESS_CHUNK {
             since_progress = 0;
-            state.emit(PhoneLinkEvent::UploadProgress { id: id.to_string(), bytes: written });
+            state.emit(DuoleafLinkEvent::UploadProgress { id: id.to_string(), bytes: written });
         }
     }
     file.flush().await.map_err(|e| other(format!("ошибка записи: {e}")))?;
@@ -680,34 +948,34 @@ struct SharedEntry {
     mtime: u64,
 }
 
-/// `GET /api/phone/poll` — телефон забирает очередное задание на чтение
+/// `GET /api/device/poll` — устройство забирает очередное задание на чтение
 /// файла. Пустая очередь → `{}` (не 204: webui ожидает JSON).
-async fn phone_poll(State(state): State<Arc<ServerState>>) -> Response {
-    match state.pop_phone_job() {
+async fn device_poll(State(state): State<Arc<ServerState>>) -> Response {
+    match state.pop_device_job() {
         Some(job) => Json(job).into_response(),
         None => Json(serde_json::json!({})).into_response(),
     }
 }
 
-/// `POST /api/phone/list` — телефон присылает рекурсивный снимок расшаренной
+/// `POST /api/device/list` — устройство присылает рекурсивный снимок расшаренной
 /// папки.
 ///
 /// Санитизация: ключи dirs — относительные пути без `..`; имена записей —
 /// без разделителей/`..`/управляющих символов; суммарно не больше
-/// [`MAX_PHONE_ENTRIES`] записей.
-async fn phone_list_post(
+/// [`MAX_DEVICE_ENTRIES`] записей.
+async fn device_list_post(
     State(state): State<Arc<ServerState>>,
-    Json(payload): Json<PhoneDirPayload>,
+    Json(payload): Json<DeviceDirPayload>,
 ) -> Response {
     let root = payload.root.trim().to_string();
     if root.is_empty() {
         return err_json(StatusCode::BAD_REQUEST, "пустое имя расшаренной папки");
     }
     let total: usize = payload.dirs.values().map(Vec::len).sum();
-    if total > MAX_PHONE_ENTRIES {
+    if total > MAX_DEVICE_ENTRIES {
         return err_json(
             StatusCode::PAYLOAD_TOO_LARGE,
-            &format!("слишком много записей: {total} > {MAX_PHONE_ENTRIES}"),
+            &format!("слишком много записей: {total} > {MAX_DEVICE_ENTRIES}"),
         );
     }
     let mut dirs = HashMap::with_capacity(payload.dirs.len());
@@ -736,13 +1004,13 @@ async fn phone_list_post(
     }
     // Корень обязан быть: пустой снимок бессмысленен.
     dirs.entry(String::new()).or_default();
-    state.set_phone_dir(root, dirs).await;
+    state.set_device_dir(root, dirs).await;
     StatusCode::NO_CONTENT.into_response()
 }
 
-/// `POST /api/phone/stream/{request_id}` — телефон отвечает байтами файла
-/// на запрос ПК (`phoneFileRequested`).
-async fn phone_stream_post(
+/// `POST /api/device/stream/{request_id}` — устройство отвечает байтами файла
+/// на запрос ПК (`deviceFileRequested`).
+async fn device_stream_post(
     State(state): State<Arc<ServerState>>,
     axum::extract::Path(request_id): axum::extract::Path<String>,
     body: Body,
@@ -784,11 +1052,11 @@ async fn list(State(state): State<Arc<ServerState>>, Query(q): Query<PathQuery>)
     while let Ok(Some(entry)) = rd.next_entry().await {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with(TEMP_PREFIX) {
-            // Служебные temp-файлы не показываются телефону.
+            // Служебные temp-файлы не показываются устройствоу.
             continue;
         }
         let path = entry.path();
-        // Метаданные со следованием по симлинку: телефону важен фактический
+        // Метаданные со следованием по симлинку: устройствоу важен фактический
         // тип/размер, а не ссылка сама по себе.
         let Ok(m) = tokio::fs::metadata(&path).await else {
             continue;
@@ -832,7 +1100,7 @@ fn content_disposition(kind: &str, name: &str) -> HeaderValue {
 
 /// Тело ответа из канала продюсера.
 ///
-/// `DownloadDone` эмитится здесь, а не в задаче чтения: событие «телефон
+/// `DownloadDone` эмитится здесь, а не в задаче чтения: событие «устройство
 /// получил всё» должно срабатывать в момент фактического дочитывания тела
 /// ответа потребителем (обрыв связи = канал дропается = события нет).
 struct ChannelBody {
@@ -858,7 +1126,7 @@ impl http_body::Body for ChannelBody {
             Poll::Ready(Some(Err(e))) => Poll::Ready(Some(Err(e))),
             Poll::Ready(None) => {
                 if let Some((sink, id, name)) = self.done.take() {
-                    sink(PhoneLinkEvent::DownloadDone { id, name, bytes: self.sent });
+                    sink(DuoleafLinkEvent::DownloadDone { id, name, bytes: self.sent });
                 }
                 Poll::Ready(None)
             }
@@ -867,7 +1135,7 @@ impl http_body::Body for ChannelBody {
     }
 }
 
-/// Отдаёт файл телефону стримом без буферизации в памяти.
+/// Отдаёт файл устройствоу стримом без буферизации в памяти.
 async fn serve_file_stream(
     state: Arc<ServerState>,
     path: PathBuf,
@@ -880,7 +1148,7 @@ async fn serve_file_stream(
     };
     let size = file.metadata().await.map(|m| m.len()).unwrap_or(0);
     let id = random_id();
-    state.emit(PhoneLinkEvent::DownloadStarted { id: id.clone(), name: name.clone(), size });
+    state.emit(DuoleafLinkEvent::DownloadStarted { id: id.clone(), name: name.clone(), size });
 
     let (tx, rx) = mpsc::channel::<Result<Vec<u8>, io::Error>>(8);
     tokio::spawn(async move {
@@ -891,7 +1159,7 @@ async fn serve_file_stream(
                 Ok(0) => break,
                 Ok(n) => {
                     if tx.send(Ok(buf[..n].to_vec())).await.is_err() {
-                        // Телефон оборвал скачивание — прекращаем чтение.
+                        // Устройство оборвал скачивание — прекращаем чтение.
                         break;
                     }
                 }
@@ -899,7 +1167,7 @@ async fn serve_file_stream(
             }
         }
         // Канал закрывается ДО отложенной уборки: пока `tx` жив, тело ответа
-        // не завершится и потребитель (телефон/тест) будет ждать.
+        // не завершится и потребитель (устройство/тест) будет ждать.
         drop(tx);
         if let Some(stale) = cleanup {
             // Отложенная уборка temp-zip после отдачи (стрим дочитан/оборван).
@@ -999,12 +1267,25 @@ async fn zip(State(state): State<Arc<ServerState>>, Json(req): Json<ZipRequest>)
 mod tests {
     use super::*;
 
+    use std::collections::HashMap;
+    use std::fs;
     use std::sync::Mutex as StdMutex;
 
-    use axum::http::Request as HttpRequest;
     use tower::ServiceExt;
 
-    type EventLog = Arc<StdMutex<Vec<PhoneLinkEvent>>>;
+    type EventLog = Arc<StdMutex<Vec<DuoleafLinkEvent>>>;
+
+    /// Host, который тестовые запросы предъявляют gate-у (адрес из
+    /// `make_state`-allowed_hosts, с портом — как реальный браузер).
+    const TEST_HOST: &str = "192.168.1.42:8443";
+
+    fn http_get(uri: &str) -> axum::http::request::Builder {
+        axum::http::Request::get(uri).header(header::HOST, TEST_HOST)
+    }
+
+    fn http_post(uri: &str) -> axum::http::request::Builder {
+        axum::http::Request::post(uri).header(header::HOST, TEST_HOST)
+    }
 
     fn make_state(
         root: &Path,
@@ -1021,6 +1302,8 @@ mod tests {
                 token: token.clone(),
                 max_upload_bytes: max_upload,
                 max_concurrent_uploads: 4,
+                allowed_hosts: vec!["192.168.1.42".to_string()],
+                request_log: None,
             },
             events,
         );
@@ -1042,22 +1325,22 @@ mod tests {
         bytes.to_vec()
     }
 
-    fn kind_of(e: &PhoneLinkEvent) -> &'static str {
+    fn kind_of(e: &DuoleafLinkEvent) -> &'static str {
         match e {
-            PhoneLinkEvent::UploadStarted { .. } => "uploadStarted",
-            PhoneLinkEvent::UploadProgress { .. } => "uploadProgress",
-            PhoneLinkEvent::UploadDone { .. } => "uploadDone",
-            PhoneLinkEvent::UploadFailed { .. } => "uploadFailed",
-            PhoneLinkEvent::DownloadStarted { .. } => "downloadStarted",
-            PhoneLinkEvent::DownloadDone { .. } => "downloadDone",
-            PhoneLinkEvent::TargetMissing => "targetMissing",
-            PhoneLinkEvent::Stopped { .. } => "stopped",
-            PhoneLinkEvent::PhoneDirListed { .. } => "phoneDirListed",
-            PhoneLinkEvent::PhoneFileRequested { .. } => "phoneFileRequested",
+            DuoleafLinkEvent::UploadStarted { .. } => "uploadStarted",
+            DuoleafLinkEvent::UploadProgress { .. } => "uploadProgress",
+            DuoleafLinkEvent::UploadDone { .. } => "uploadDone",
+            DuoleafLinkEvent::UploadFailed { .. } => "uploadFailed",
+            DuoleafLinkEvent::DownloadStarted { .. } => "downloadStarted",
+            DuoleafLinkEvent::DownloadDone { .. } => "downloadDone",
+            DuoleafLinkEvent::TargetMissing => "targetMissing",
+            DuoleafLinkEvent::Stopped { .. } => "stopped",
+            DuoleafLinkEvent::DeviceDirListed { .. } => "phoneDirListed",
+            DuoleafLinkEvent::DeviceFileRequested { .. } => "deviceFileRequested",
         }
     }
 
-    fn event_kinds(events: &[PhoneLinkEvent]) -> HashMap<String, usize> {
+    fn event_kinds(events: &[DuoleafLinkEvent]) -> HashMap<String, usize> {
         let mut out: HashMap<String, usize> = HashMap::new();
         for e in events {
             *out.entry(kind_of(e).to_string()).or_default() += 1;
@@ -1082,13 +1365,297 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (state, _token, _log) = make_state(tmp.path(), None);
         let resp = router(state)
-            .oneshot(HttpRequest::get("/").body(Body::empty()).unwrap())
+            .oneshot(http_get("/").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(resp.headers().get(header::CONTENT_TYPE).is_some());
         let bytes = body_bytes(resp).await;
         assert!(!bytes.is_empty());
+    }
+
+    // ── Host-gate (защита от DNS-rebinding, паттерн proc_mix http_server) ───
+
+    #[tokio::test]
+    async fn host_gate_blocks_foreign_and_missing_host() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, _token, _log) = make_state(tmp.path(), None);
+        let app = router(state);
+
+        // Чужое имя (rebinding: evil.com → LAN IP) — 403 ДО auth.
+        let resp = app
+            .clone()
+            .oneshot(
+                axum::http::Request::get("/api/health")
+                    .header(header::HOST, "evil.com:8443")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Отсутствие Host — fail closed.
+        let resp = app
+            .clone()
+            .oneshot(axum::http::Request::get("/api/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Свои адреса, mDNS-имя и loopback проходят gate (дальше — обычный
+        // auth 401).
+        for host in [
+            "192.168.1.42:8443",
+            "localhost:8443",
+            "[::1]:8443",
+            "127.0.0.1",
+            "duoleaf.local:8443",
+            "duoleaf.local.:8443",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    axum::http::Request::get("/api/health")
+                        .header(header::HOST, host)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "host {host}");
+        }
+    }
+
+    /// HTTP/2 не имеет заголовка `Host` — authority живёт в `:authority`,
+    /// которое hyper кладёт в `req.uri()`. Разрешённый authority проходит
+    /// gate, чужой — 403 с diagnostics в теле.
+    #[tokio::test]
+    async fn host_gate_accepts_h2_authority_from_uri() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, _token, _log) = make_state(tmp.path(), None);
+        let resp = router(state)
+            .oneshot(
+                axum::http::Request::get("https://192.168.1.42:8443/api/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        let tmp2 = tempfile::tempdir().unwrap();
+        let (state2, _token2, _log2) = make_state(tmp2.path(), None);
+        let resp = router(state2)
+            .oneshot(
+                axum::http::Request::get("https://evil.com:8443/api/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let body = String::from_utf8(body_bytes(resp).await).unwrap();
+        assert!(body.contains("evil.com"), "diagnostics в теле 403: {body}");
+    }
+
+    #[test]
+    fn host_without_port_handles_v4_v6_and_plain_names() {
+        assert_eq!(host_without_port("example.com:80"), "example.com");
+        assert_eq!(host_without_port("192.168.1.42:8443"), "192.168.1.42");
+        assert_eq!(host_without_port("192.168.1.42"), "192.168.1.42");
+        assert_eq!(host_without_port("[::1]:8443"), "::1");
+        assert_eq!(host_without_port("[::1]"), "::1");
+        assert_eq!(host_without_port("::1"), "::1");
+        assert_eq!(host_without_port("fe80::1"), "fe80::1");
+        assert_eq!(host_without_port("localhost"), "localhost");
+    }
+
+    #[test]
+    fn host_allow_list_is_case_insensitive_and_exact() {
+        let allowed = vec!["192.168.1.42".to_string(), "localhost".to_string()];
+        assert!(is_host_allowed("LOCALHOST:8443", &allowed));
+        assert!(is_host_allowed(" 192.168.1.42:1 ", &allowed));
+        assert!(!is_host_allowed("evil.com", &allowed));
+        // Суффикс-матч запрещён: поддомен «нашего» имени — тоже чужой.
+        assert!(!is_host_allowed("192.168.1.42.evil.com", &allowed));
+    }
+
+    #[test]
+    fn sanitize_path_masks_only_tk_value() {
+        assert_eq!(sanitize_path("/api/list"), "/api/list");
+        assert_eq!(
+            sanitize_path("/api/download?path=a.txt&tk=SECRET"),
+            "/api/download?path=a.txt&tk=…"
+        );
+        assert_eq!(sanitize_path("/api/health?tk=SECRET"), "/api/health?tk=…");
+        // Похожий по имени параметр не маскируется.
+        assert_eq!(
+            sanitize_path("/api/x?token=SECRET&tk=S"),
+            "/api/x?token=SECRET&tk=…"
+        );
+    }
+
+    #[test]
+    fn append_log_rotates_when_over_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("req.log");
+        // Переполняем файл выше LOG_MAX_BYTES и аппендим ещё раз.
+        fs::write(&log, vec![b'x'; (LOG_MAX_BYTES + 1) as usize]).unwrap();
+        append_log(&log, "line\n").unwrap();
+        let rotated = tmp.path().join("req.log.1");
+        assert!(rotated.exists(), "старый файл переехал в .1");
+        assert_eq!(fs::read(&rotated).unwrap().len() as u64, LOG_MAX_BYTES + 1);
+        assert_eq!(fs::read(&log).unwrap(), b"line\n", "новый файл начат с нуля");
+    }
+
+    // ── Security-заголовки и rate-limit ─────────────────────────────────────
+
+    #[tokio::test]
+    async fn responses_carry_security_headers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, _token, _log) = make_state(tmp.path(), None);
+        let resp = router(state)
+            .oneshot(http_get("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let csp = resp.headers().get(header::CONTENT_SECURITY_POLICY).expect("CSP");
+        assert!(csp.to_str().unwrap().contains("default-src 'none'"));
+        assert_eq!(
+            resp.headers().get(header::X_FRAME_OPTIONS).map(|v| v.to_str().unwrap()),
+            Some("DENY")
+        );
+        assert_eq!(
+            resp.headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .map(|v| v.to_str().unwrap()),
+            Some("nosniff")
+        );
+    }
+
+    /// Request с инжектированным ConnectInfo и опциональным Bearer-токеном —
+    /// как после `into_make_service_with_connect_info` (oneshot сам его
+    /// не кладёт, см. proc_mix `tests/http_server_api.rs`).
+    fn request_from_ip(
+        path: &str,
+        ip: std::net::Ipv4Addr,
+        token: Option<&str>,
+    ) -> axum::http::Request<Body> {
+        let builder = match token {
+            Some(tk) => http_get(path).header(header::AUTHORIZATION, format!("Bearer {tk}")),
+            None => http_get(path),
+        };
+        let mut r = builder.body(Body::empty()).unwrap();
+        r.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::new(std::net::IpAddr::V4(ip), 51000)));
+        r
+    }
+
+    #[tokio::test]
+    async fn auth_failures_are_rate_limited_per_ip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, token, _log) = make_state(tmp.path(), None);
+        let app = router(state);
+        let ip = std::net::Ipv4Addr::new(10, 1, 1, 1);
+
+        // AUTH_FAIL_LIMIT неверных токенов → 401 каждый…
+        for _ in 0..AUTH_FAIL_LIMIT {
+            let resp = app
+                .clone()
+                .oneshot(request_from_ip("/api/health", ip, Some("wrong")))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        }
+        // …затем flood получает 429 ДО сравнения токена…
+        let resp = app
+            .clone()
+            .oneshot(request_from_ip("/api/health", ip, Some("wrong")))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        // …и даже ВЕРНЫЙ токен от переполнившего IP — тоже 429.
+        let resp = app
+            .clone()
+            .oneshot(request_from_ip("/api/health", ip, Some(token.as_str())))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+
+        // Другой IP не затронут (лимит per-IP).
+        let other = std::net::Ipv4Addr::new(10, 1, 1, 2);
+        let resp = app
+            .oneshot(request_from_ip("/api/health", other, Some("wrong")))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn successful_auth_resets_failure_counter() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, token, _log) = make_state(tmp.path(), None);
+        let app = router(state);
+        let ip = std::net::Ipv4Addr::new(10, 2, 2, 2);
+        for _ in 0..(AUTH_FAIL_LIMIT - 1) {
+            let resp = app
+                .clone()
+                .oneshot(request_from_ip("/api/health", ip, Some("wrong")))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        }
+        // Успешная auth сбрасывает счётчик…
+        let resp = app
+            .clone()
+            .oneshot(request_from_ip("/api/health", ip, Some(token.as_str())))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        // …и новые промахи снова дают 401 (а не мгновенный 429).
+        let resp = app
+            .oneshot(request_from_ip("/api/health", ip, Some("wrong")))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn requests_are_logged_with_masked_token() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log_path = tmp.path().join("req.log");
+        let log: EventLog = Arc::new(StdMutex::new(Vec::new()));
+        let sink_log = log.clone();
+        let events: EventSink = Arc::new(move |e| sink_log.lock().unwrap().push(e));
+        let token = SessionToken::generate();
+        let state = ServerState::new(
+            ServerConfig {
+                root: tmp.path().to_path_buf(),
+                token: token.clone(),
+                max_upload_bytes: None,
+                max_concurrent_uploads: 4,
+                allowed_hosts: vec!["192.168.1.42".to_string()],
+                request_log: Some(log_path.clone()),
+            },
+            events,
+        );
+        // Прямая ссылка с ?tk= — как раз то, что нельзя оставлять в логе.
+        let resp = router(state)
+            .oneshot(
+                http_get(&format!("/api/health?tk={}", token.as_str()))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let content = fs::read_to_string(&log_path).expect("журнал записан");
+        assert!(content.contains("GET /api/health?tk=…"), "строка: {content}");
+        assert!(
+            !content.contains(token.as_str()),
+            "токен не должен попасть в журнал: {content}"
+        );
     }
 
     #[tokio::test]
@@ -1099,7 +1666,7 @@ mod tests {
 
         let resp = app
             .clone()
-            .oneshot(HttpRequest::get("/api/health").body(Body::empty()).unwrap())
+            .oneshot(http_get("/api/health").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
@@ -1107,7 +1674,7 @@ mod tests {
         let resp = app
             .clone()
             .oneshot(
-                HttpRequest::get("/api/health")
+                http_get("/api/health")
                     .header(header::AUTHORIZATION, "Bearer wrong-token")
                     .body(Body::empty())
                     .unwrap(),
@@ -1119,7 +1686,7 @@ mod tests {
         let resp = app
             .clone()
             .oneshot(
-                authed(HttpRequest::get("/api/health"), &token)
+                authed(http_get("/api/health"), &token)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1130,7 +1697,7 @@ mod tests {
         // Прямая ссылка с `?tk=` (те же ворота).
         let resp = app
             .oneshot(
-                HttpRequest::get(format!("/api/health?tk={}", token.as_str()))
+                http_get(&format!("/api/health?tk={}", token.as_str()))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1148,7 +1715,7 @@ mod tests {
         let resp = router(state.clone())
             .oneshot(
                 authed(
-                    HttpRequest::post("/api/upload?name=big.bin")
+                    http_post("/api/upload?name=big.bin")
                         .header(header::CONTENT_LENGTH, payload.len()),
                     &token,
                 )
@@ -1179,10 +1746,10 @@ mod tests {
         assert!(!tmp.path().join(hidden_temp_marker(&log)).exists());
     }
 
-    fn hidden_temp_marker(log: &[PhoneLinkEvent]) -> String {
+    fn hidden_temp_marker(log: &[DuoleafLinkEvent]) -> String {
         log.iter()
             .find_map(|e| match e {
-                PhoneLinkEvent::UploadDone { id, .. } => Some(format!("{TEMP_PREFIX}{id}.part")),
+                DuoleafLinkEvent::UploadDone { id, .. } => Some(format!("{TEMP_PREFIX}{id}.part")),
                 _ => None,
             })
             .unwrap_or_default()
@@ -1195,7 +1762,7 @@ mod tests {
         let (state, token, _log) = make_state(tmp.path(), None);
         let resp = router(state)
             .oneshot(
-                authed(HttpRequest::post("/api/upload?name=doc.txt"), &token)
+                authed(http_post("/api/upload?name=doc.txt"), &token)
                     .body(Body::from(b"new".to_vec()))
                     .unwrap(),
             )
@@ -1217,7 +1784,7 @@ mod tests {
             let resp = router(state.clone())
                 .oneshot(
                     authed(
-                        HttpRequest::post(format!("/api/upload?name={}", urlencode(name))),
+                        http_post(&format!("/api/upload?name={}", urlencode(name))),
                         &token,
                     )
                     .body(Body::from(b"x".to_vec()))
@@ -1233,10 +1800,10 @@ mod tests {
         s.bytes().map(|b| format!("%{b:02X}")).collect()
     }
 
-    /// Регрессия бага: телефон загружал файл всегда в корень песочницы, потому что
+    /// Регрессия бага: устройство загружал файл всегда в корень песочницы, потому что
     /// серверный `upload` игнорировал целевую папку. С `?path=subdir` файл обязан
     /// оказаться ВНУТРИ подпапки, иначе выбор текущей директории в браузере
-    /// телефона ни на что не влияет.
+    /// устройства ни на что не влияет.
     #[tokio::test]
     async fn upload_respects_path_into_subdirectory() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1246,7 +1813,7 @@ mod tests {
         let resp = router(state.clone())
             .oneshot(
                 authed(
-                    HttpRequest::post(
+                    http_post(
                         "/api/upload?name=in_sub.bin&path=subdir",
                     )
                     .header(header::CONTENT_LENGTH, 5),
@@ -1277,7 +1844,7 @@ mod tests {
         let resp = router(state.clone())
             .oneshot(
                 authed(
-                    HttpRequest::post(
+                    http_post(
                         "/api/upload?name=x.bin&path=../escape",
                     ),
                     &token,
@@ -1298,7 +1865,7 @@ mod tests {
         let resp = router(state.clone())
             .oneshot(
                 authed(
-                    HttpRequest::post(
+                    http_post(
                         "/api/upload?name=x.bin&path=nope",
                     ),
                     &token,
@@ -1308,7 +1875,7 @@ mod tests {
             )
             .await
             .unwrap();
-        // Нет целевой директории — телефон не должен иметь права создавать
+        // Нет целевой директории — устройство не должен иметь права создавать
         // директории внутри песочницы (это удар по UX-ожиданию + потенциальная
         // атака через вложенные пути). Конкретный код 4xx не важен — главное,
         // что НЕ записано и клиент увидит ошибку.
@@ -1329,7 +1896,7 @@ mod tests {
         let (state, token, log) = make_state(tmp.path(), Some(10));
         let resp = router(state.clone())
             .oneshot(
-                authed(HttpRequest::post("/api/upload?name=huge.bin"), &token)
+                authed(http_post("/api/upload?name=huge.bin"), &token)
                     .body(Body::from(vec![0u8; 32]))
                     .unwrap(),
             )
@@ -1361,7 +1928,7 @@ mod tests {
 
         let resp = router(state)
             .oneshot(
-                authed(HttpRequest::post("/api/upload?name=x.txt"), &token)
+                authed(http_post("/api/upload?name=x.txt"), &token)
                     .body(Body::from(b"x".to_vec()))
                     .unwrap(),
             )
@@ -1369,7 +1936,7 @@ mod tests {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::CONFLICT);
         let log = log.lock().expect("лог событий");
-        assert!(log.iter().any(|e| matches!(e, PhoneLinkEvent::TargetMissing)));
+        assert!(log.iter().any(|e| matches!(e, DuoleafLinkEvent::TargetMissing)));
     }
 
     #[tokio::test]
@@ -1382,7 +1949,7 @@ mod tests {
         let (state, token, _log) = make_state(tmp.path(), None);
 
         let resp = router(state)
-            .oneshot(authed(HttpRequest::get("/api/list"), &token).body(Body::empty()).unwrap())
+            .oneshot(authed(http_get("/api/list"), &token).body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
@@ -1401,7 +1968,7 @@ mod tests {
         let (state, token, _log) = make_state(tmp.path(), None);
         let resp = router(state)
             .oneshot(
-                authed(HttpRequest::get("/api/list?path=../.."), &token)
+                authed(http_get("/api/list?path=../.."), &token)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1421,7 +1988,7 @@ mod tests {
         let resp = app
             .clone()
             .oneshot(
-                authed(HttpRequest::get("/api/list?path=sub"), &token)
+                authed(http_get("/api/list?path=sub"), &token)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1435,7 +2002,7 @@ mod tests {
 
         let resp = app
             .oneshot(
-                authed(HttpRequest::get("/api/list?path=nope"), &token)
+                authed(http_get("/api/list?path=nope"), &token)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1453,7 +2020,7 @@ mod tests {
 
         let resp = router(state)
             .oneshot(
-                authed(HttpRequest::get("/api/download?path=%D1%84%D0%B0%D0%B9%D0%BB.txt"), &token)
+                authed(http_get("/api/download?path=%D1%84%D0%B0%D0%B9%D0%BB.txt"), &token)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1488,7 +2055,7 @@ mod tests {
         let resp = app
             .clone()
             .oneshot(
-                authed(HttpRequest::get("/api/download?path=sub"), &token)
+                authed(http_get("/api/download?path=sub"), &token)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1498,7 +2065,7 @@ mod tests {
 
         let resp = app
             .oneshot(
-                authed(HttpRequest::get("/api/download?path=../x"), &token)
+                authed(http_get("/api/download?path=../x"), &token)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1507,7 +2074,7 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 
-    /// Регрессия контракта «расшаренная папка телефона»: `POST /api/phone/list`
+    /// Регрессия контракта «расшаренная папка устройства»: `POST /api/device/list`
     /// обновляет снимок и эмитит `phoneDirListed`; мусор (`..`-dir, плохие
     /// имена/kind) отвергается до записи снимка.
     #[tokio::test]
@@ -1516,7 +2083,7 @@ mod tests {
         let (state, _token, log) = make_state(tmp.path(), None);
 
         // Снимка ещё нет.
-        assert!(state.phone_dir().await.is_none());
+        assert!(state.device_dir().await.is_none());
 
         let body = serde_json::json!({
             "root": "Camera",
@@ -1534,7 +2101,7 @@ mod tests {
         let resp = router(state.clone())
             .oneshot(
                 authed(
-                    HttpRequest::post("/api/phone/list")
+                    http_post("/api/device/list")
                         .header(header::CONTENT_TYPE, "application/json"),
                     &_token,
                 )
@@ -1545,7 +2112,7 @@ mod tests {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::NO_CONTENT);
 
-        let snapshot = state.phone_dir().await.expect("снимок записан");
+        let snapshot = state.device_dir().await.expect("снимок записан");
         assert_eq!(snapshot.root, "Camera");
         assert_eq!(snapshot.dirs[""].len(), 2);
         assert_eq!(snapshot.dirs["sub"][0].name, "deep.png");
@@ -1561,7 +2128,7 @@ mod tests {
         let resp = router(state.clone())
             .oneshot(
                 authed(
-                    HttpRequest::post("/api/phone/list")
+                    http_post("/api/device/list")
                         .header(header::CONTENT_TYPE, "application/json"),
                     &_token,
                 )
@@ -1581,7 +2148,7 @@ mod tests {
         let resp = router(state.clone())
             .oneshot(
                 authed(
-                    HttpRequest::post("/api/phone/list")
+                    http_post("/api/device/list")
                         .header(header::CONTENT_TYPE, "application/json"),
                     &_token,
                 )
@@ -1601,7 +2168,7 @@ mod tests {
         let resp = router(state)
             .oneshot(
                 authed(
-                    HttpRequest::post("/api/phone/list")
+                    http_post("/api/device/list")
                         .header(header::CONTENT_TYPE, "application/json"),
                     &_token,
                 )
@@ -1613,14 +2180,14 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 
-    /// Полный цикл «ПК просит файл у телефона»: register → event →
-    /// `POST /api/phone/stream/{id}` → байты получены.
+    /// Полный цикл «ПК просит файл у устройства»: register → event →
+    /// `POST /api/device/stream/{id}` → байты получены.
     #[tokio::test]
     async fn phone_fetch_roundtrip() {
         let tmp = tempfile::tempdir().unwrap();
         let (state, token, log) = make_state(tmp.path(), None);
 
-        // Телефон расшарил папку (иначе fetch отклоняется до запроса).
+        // Устройство расшарил папку (иначе fetch отклоняется до запроса).
         let body = serde_json::json!({
             "root": "Camera",
             "dirs": { "": [{ "name": "doc.pdf", "kind": "file", "size": 4 }] }
@@ -1629,7 +2196,7 @@ mod tests {
         let resp = router(state.clone())
             .oneshot(
                 authed(
-                    HttpRequest::post("/api/phone/list")
+                    http_post("/api/device/list")
                         .header(header::CONTENT_TYPE, "application/json"),
                     &token,
                 )
@@ -1643,16 +2210,16 @@ mod tests {
         // «ПК» регистрирует запрос.
         let request_id = random_id();
         let rx = state.register_fetch(request_id.clone());
-        state.emit(PhoneLinkEvent::PhoneFileRequested {
+        state.emit(DuoleafLinkEvent::DeviceFileRequested {
             request_id: request_id.clone(),
             path: "doc.pdf".into(),
         });
 
-        // Телефон отвечает стримом.
+        // Устройство отвечает стримом.
         let resp = router(state.clone())
             .oneshot(
                 authed(
-                    HttpRequest::post(format!("/api/phone/stream/{request_id}"))
+                    http_post(&format!("/api/device/stream/{request_id}"))
                         .header(header::CONTENT_LENGTH, 4),
                     &token,
                 )
@@ -1667,15 +2234,15 @@ mod tests {
         assert_eq!(bytes, b"PDF!");
 
         assert!(
-            wait_for_kind(&log, "phoneFileRequested").await,
-            "событие phoneFileRequested дошло до подписчиков"
+            wait_for_kind(&log, "deviceFileRequested").await,
+            "событие deviceFileRequested дошло до подписчиков"
         );
 
         // Повторный ответ с тем же id — GONE (запрос уже закрыт).
         let resp = router(state)
             .oneshot(
                 authed(
-                    HttpRequest::post(format!("/api/phone/stream/{request_id}")),
+                    http_post(&format!("/api/device/stream/{request_id}")),
                     &token,
                 )
                 .body(Body::from(b"xx".to_vec()))
@@ -1690,10 +2257,10 @@ mod tests {
     async fn phone_fetch_rejected_without_shared_dir() {
         let tmp = tempfile::tempdir().unwrap();
         let (state, _token, _log) = make_state(tmp.path(), None);
-        assert!(state.phone_dir().await.is_none());
+        assert!(state.device_dir().await.is_none());
         // Через сервис: нет снимка — отказ до регистрации запроса.
-        let svc = crate::core::phone_link::PhoneLinkService::new();
-        let err = svc.fetch_phone_file("doc.pdf").await.expect_err("нет канала");
+        let svc = crate::core::duoleaf_link::DuoleafLinkService::new();
+        let err = svc.fetch_device_file("doc.pdf").await.expect_err("нет канала");
         assert!(err.contains("не запущен"), "фактическое: {err}");
     }
 
@@ -1709,7 +2276,7 @@ mod tests {
         let body = serde_json::json!({ "paths": ["a.txt", "b.log", "d"] }).to_string();
         let resp = router(state)
             .oneshot(
-                authed(HttpRequest::post("/api/zip"), &token)
+                authed(http_post("/api/zip"), &token)
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(body))
                     .unwrap(),
@@ -1735,7 +2302,7 @@ mod tests {
         );
 
         let log = log.lock().expect("лог событий");
-        assert!(log.iter().any(|e| matches!(e, PhoneLinkEvent::DownloadStarted { .. })));
+        assert!(log.iter().any(|e| matches!(e, DuoleafLinkEvent::DownloadStarted { .. })));
     }
 
     #[tokio::test]
@@ -1748,7 +2315,7 @@ mod tests {
         let resp = app
             .clone()
             .oneshot(
-                authed(HttpRequest::post("/api/zip"), &token)
+                authed(http_post("/api/zip"), &token)
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"paths":[]}"#))
                     .unwrap(),
@@ -1759,7 +2326,7 @@ mod tests {
 
         let resp = app
             .oneshot(
-                authed(HttpRequest::post("/api/zip"), &token)
+                authed(http_post("/api/zip"), &token)
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"paths":["ghost.txt"]}"#))
                     .unwrap(),
@@ -1776,7 +2343,7 @@ mod tests {
         let before = state.idle_secs();
         let _ = router(state.clone())
             .oneshot(
-                authed(HttpRequest::get("/api/health"), &token)
+                authed(http_get("/api/health"), &token)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1797,7 +2364,7 @@ mod tests {
         let resp = app
             .clone()
             .oneshot(
-                authed(HttpRequest::get("/api/list"), &token)
+                authed(http_get("/api/list"), &token)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1810,7 +2377,7 @@ mod tests {
         state.set_root(tmp_b.path().to_path_buf()).await;
         let resp = app
             .oneshot(
-                authed(HttpRequest::get("/api/list"), &token)
+                authed(http_get("/api/list"), &token)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1827,7 +2394,7 @@ mod tests {
         let (state, _token, _log) = make_state(tmp.path(), None);
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let shutdown = CancellationToken::new();
-        let ca = crate::core::phone_link::tls::load_or_create_ca().unwrap();
+        let ca = crate::core::duoleaf_link::tls::load_or_create_ca().unwrap();
         let tls = ca
             .issue_leaf(&[std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)])
             .unwrap();

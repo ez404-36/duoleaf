@@ -21,25 +21,25 @@ export type PanelId = "left" | "right";
 export type PanelSource =
   | { readonly kind: "local" }
   | { readonly kind: "remote"; readonly alias: string; readonly user?: string }
-  /** Расшаренная папка телефона через Phone Link (read-only). */
-  | { readonly kind: "phone" };
+  /** Расшаренная папка устройства через Duoleaf Link (read-only). */
+  | { readonly kind: "device" };
 
 export const LOCAL_SOURCE: PanelSource = { kind: "local" };
-/** Источник «расшаренная папка телефона» (read-only). */
-export const PHONE_SOURCE: PanelSource = { kind: "phone" };
+/** Источник «расшаренная папка устройства» (read-only). */
+export const DEVICE_SOURCE: PanelSource = { kind: "device" };
 
-/** Тип после исключения phone-источника (для сужения в fs-операциях). */
-export type LocalOrRemoteSource = Exclude<PanelSource, { readonly kind: "phone" }>;
+/** Тип после исключения device-источника (для сужения в fs-операциях). */
+export type LocalOrRemoteSource = Exclude<PanelSource, { readonly kind: "device" }>;
 
 /**
- * Guard для функций, работающих только с local/remote ФС: phone-источник
- * read-only и обслуживается через Phone Link (`services/phoneLink`).
+ * Guard для функций, работающих только с local/remote ФС: device-источник
+ * read-only и обслуживается через Duoleaf Link (`services/duoleafLink`).
  * Использует `asserts`-сигнатуру — после вызова TS сужает тип.
  */
-export function assertNotPhone(source: PanelSource): asserts source is LocalOrRemoteSource {
-  if (source.kind === "phone") {
+export function assertNotDevice(source: PanelSource): asserts source is LocalOrRemoteSource {
+  if (source.kind === "device") {
     throw new Error(
-      "Файловые операции над расшаренной папкой телефона не поддерживаются (read-only)",
+      "Файловые операции над расшаренной папкой устройства не поддерживаются (read-only)",
     );
   }
 }
@@ -47,15 +47,16 @@ export function assertNotPhone(source: PanelSource): asserts source is LocalOrRe
 /**
  * Type guard для {@link PanelSource}, приходящего из недоверенного источника
  * (напр. `dataTransfer` DnD или `localStorage` — см. `settings/sessionStore`).
- * `user` необязателен даже для `remote` (сессия по умолчанию — см. документацию
- * {@link PanelSource}), поэтому не проверяется отдельно от `typeof === "string"`.
+ * `user` необязателен даже для `remote` (сессия по умолчанию — см.
+ * документацию {@link PanelSource}), поэтому не проверяется отдельно от
+ * `typeof === "string"`.
  */
 export function isPanelSource(value: unknown): value is PanelSource {
   if (typeof value !== "object" || value === null) {
     return false;
   }
   const v = value as Record<string, unknown>;
-  if (v.kind === "local" || v.kind === "phone") {
+  if (v.kind === "local" || v.kind === "device") {
     return true;
   }
   if (v.kind !== "remote" || typeof v.alias !== "string") {
@@ -89,7 +90,7 @@ export function describeSource(source: PanelSource): string {
       return "Локальная ФС";
     case "remote":
       return source.alias;
-    case "phone":
-      return "Телефон";
+    case "device":
+      return "Duoleaf Link";
   }
 }

@@ -43,7 +43,7 @@ export const DISK_FILTER_ALL = "all";
 
 const HOST_FILTER_ALL = "all";
 const HOST_FILTER_LOCAL = "local";
-const HOST_FILTER_PHONE = "phone";
+const HOST_FILTER_DEVICE = "device";
 const HOST_FILTER_REMOTE_PREFIX = "remote:";
 
 /** Кодирует {@link HotlistHostFilter} в строковое value для `Select`. */
@@ -54,8 +54,8 @@ export function encodeHostFilter(filter: HotlistHostFilter): string {
   if (filter.kind === "local") {
     return HOST_FILTER_LOCAL;
   }
-  if (filter.kind === "phone") {
-    return HOST_FILTER_PHONE;
+  if (filter.kind === "device") {
+    return HOST_FILTER_DEVICE;
   }
   return `${HOST_FILTER_REMOTE_PREFIX}${filter.alias}`;
 }
@@ -68,8 +68,8 @@ export function decodeHostFilter(value: string): HotlistHostFilter {
   if (value === HOST_FILTER_LOCAL) {
     return { kind: "local" };
   }
-  if (value === HOST_FILTER_PHONE) {
-    return { kind: "phone" };
+  if (value === HOST_FILTER_DEVICE) {
+    return { kind: "device" };
   }
   if (value.startsWith(HOST_FILTER_REMOTE_PREFIX)) {
     return { kind: "remote", alias: value.slice(HOST_FILTER_REMOTE_PREFIX.length) };
@@ -86,8 +86,8 @@ function matchesHostFilter(target: BookmarkTarget, hostFilter: HotlistHostFilter
   if (hostFilter.kind === "local") {
     return source.kind === "local";
   }
-  if (hostFilter.kind === "phone") {
-    return source.kind === "phone";
+  if (hostFilter.kind === "device") {
+    return source.kind === "device";
   }
   return source.kind === "remote" && source.alias === hostFilter.alias;
 }

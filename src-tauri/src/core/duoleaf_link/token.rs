@@ -1,4 +1,4 @@
-//! Токен сессии Phone Link: секрет, кодируемый в QR.
+//! Токен сессии Duoleaf Link: секрет, кодируемый в QR.
 //!
 //! 128 случайных бит → 22 символа base64url (без паддинга) — достаточно энтропии
 //! против перебора на LAN и компактно для QR. Сравнение предъявленного токена —
@@ -13,7 +13,7 @@ const TOKEN_BYTES: usize = 16;
 /// Алфавит base64url (RFC 4648 §5, без паддинга).
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/// Секрет сессии Phone Link.
+/// Секрет сессии Duoleaf Link.
 #[derive(Debug, Clone)]
 pub struct SessionToken {
     value: String,

@@ -333,7 +333,7 @@ pub fn write_text(path: &Path, contents: &str) -> Result<(), LocalFsError> {
 }
 
 /// Атомарно пишет бинарные байты в файл (используется приёмником копий из
-/// телефона: fetch через Tauri-IPC отдаёт `Vec<u8>`).
+/// устройства: fetch через Tauri-IPC отдаёт `Vec<u8>`).
 ///
 /// # Errors
 /// [`LocalFsError::Io`] при сбое записи/переименования или если у пути нет
