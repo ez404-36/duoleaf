@@ -304,6 +304,42 @@ export const ru = {
   "archive.create": "Создать",
   "archive.extract": "Распаковать",
 
+  // Duoleaf Link (передача «устройство ↔ ПК» по QR; историческое имя — Phone Link)
+  "duoleafLink.open": "Duoleaf Link",
+  "duoleafLink.title": "Передача файлов с устройства",
+  "duoleafLink.status.running": "Канал запущен ({host})",
+  "duoleafLink.status.stopped": "Канал остановлен",
+  "duoleafLink.idle": "нет активности: {secs} с",
+  "duoleafLink.qrHint": "Отсканируйте QR-код камерой устройства",
+  "duoleafLink.endpoint": "Адрес",
+  "duoleafLink.copyUrl": "Копировать ссылку",
+  "duoleafLink.copied": "Ссылка скопирована",
+  "duoleafLink.target": "Папка на ПК",
+  "duoleafLink.port": "Порт веб-интерфейса",
+  "duoleafLink.portAuto": "пусто — авто",
+  "duoleafLink.portInvalid": "Порт: число от 1 до 65535 или пусто (авто)",
+  "duoleafLink.applyTarget": "Применить",
+  "duoleafLink.start": "Запустить",
+  "duoleafLink.stop": "Остановить",
+  "duoleafLink.securityWarning":
+    "Передача идёт по HTTPS с самоподписанным сертификатом — подтвердите его отпечаток на устройстве и используйте канал только в доверенной домашней сети.",
+  "duoleafLink.firewallHint":
+    "Устройство не подключается? Разрешите Duoleaf в файрволе (Windows) и в доступе к локальной сети (macOS).",
+  "duoleafLink.targetMissing": "Целевая папка недоступна — выберите другую",
+  "duoleafLink.transfers": "Передачи",
+  "duoleafLink.transfers.empty": "Нет передач",
+  "duoleafLink.upload": "Приём",
+  "duoleafLink.download": "Отдача",
+  "duoleafLink.transfer.done": "готово",
+  "duoleafLink.transfer.failed": "ошибка",
+  "duoleafLink.uploadDoneToast": "Получен файл «{name}»",
+  "duoleafLink.uploadFailedToast": "Ошибка приёма «{name}»: {message}",
+  "duoleafLink.downloadDoneToast": "Файл «{name}» отдан устройству",
+  "duoleafLink.stopped.idle": "Канал остановлен автоматически (нет активности)",
+  "duoleafLink.stopped.manual": "Канал остановлен",
+  "duoleafLink.fingerprint": "Отпечаток сертификата: {fp} — на устройстве при первом заходе подтвердите доверие",
+  "duoleafLink.deviceShared": "Устройство расшарило папку: {root} — откройте её через селектор «Duoleaf Link» в панели",
+
   // Свойства / права
   "props.title": "Свойства",
   "props.mode": "Права (mode)",
@@ -325,6 +361,7 @@ export const ru = {
   "hostSelector.label": "Источник панели",
   "hostSelector.open": "Выбрать источник панели",
   "hostSelector.local": "Локальная ФС",
+  "hostSelector.device": "Устройство (расшаренная папка)",
   "hostSelector.empty": "SSH-хостов нет — добавьте запись в ~/.ssh/config.",
   "hostSelector.connecting": "Подключение к {alias}…",
   "hostSelector.connectError": "Не удалось подключиться к {alias}: {message}",
@@ -378,6 +415,13 @@ export const ru = {
 
   // Ошибки поиска
   "fsError.searchInvalidPattern": "Неверный шаблон поиска",
+
+  // Ошибки Duoleaf Link
+  "fsError.duoleafLinkAlreadyRunning": "Канал Duoleaf Link уже запущен",
+  "fsError.duoleafLinkNoNetwork": "Не найден сетевой адрес для QR-кода",
+  "fsError.duoleafLinkStartFailed": "Не удалось запустить канал Duoleaf Link",
+  "fsError.duoleafLinkPortInUse":
+    "Порт {port} занят другим приложением — очистите поле порта, чтобы ОС выбрала свободный",
 
   // Toast
   "toast.dismiss": "Закрыть уведомление",
@@ -648,6 +692,42 @@ export const en: Record<MessageKey, string> = {
   "archive.create": "Create",
   "archive.extract": "Extract",
 
+  // Duoleaf Link (device ↔ PC transfer via QR; historical name — Phone Link)
+  "duoleafLink.open": "Duoleaf Link",
+  "duoleafLink.title": "Device file transfer",
+  "duoleafLink.status.running": "Channel is running ({host})",
+  "duoleafLink.status.stopped": "Channel is stopped",
+  "duoleafLink.idle": "idle: {secs}s",
+  "duoleafLink.qrHint": "Scan the QR code with your device camera",
+  "duoleafLink.endpoint": "Address",
+  "duoleafLink.copyUrl": "Copy link",
+  "duoleafLink.copied": "Link copied",
+  "duoleafLink.target": "Folder on this PC",
+  "duoleafLink.port": "Web interface port",
+  "duoleafLink.portAuto": "empty — auto",
+  "duoleafLink.portInvalid": "Port: a number from 1 to 65535, or empty for auto",
+  "duoleafLink.applyTarget": "Apply",
+  "duoleafLink.start": "Start",
+  "duoleafLink.stop": "Stop",
+  "duoleafLink.securityWarning":
+    "Transfer runs over HTTPS with a self-signed certificate — verify its fingerprint on the device and use the channel in a trusted home network only.",
+  "duoleafLink.firewallHint":
+    "Device can't connect? Allow Duoleaf in the firewall (Windows) and local network access (macOS).",
+  "duoleafLink.targetMissing": "Target folder is unavailable — choose another one",
+  "duoleafLink.transfers": "Transfers",
+  "duoleafLink.transfers.empty": "No transfers",
+  "duoleafLink.upload": "Receive",
+  "duoleafLink.download": "Send",
+  "duoleafLink.transfer.done": "done",
+  "duoleafLink.transfer.failed": "failed",
+  "duoleafLink.uploadDoneToast": "Received file “{name}”",
+  "duoleafLink.uploadFailedToast": "Failed to receive “{name}”: {message}",
+  "duoleafLink.downloadDoneToast": "File “{name}” sent to the device",
+  "duoleafLink.stopped.idle": "Channel stopped automatically (no activity)",
+  "duoleafLink.stopped.manual": "Channel stopped",
+  "duoleafLink.fingerprint": "Certificate fingerprint: {fp} — confirm trust on the device at first visit",
+  "duoleafLink.deviceShared": "Device shared folder: {root} — open it via the “Duoleaf Link” selector in the panel",
+
   "props.title": "Properties",
   "props.mode": "Permissions (mode)",
   "props.owner": "Owner",
@@ -666,6 +746,7 @@ export const en: Record<MessageKey, string> = {
   "hostSelector.label": "Panel source",
   "hostSelector.open": "Choose panel source",
   "hostSelector.local": "Local FS",
+  "hostSelector.device": "Device (shared folder)",
   "hostSelector.empty": "No SSH hosts — add an entry to ~/.ssh/config.",
   "hostSelector.connecting": "Connecting to {alias}…",
   "hostSelector.connectError": "Failed to connect to {alias}: {message}",
@@ -708,6 +789,13 @@ export const en: Record<MessageKey, string> = {
     "The archive contains an unsafe path “{path}” — extraction cancelled",
 
   "fsError.searchInvalidPattern": "Invalid search pattern",
+
+  // Duoleaf Link errors
+  "fsError.duoleafLinkAlreadyRunning": "The Duoleaf Link channel is already running",
+  "fsError.duoleafLinkNoNetwork": "No network address found for the QR code",
+  "fsError.duoleafLinkStartFailed": "Failed to start the Duoleaf Link channel",
+  "fsError.duoleafLinkPortInUse":
+    "Port {port} is already in use by another app — clear the port field to let the OS pick a free one",
 
   "toast.dismiss": "Dismiss notification",
 };

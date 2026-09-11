@@ -20,6 +20,9 @@ export interface Bookmark {
 
 /** Строит цель закладки из источника панели и пути. */
 export function targetOf(source: PanelSource, path: string): BookmarkTarget {
+  if (source.kind === "device") {
+    throw new Error("закладка на папку телефона не поддерживается");
+  }
   return source.kind === "local"
     ? { kind: "local", path }
     : { kind: "remote", alias: source.alias, path };

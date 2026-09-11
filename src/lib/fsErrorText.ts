@@ -50,6 +50,10 @@ const CODE_KEYS: Readonly<Record<Exclude<FsErrorCode, "other">, MessageKey>> = {
   archiveSourceMissing: "fsError.archiveSourceMissing",
   archiveUnsafeEntry: "fsError.archiveUnsafeEntry",
   searchInvalidPattern: "fsError.searchInvalidPattern",
+  duoleafLinkAlreadyRunning: "fsError.duoleafLinkAlreadyRunning",
+  duoleafLinkNoNetwork: "fsError.duoleafLinkNoNetwork",
+  duoleafLinkStartFailed: "fsError.duoleafLinkStartFailed",
+  duoleafLinkPortInUse: "fsError.duoleafLinkPortInUse",
 };
 
 /**

@@ -66,31 +66,57 @@ pub trait PasswordStore {
 pub(crate) static KEYCHAIN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Реализация [`PasswordStore`] поверх системного keychain (`keyring`).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct KeyringStore;
+///
+/// Имя сервиса задаётся при создании: SSH-пароли — [`SERVICE_NAME`], ключ
+/// TLS CA Duoleaf Link — `tls_ca::CA_SERVICE` (см. [`KeyringStore::with_service`]).
+#[derive(Debug, Clone, Copy)]
+pub struct KeyringStore {
+    service: &'static str,
+}
+
+impl Default for KeyringStore {
+    /// Дефолт — сервис SSH-паролей ([`SERVICE_NAME`]); derive-Default дал бы
+    /// пустую строку.
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl KeyringStore {
-    fn entry(alias: &str) -> Result<keyring::Entry, PasswordError> {
-        keyring::Entry::new(SERVICE_NAME, alias).map_err(|e| PasswordError::Backend(e.to_string()))
+    /// Store с сервисом по умолчанию ([`SERVICE_NAME`], SSH-пароли).
+    #[must_use]
+    pub fn new() -> Self {
+        Self { service: SERVICE_NAME }
+    }
+
+    /// Store под другой сервис (тот же keychain, другое пространство записей).
+    #[must_use]
+    pub fn with_service(service: &'static str) -> Self {
+        Self { service }
+    }
+
+    fn entry(&self, alias: &str) -> Result<keyring::Entry, PasswordError> {
+        keyring::Entry::new(self.service, alias)
+            .map_err(|e| PasswordError::Backend(e.to_string()))
     }
 }
 
 impl PasswordStore for KeyringStore {
     fn set_password(&self, alias: &str, password: &str) -> Result<(), PasswordError> {
-        Self::entry(alias)?
+        self.entry(alias)?
             .set_password(password)
             .map_err(|e| PasswordError::Backend(e.to_string()))
     }
 
     fn get_password(&self, alias: &str) -> Result<String, PasswordError> {
-        Self::entry(alias)?.get_password().map_err(|e| match e {
+        self.entry(alias)?.get_password().map_err(|e| match e {
             keyring::Error::NoEntry => PasswordError::NotFound,
             other => PasswordError::Backend(other.to_string()),
         })
     }
 
     fn delete_password(&self, alias: &str) -> Result<(), PasswordError> {
-        match Self::entry(alias)?.delete_credential() {
+        match self.entry(alias)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(other) => Err(PasswordError::Backend(other.to_string())),
         }
@@ -183,11 +209,19 @@ mod tests {
         // разных тестовых модулей (см. commands::ssh) вызывает гонку в
         // самом D-Bus backend-е, не в тестируемом коде.
         let _guard = KEYCHAIN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        assert!(KeyringStore::entry("web").is_ok());
+        assert!(KeyringStore::default().entry("web").is_ok());
+        assert!(KeyringStore::new().entry("web").is_ok());
     }
 
     #[test]
     fn service_name_is_stable() {
         assert_eq!(SERVICE_NAME, "app.duoleaf.ssh");
+        // Дефолт Store — SSH-сервис; with_service переключает пространство.
+        assert_eq!(KeyringStore::default().service, SERVICE_NAME);
+        assert_eq!(KeyringStore::new().service, SERVICE_NAME);
+        assert_eq!(
+            KeyringStore::with_service("app.duoleaf.tls").service,
+            "app.duoleaf.tls"
+        );
     }
 }

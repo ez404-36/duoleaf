@@ -1,7 +1,7 @@
 import type { JSX } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { PanelSource } from "@/types/panel";
-import { LOCAL_SOURCE } from "@/types/panel";
+import { LOCAL_SOURCE, DEVICE_SOURCE } from "@/types/panel";
 import type { SshHost } from "@/types/sshHost";
 import * as sshInventory from "@/services/sshInventory";
 import type { FsError } from "@/types/fsError";
@@ -103,7 +103,12 @@ export function HostSelector({ source, onSelect, deps = defaultDeps }: HostSelec
     };
   }, [open]);
 
-  const currentLabel = source.kind === "local" ? t("hostSelector.local") : source.alias;
+  const currentLabel =
+    source.kind === "local"
+      ? t("hostSelector.local")
+      : source.kind === "device"
+        ? t("hostSelector.device")
+        : source.alias;
 
   const select = (target: PanelSource): void => {
     onSelect(target);
@@ -145,6 +150,18 @@ export function HostSelector({ source, onSelect, deps = defaultDeps }: HostSelec
             }}
           >
             {t("hostSelector.local")}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={cx(styles.item, source.kind === "device" && styles.itemActive)}
+            data-testid="host-selector-device"
+            onClick={(e) => {
+              e.stopPropagation();
+              select(DEVICE_SOURCE);
+            }}
+          >
+            {t("hostSelector.device")}
           </button>
           {hosts !== null &&
             (hosts.length === 0 ? (

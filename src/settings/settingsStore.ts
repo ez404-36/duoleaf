@@ -51,6 +51,7 @@ const KEYMAP_KEY = "duoleaf.keymap";
 const SHOW_FBAR_KEY = "duoleaf.showFunctionKeyBar";
 const FBAR_ACTIONS_KEY = "duoleaf.functionKeyBarActions";
 const RESTORE_TABS_KEY = "duoleaf.restoreTabsOnStartup";
+const LINK_TARGET_KEY = "duoleaf.link.target";
 
 const THEME_VALUES: readonly ThemePreference[] = ["light", "dark"];
 
@@ -235,6 +236,30 @@ export function saveRestoreTabsOnStartup(
   restoreTabsOnStartup: boolean,
 ): void {
   safeSet(storage, RESTORE_TABS_KEY, String(restoreTabsOnStartup));
+}
+
+/**
+ * Последняя применённая цель приёма Duoleaf Link (диалог «Устройство»). Пустая
+ * строка и прочие не-пути игнорируются при чтении — цель обязана быть
+ * абсолютным путём (песочница канала — только локальная директория).
+ * Деградация без `localStorage` — как у остальных настроек.
+ */
+
+/** Читает последнюю цель Duoleaf Link (`null` — не задана/некорректна). */
+export function loadDuoleafLinkTarget(storage: Storage | undefined): string | null {
+  if (storage === undefined) {
+    return null;
+  }
+  const raw = safeGet(storage, LINK_TARGET_KEY);
+  if (raw === null || raw.length === 0 || !raw.startsWith("/")) {
+    return null;
+  }
+  return raw;
+}
+
+/** Сохраняет цель Duoleaf Link (тихо игнорирует сбой записи). */
+export function saveDuoleafLinkTarget(storage: Storage | undefined, target: string): void {
+  safeSet(storage, LINK_TARGET_KEY, target);
 }
 
 function safeGet(storage: Storage, key: string): string | null {

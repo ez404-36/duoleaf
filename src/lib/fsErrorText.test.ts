@@ -41,6 +41,10 @@ const PARAM_SAMPLES: Readonly<Record<Exclude<FsErrorCode, "other">, FsErrorParam
   archiveSourceMissing: { path: "/srv/gone" },
   archiveUnsafeEntry: { path: "../../etc/passwd" },
   searchInvalidPattern: {},
+  duoleafLinkAlreadyRunning: {},
+  duoleafLinkNoNetwork: {},
+  duoleafLinkStartFailed: {},
+  duoleafLinkPortInUse: { port: "46000" },
 };
 
 describe("fsErrorCodeText", () => {

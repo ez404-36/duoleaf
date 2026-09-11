@@ -41,6 +41,10 @@ describe("isFsErrorCode", () => {
       "archiveSourceMissing",
       "archiveUnsafeEntry",
       "searchInvalidPattern",
+      "duoleafLinkAlreadyRunning",
+      "duoleafLinkNoNetwork",
+      "duoleafLinkStartFailed",
+      "duoleafLinkPortInUse",
       "other",
     ]);
   });

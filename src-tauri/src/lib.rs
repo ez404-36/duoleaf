@@ -34,6 +34,10 @@ pub fn run() {
         builder = builder.manage(state);
     }
 
+    // Канал Duoleaf Link: opt-in-состояние, сервер стартует только командой
+    // `duoleaf_link_start` — никогда автоматически при запуске приложения.
+    builder = builder.manage(commands::duoleaf_link::DuoleafLinkState::new());
+
     builder
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
@@ -58,6 +62,7 @@ pub fn run() {
             commands::fs::fs_local_mkdir,
             commands::fs::fs_local_create_file,
             commands::fs::fs_local_write_text,
+            commands::fs::fs_local_write_bytes,
             commands::fs::fs_local_rename,
             commands::fs::fs_local_delete,
             commands::fs::fs_local_trash,
@@ -94,6 +99,12 @@ pub fn run() {
             commands::archive::archive_extract_local,
             commands::archive::archive_create_remote,
             commands::archive::archive_extract_remote,
+            commands::duoleaf_link::duoleaf_link_start,
+            commands::duoleaf_link::duoleaf_link_stop,
+            commands::duoleaf_link::duoleaf_link_status,
+            commands::duoleaf_link::duoleaf_link_set_root,
+            commands::duoleaf_link::duoleaf_link_device_dir,
+            commands::duoleaf_link::duoleaf_link_fetch_device_file,
         ])
         .run(tauri::generate_context!())
         .expect("ошибка запуска Tauri-приложения");
