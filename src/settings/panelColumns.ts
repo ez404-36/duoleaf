@@ -22,6 +22,20 @@ function storageKey(source: PanelSource): string {
 
 const FIXED_KEYS = ["size", "perms", "mtime"] as const;
 
+/** Дефолт для конкретного источника: MTP не передаёт POSIX-права. */
+function defaultColumnConfig(source: PanelSource): ColumnConfig {
+  if (source.kind !== "mtp") {
+    return DEFAULT_COLUMN_CONFIG;
+  }
+  return {
+    widths: DEFAULT_COLUMN_CONFIG.widths,
+    visibility: {
+      ...DEFAULT_COLUMN_CONFIG.visibility,
+      perms: false,
+    },
+  };
+}
+
 /** Разбирает и валидирует ширины из произвольного объекта, деградируя к дефолтам. */
 function parseWidths(raw: unknown): ColumnWidths {
   if (typeof raw !== "object" || raw === null) {
@@ -63,7 +77,7 @@ export function loadColumnConfig(
   source: PanelSource,
 ): ColumnConfig {
   if (storage === undefined) {
-    return DEFAULT_COLUMN_CONFIG;
+    return defaultColumnConfig(source);
   }
   let stored: string | null;
   try {
@@ -72,7 +86,7 @@ export function loadColumnConfig(
     return DEFAULT_COLUMN_CONFIG;
   }
   if (stored === null) {
-    return DEFAULT_COLUMN_CONFIG;
+    return defaultColumnConfig(source);
   }
   let parsed: unknown;
   try {

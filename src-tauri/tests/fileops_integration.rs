@@ -51,11 +51,9 @@ async fn remote_to_remote_transit_copies_bytes() {
 
     let cancel = CancellationToken::new();
     // remote↔remote на одной сессии (транзит через локаль без записи на диск).
-    let n = fileops::copy_remote_to_remote(
-        &sftp, &src, &sftp, &dst, Some(0o644), &cancel, |_| {},
-    )
-    .await
-    .expect("remote→remote copy");
+    let n = fileops::copy_remote_to_remote(&sftp, &src, &sftp, &dst, Some(0o644), &cancel, |_| {})
+        .await
+        .expect("remote→remote copy");
     assert_eq!(n, payload.len() as u64);
     assert_eq!(std::fs::read(&dst).unwrap(), payload);
 
@@ -90,5 +88,92 @@ async fn local_to_remote_and_back() {
         .expect("remote→local");
 
     assert_eq!(std::fs::read(&local_dst).unwrap(), payload);
+    conn.disconnect().await.ok();
+}
+
+#[tokio::test]
+async fn remote_to_mtp_and_back_transfers_bytes() {
+    let Some(sshd) = TestSshd::try_start() else {
+        eprintln!("SKIP: sshd недоступен");
+        return;
+    };
+    let backing = tempfile::TempDir::new().expect("MTP backing dir");
+    let config = mtp_rs::transport::virtual_device::config::VirtualDeviceConfig {
+        manufacturer: "Test Labs".into(),
+        model: "Virtual Phone".into(),
+        serial: format!("duoleaf-fileops-{}", std::process::id()),
+        storages: vec![
+            mtp_rs::transport::virtual_device::config::VirtualStorageConfig {
+                description: "Internal".into(),
+                capacity: 1 << 30,
+                backing_dir: backing.path().to_path_buf(),
+                read_only: false,
+            },
+        ],
+        supports_rename: true,
+        event_poll_interval: std::time::Duration::ZERO,
+        watch_backing_dirs: false,
+    };
+    let registered = mtp_rs::transport::virtual_device::registry::register_virtual_device(&config);
+
+    let conn = connect(&sshd).await;
+    let sftp = SftpClient::open(&conn).await.expect("SFTP open");
+    let service = duoleaf_lib::core::mtp::MtpService::new(std::sync::Arc::new(
+        duoleaf_lib::core::mtp::MtpPool::new(),
+    ));
+    let devices = service.list_devices().await.expect("MTP devices");
+    let device = devices
+        .iter()
+        .find(|d| d.id == "missing")
+        .or_else(|| devices.first())
+        .expect("virtual MTP device");
+    let device_id = device.id.clone();
+    let storage_id = device.storages[0].id;
+
+    let base = sshd.dir.to_string_lossy().into_owned();
+    let remote_src = format!("{base}/mtp_src.bin");
+    let payload = vec![77u8; 80_000];
+    std::fs::write(&remote_src, &payload).unwrap();
+
+    let cancel = CancellationToken::new();
+    let bytes = fileops::read_remote_to_bytes(&sftp, &remote_src, &cancel, |_| {})
+        .await
+        .expect("remote→bytes");
+    assert_eq!(bytes, payload);
+
+    let mtp_path = "/transfer.bin";
+    service
+        .upload_file(&device_id, storage_id, mtp_path, bytes)
+        .await
+        .expect("bytes→MTP");
+
+    let transferred = service
+        .download_file(&device_id, storage_id, mtp_path)
+        .await
+        .expect("MTP→bytes");
+    assert_eq!(transferred, payload);
+
+    let remote_dst = format!("{base}/mtp_dst.bin");
+    fileops::write_remote_from_bytes(
+        &sftp,
+        &remote_dst,
+        &transferred,
+        Some(0o644),
+        &cancel,
+        |_| {},
+    )
+    .await
+    .expect("bytes→remote");
+    assert_eq!(std::fs::read(&remote_dst).unwrap(), payload);
+
+    // Токен, отменённый до операции, прекращает передачу до первой записи.
+    let cancelled_token = CancellationToken::new();
+    cancelled_token.cancel();
+    let error = fileops::read_remote_to_bytes(&sftp, &remote_src, &cancelled_token, |_| {})
+        .await
+        .expect_err("cancelled transfer");
+    assert!(error.to_string().contains("отменена"));
+
+    mtp_rs::transport::virtual_device::registry::unregister_virtual_device(registered.location_id);
     conn.disconnect().await.ok();
 }

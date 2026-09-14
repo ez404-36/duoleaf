@@ -165,6 +165,9 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
       if (source.kind === "local") {
         return fs.writeTextFile(path, contents);
       }
+      if (source.kind === "mtp") {
+        return Promise.reject(new Error("Сохранение недоступно: файл открыт в режиме чтения"));
+      }
       return Promise.reject(new Error("Редактирование remote-файлов подключается позже"));
     },
     makeDir: (source, path) => fs.makeDir(source, path),

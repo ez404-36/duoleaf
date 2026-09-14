@@ -462,3 +462,23 @@ describe("PropertiesDialog", () => {
     });
   });
 });
+
+describe("PropertiesDialog: MTP", () => {
+  it("скрывает POSIX-права и владельца, но показывает время", () => {
+    const startDirSize = vi.fn(() => Promise.reject(new Error("not directory")));
+    renderWithProviders(
+      <PropertiesDialog
+        entry={entry({ kind: "directory", permissions: null, uid: null, gid: null })}
+        source={{ kind: "mtp", deviceId: "phone", storageId: 1 }}
+        path="/DCIM"
+        onApply={vi.fn()}
+        onClose={vi.fn()}
+        deps={{ startDirSize }}
+      />,
+    );
+    expect(screen.queryByTestId("octal-input")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("uid-input")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("gid-input")).not.toBeInTheDocument();
+    expect(screen.getByTestId("mtime-input")).toBeInTheDocument();
+  });
+});

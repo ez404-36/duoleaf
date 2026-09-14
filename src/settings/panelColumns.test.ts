@@ -102,3 +102,24 @@ describe("panelColumns", () => {
     expect(() => saveColumnConfig(undefined, LOCAL, DEFAULT_COLUMN_CONFIG)).not.toThrow();
   });
 });
+
+describe("panelColumns: MTP", () => {
+  const MTP: PanelSource = { kind: "mtp", deviceId: "phone", storageId: 1 };
+
+  it("скрывает права по умолчанию", () => {
+    const config = loadColumnConfig(memoryStorage(), MTP);
+    expect(config.visibility.perms).toBe(false);
+    expect(config.visibility.size).toBe(true);
+    expect(config.visibility.mtime).toBe(true);
+  });
+
+  it("хранит MTP-конфигурацию независимо от local", () => {
+    const storage = memoryStorage();
+    saveColumnConfig(storage, MTP, {
+      widths: DEFAULT_COLUMN_CONFIG.widths,
+      visibility: { size: false, perms: true, mtime: true },
+    });
+    expect(loadColumnConfig(storage, LOCAL)).toEqual(DEFAULT_COLUMN_CONFIG);
+    expect(loadColumnConfig(storage, MTP).visibility.perms).toBe(true);
+  });
+});

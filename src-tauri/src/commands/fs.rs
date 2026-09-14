@@ -113,7 +113,9 @@ pub fn fs_local_check_write_access(
 /// UDisks2 (D-Bus); прочие Unix — корень `/`.
 #[tauri::command]
 pub async fn fs_local_disks() -> Result<Vec<MountPoint>, CommandError> {
-    local_fs::disks::list_disks().await.map_err(CommandError::from_err)
+    local_fs::disks::list_disks()
+        .await
+        .map_err(CommandError::from_err)
 }
 
 /// Монтирует ранее обнаруженный, но не смонтированный локальный диск (клик по
@@ -126,7 +128,9 @@ pub async fn fs_local_disks() -> Result<Vec<MountPoint>, CommandError> {
 /// предупреждение (см. AGENTS.md).
 #[tauri::command]
 pub async fn fs_mount_disk(device: String) -> Result<String, CommandError> {
-    local_fs::disks::mount_disk(&device).await.map_err(CommandError::from_err)
+    local_fs::disks::mount_disk(&device)
+        .await
+        .map_err(CommandError::from_err)
 }
 
 /// Размонтирует ранее подключённый локальный диск (пункт «Размонтировать»
@@ -138,7 +142,9 @@ pub async fn fs_mount_disk(device: String) -> Result<String, CommandError> {
 /// AGENTS.md).
 #[tauri::command]
 pub async fn fs_unmount_disk(device: String) -> Result<(), CommandError> {
-    local_fs::disks::unmount_disk(&device).await.map_err(CommandError::from_err)
+    local_fs::disks::unmount_disk(&device)
+        .await
+        .map_err(CommandError::from_err)
 }
 
 /// Создаёт локальную директорию.
@@ -297,7 +303,11 @@ pub async fn fs_remote_lstat(
         .get(&alias, user.as_deref())
         .await
         .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
-    session.sftp().lstat(&path).await.map_err(CommandError::from_err)
+    session
+        .sftp()
+        .lstat(&path)
+        .await
+        .map_err(CommandError::from_err)
 }
 
 /// Домашняя директория remote-пользователя на хосте `alias` (стартовый путь
@@ -385,7 +395,11 @@ pub async fn fs_remote_mkdir(
         .get(&alias, user.as_deref())
         .await
         .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
-    session.sftp().mkdir(&path).await.map_err(CommandError::from_err)
+    session
+        .sftp()
+        .mkdir(&path)
+        .await
+        .map_err(CommandError::from_err)
 }
 
 /// Переименовывает remote-запись.
@@ -564,18 +578,12 @@ pub async fn fs_copy_entry(
             },
             EndpointSpec::Local { path: dst },
         ) => {
-            let contents = state
-                .mtp
-                .download_file(device_id, *storage_id, src)
-                .await?;
+            let contents = state.mtp.download_file(device_id, *storage_id, src).await?;
             tokio::fs::write(PathBuf::from(dst), contents)
                 .await
                 .map_err(CommandError::from_err)?;
             if move_entry {
-                state
-                    .mtp
-                    .delete(device_id, *storage_id, src)
-                    .await?;
+                state.mtp.delete(device_id, *storage_id, src).await?;
             }
         }
         (
@@ -601,22 +609,37 @@ pub async fn fs_copy_entry(
         }
         (
             EndpointSpec::Local { path: src },
-            EndpointSpec::Remote { alias, path: dst, user },
+            EndpointSpec::Remote {
+                alias,
+                path: dst,
+                user,
+            },
         ) => {
             let session = state
                 .manager
                 .get(alias, user.as_deref())
                 .await
                 .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
-            fileops::copy_local_to_remote(session.sftp(), &PathBuf::from(src), dst, None, &cancel, noop)
-                .await
-                .map_err(CommandError::from_err)?;
+            fileops::copy_local_to_remote(
+                session.sftp(),
+                &PathBuf::from(src),
+                dst,
+                None,
+                &cancel,
+                noop,
+            )
+            .await
+            .map_err(CommandError::from_err)?;
             if move_entry {
                 std::fs::remove_file(src).map_err(CommandError::from_err)?;
             }
         }
         (
-            EndpointSpec::Remote { alias, path: src, user },
+            EndpointSpec::Remote {
+                alias,
+                path: src,
+                user,
+            },
             EndpointSpec::Local { path: dst },
         ) => {
             let session = state
@@ -637,6 +660,87 @@ pub async fn fs_copy_entry(
         }
         (
             EndpointSpec::Remote {
+                alias,
+                path: src,
+                user,
+            },
+            EndpointSpec::Mtp {
+                device_id,
+                storage_id,
+                path: dst,
+            },
+        ) => {
+            let session = state
+                .manager
+                .get(alias, user.as_deref())
+                .await
+                .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
+            let bytes = fileops::read_remote_to_bytes(session.sftp(), src, &cancel, noop)
+                .await
+                .map_err(CommandError::from_err)?;
+            state
+                .mtp
+                .upload_file(device_id, *storage_id, dst, bytes)
+                .await?;
+            if move_entry {
+                session
+                    .sftp()
+                    .remove_file(src)
+                    .await
+                    .map_err(CommandError::from_err)?;
+            }
+        }
+        (
+            EndpointSpec::Mtp {
+                device_id,
+                storage_id,
+                path: src,
+            },
+            EndpointSpec::Remote {
+                alias,
+                path: dst,
+                user,
+            },
+        ) => {
+            let bytes = state.mtp.download_file(device_id, *storage_id, src).await?;
+            let session = state
+                .manager
+                .get(alias, user.as_deref())
+                .await
+                .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
+            fileops::write_remote_from_bytes(session.sftp(), dst, &bytes, None, &cancel, noop)
+                .await
+                .map_err(CommandError::from_err)?;
+            if move_entry {
+                state.mtp.delete(device_id, *storage_id, src).await?;
+            }
+        }
+        (
+            EndpointSpec::Mtp {
+                device_id: src_device,
+                storage_id: src_storage,
+                path: src,
+            },
+            EndpointSpec::Mtp {
+                device_id: dst_device,
+                storage_id: dst_storage,
+                path: dst,
+            },
+        ) => {
+            let bytes = state
+                .mtp
+                .download_file(src_device, *src_storage, src)
+                .await?;
+            state
+                .mtp
+                .upload_file(dst_device, *dst_storage, dst, bytes)
+                .await?;
+            if move_entry {
+                state.mtp.delete(src_device, *src_storage, src).await?;
+            }
+        }
+        (
+            EndpointSpec::Remote {
                 alias: src_alias,
                 path: src,
                 user: src_user,
@@ -651,12 +755,16 @@ pub async fn fs_copy_entry(
                 .manager
                 .get(src_alias, src_user.as_deref())
                 .await
-                .ok_or_else(|| CommandError::other(format!("нет активной сессии для {src_alias}")))?;
+                .ok_or_else(|| {
+                    CommandError::other(format!("нет активной сессии для {src_alias}"))
+                })?;
             let dst_session = state
                 .manager
                 .get(dst_alias, dst_user.as_deref())
                 .await
-                .ok_or_else(|| CommandError::other(format!("нет активной сессии для {dst_alias}")))?;
+                .ok_or_else(|| {
+                    CommandError::other(format!("нет активной сессии для {dst_alias}"))
+                })?;
             fileops::copy_remote_to_remote(
                 src_session.sftp(),
                 src,
@@ -675,13 +783,6 @@ pub async fn fs_copy_entry(
                     .await
                     .map_err(CommandError::from_err)?;
             }
-        }
-        (EndpointSpec::Mtp { .. }, EndpointSpec::Remote { .. })
-        | (EndpointSpec::Mtp { .. }, EndpointSpec::Mtp { .. })
-        | (EndpointSpec::Remote { .. }, EndpointSpec::Mtp { .. }) => {
-            return Err(CommandError::other(
-                "копирование между MTP и remote подключается следующей итерацией",
-            ));
         }
     }
     Ok(())
@@ -923,7 +1024,12 @@ mod tests {
         let mut file = std::fs::File::create(&f).unwrap();
         file.write_all(b"hello").unwrap();
         let content = fs_local_view(f.to_string_lossy().into_owned()).unwrap();
-        assert_eq!(content, ViewContent::Text { text: "hello".into() });
+        assert_eq!(
+            content,
+            ViewContent::Text {
+                text: "hello".into()
+            }
+        );
     }
 
     #[test]

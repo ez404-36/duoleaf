@@ -53,6 +53,18 @@ describe("makeDefaultPanelDeps", () => {
     );
   });
 
+  it("viewFile для MTP вызывает fs_mtp_view", async () => {
+    invokeMock.mockResolvedValueOnce({ kind: "text", text: "mtp" });
+    const deps = makeDefaultPanelDeps();
+    const source: PanelSource = { kind: "mtp", deviceId: "phone", storageId: 1 };
+    await expect(deps.viewFile(source, "/note.txt")).resolves.toEqual({ kind: "text", text: "mtp" });
+    expect(invokeMock).toHaveBeenCalledWith("fs_mtp_view", {
+      deviceId: "phone",
+      storageId: 1,
+      path: "/note.txt",
+    });
+  });
+
   it("writeFile для local вызывает fs_local_write_text", async () => {
     invokeMock.mockResolvedValueOnce(undefined);
     const deps = makeDefaultPanelDeps();
@@ -68,6 +80,13 @@ describe("makeDefaultPanelDeps", () => {
     await expect(
       deps.writeFile({ kind: "remote", alias: "web" }, "/f.txt", "x"),
     ).rejects.toThrow("подключается позже");
+  });
+
+  it("writeFile для MTP отклоняется как read-only просмотр", async () => {
+    const deps = makeDefaultPanelDeps();
+    const source: PanelSource = { kind: "mtp", deviceId: "phone", storageId: 1 };
+    await expect(deps.writeFile(source, "/f.txt", "x")).rejects.toThrow("режиме чтения");
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it("makeDir делегирует", async () => {
@@ -91,6 +110,18 @@ describe("makeDefaultPanelDeps", () => {
     expect(invokeMock).toHaveBeenCalledWith("fs_copy_entry", {
       from: { kind: "local", path: "/from/a.txt" },
       to: { kind: "local", path: "/to/a.txt" },
+      moveEntry: false,
+    });
+  });
+
+  it("copyEntries файла между remote и MTP строит mtp-endpoint", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    const deps = makeDefaultPanelDeps();
+    const to: PanelSource = { kind: "mtp", deviceId: "phone", storageId: 2 };
+    await deps.copyEntries({ kind: "remote", alias: "web" }, to, "/from", "/to", [file("a.txt")], false);
+    expect(invokeMock).toHaveBeenCalledWith("fs_copy_entry", {
+      from: { kind: "remote", path: "/from/a.txt", alias: "web" },
+      to: { kind: "mtp", deviceId: "phone", storageId: 2, path: "/to/a.txt" },
       moveEntry: false,
     });
   });
