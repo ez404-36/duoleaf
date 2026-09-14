@@ -29,6 +29,8 @@ export async function createArchive(
   assertNotDevice(source);
   if (source.kind === "local") {
     await invokeCommand("archive_create_local", { dest, sources });
+  } else if (source.kind === "mtp") {
+    throw new Error("архивы в MTP-хранилищах пока не поддерживаются");
   } else {
     await invokeCommand("archive_create_remote", {
       alias: source.alias,
@@ -48,6 +50,8 @@ export async function extractArchive(
   assertNotDevice(source);
   if (source.kind === "local") {
     await invokeCommand("archive_extract_local", { src, destDir });
+  } else if (source.kind === "mtp") {
+    throw new Error("архивы в MTP-хранилищах пока не поддерживаются");
   } else {
     await invokeCommand("archive_extract_remote", {
       alias: source.alias,

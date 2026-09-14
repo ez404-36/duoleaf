@@ -108,6 +108,8 @@ export function HostSelector({ source, onSelect, deps = defaultDeps }: HostSelec
       ? t("hostSelector.local")
       : source.kind === "device"
         ? t("hostSelector.device")
+        : source.kind === "mtp"
+          ? "MTP"
         : source.alias;
 
   const select = (target: PanelSource): void => {

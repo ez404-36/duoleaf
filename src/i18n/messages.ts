@@ -128,6 +128,11 @@ export const ru = {
   "disk.contextMenu.mount": "Смонтировать",
   "disk.contextMenu.unmount": "Размонтировать",
 
+  // Телефон по USB (MTP)
+  "mtp.devices": "Устройства",
+  "mtp.extract": "Извлечь",
+  "mtp.noDevices": "Телефоны не найдены",
+
   // Быстрый inline-фильтр списка (по имени)
   "filter.placeholder": "Фильтр (по имени)",
   "filter.label": "Фильтр списка по имени",
@@ -422,6 +427,12 @@ export const ru = {
   "fsError.duoleafLinkStartFailed": "Не удалось запустить канал Duoleaf Link",
   "fsError.duoleafLinkPortInUse":
     "Порт {port} занят другим приложением — очистите поле порта, чтобы ОС выбрала свободный",
+  "fsError.mtpDeviceBusy": "Телефон занят другим приложением",
+  "fsError.mtpDeviceGone": "Телефон отключён",
+  "fsError.mtpExclusiveAccess":
+    "ОС не даёт открыть USB-устройство. Закройте процесс, который его использует.",
+  "fsError.insufficientStorage": "Недостаточно места в хранилище телефона",
+  "fsError.invalidPath": "Некорректный путь телефона",
 
   // Toast
   "toast.dismiss": "Закрыть уведомление",
@@ -532,6 +543,10 @@ export const en: Record<MessageKey, string> = {
   "disk.status.unmounted": "Not mounted",
   "disk.contextMenu.mount": "Mount",
   "disk.contextMenu.unmount": "Unmount",
+
+  "mtp.devices": "Devices",
+  "mtp.extract": "Eject",
+  "mtp.noDevices": "No phones found",
 
   "filter.placeholder": "Filter (by name)",
   "filter.label": "Filter list by name",
@@ -796,6 +811,12 @@ export const en: Record<MessageKey, string> = {
   "fsError.duoleafLinkStartFailed": "Failed to start the Duoleaf Link channel",
   "fsError.duoleafLinkPortInUse":
     "Port {port} is already in use by another app — clear the port field to let the OS pick a free one",
+  "fsError.mtpDeviceBusy": "The phone is busy with another app",
+  "fsError.mtpDeviceGone": "The phone is disconnected",
+  "fsError.mtpExclusiveAccess":
+    "The OS cannot open the USB device. Close the process that is using it.",
+  "fsError.insufficientStorage": "Not enough space on the phone storage",
+  "fsError.invalidPath": "Invalid phone path",
 
   "toast.dismiss": "Dismiss notification",
 };

@@ -219,6 +219,8 @@ export function HotlistDialog({
             ? t("hostSelector.local")
             : source.kind === "device"
               ? t("hostSelector.device")
+              : source.kind === "mtp"
+                ? "MTP"
               : source.alias,
       })),
     ],

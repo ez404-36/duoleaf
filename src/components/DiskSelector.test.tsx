@@ -492,3 +492,103 @@ describe("DiskSelector", () => {
     });
   });
 });
+
+describe("DiskSelector: MTP devices", () => {
+  const phone = {
+    id: "mtp-one",
+    manufacturer: "Test Labs",
+    model: "Phone",
+    storages: [{ id: 1, label: "Internal", capacityBytes: 100, freeBytes: 40, readOnly: false }],
+  };
+
+  function makeMtpDeps(overrides?: Partial<DiskSelectorDeps>): DiskSelectorDeps {
+    return makeDeps({
+      listMtpDevices: vi.fn(() => Promise.resolve([phone])),
+      disconnectMtpDevice: vi.fn(() => Promise.resolve(true)),
+      ...overrides,
+    });
+  }
+
+  it("показывает секцию устройств и поддерживает выбор хранилища", async () => {
+    const user = userEvent.setup();
+    const onSelectDevice = vi.fn();
+    renderWithProviders(
+      <DiskSelector
+        currentSource={{ kind: "mtp", deviceId: "other", storageId: 9 }}
+        currentPath="/"
+        onSelect={vi.fn()}
+        onSelectDevice={onSelectDevice}
+        deps={makeMtpDeps()}
+      />,
+    );
+    await openMenu(user);
+    expect(screen.getByTestId("disk-selector-devices-title")).toBeInTheDocument();
+    expect(screen.getByTestId("disk-selector-mtp-mtp-one:1")).toBeInTheDocument();
+    await user.click(screen.getByTestId("disk-selector-mtp-mtp-one:1"));
+    expect(onSelectDevice).toHaveBeenCalledWith("mtp-one", 1);
+  });
+
+  it("подсвечивает активное хранилище телефона", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <DiskSelector
+        currentSource={{ kind: "mtp", deviceId: "mtp-one", storageId: 1 }}
+        currentPath="/"
+        onSelect={vi.fn()}
+        onSelectDevice={vi.fn()}
+        deps={makeMtpDeps()}
+      />,
+    );
+    await openMenu(user);
+    expect(screen.getByTestId("disk-selector-mtp-mtp-one:1").className).toMatch(/itemActive/);
+  });
+
+  it("обновляет список при каждом открытии popover", async () => {
+    const user = userEvent.setup();
+    const listMtpDevices = vi.fn(() => Promise.resolve([phone]));
+    renderWithProviders(
+      <DiskSelector
+        currentSource={{ kind: "mtp", deviceId: "mtp-one", storageId: 1 }}
+        currentPath="/"
+        onSelect={vi.fn()}
+        onSelectDevice={vi.fn()}
+        deps={makeMtpDeps({ listMtpDevices })}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId("disk-selector-trigger")));
+    expect(listMtpDevices).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByTestId("disk-selector-trigger"));
+    await screen.findByTestId("disk-selector-menu");
+    expect(listMtpDevices).toHaveBeenCalledTimes(2);
+  });
+
+  it("контекстное меню устройства извлекает его", async () => {
+    const user = userEvent.setup();
+    const disconnectMtpDevice = vi.fn(() => Promise.resolve(true));
+    renderWithProviders(
+      <DiskSelector
+        currentSource={{ kind: "mtp", deviceId: "mtp-one", storageId: 1 }}
+        currentPath="/"
+        onSelect={vi.fn()}
+        onSelectDevice={vi.fn()}
+        deps={makeMtpDeps({ disconnectMtpDevice })}
+      />,
+    );
+    await openMenu(user);
+    rightClick(screen.getByTestId("disk-selector-mtp-mtp-one:1"));
+    await user.click(screen.getByRole("menuitem", { name: "Извлечь" }));
+    await waitFor(() => expect(disconnectMtpDevice).toHaveBeenCalledWith("mtp-one"));
+  });
+
+  it("пустой список устройств не рендерит секцию", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <DiskSelector currentPath="/" onSelect={vi.fn()} deps={makeMtpDeps({
+        listMtpDevices: vi.fn(() => Promise.resolve([])),
+      })} />,
+    );
+    await openMenu(user);
+    expect(screen.queryByTestId("disk-selector-devices-title")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("disk-selector-no-devices")).not.toBeInTheDocument();
+  });
+});

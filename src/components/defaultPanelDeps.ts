@@ -156,6 +156,9 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
       if (source.kind === "local") {
         return fs.viewLocalFile(path);
       }
+      if (source.kind === "mtp") {
+        return fs.viewMtpFile(source, path);
+      }
       return Promise.reject(new Error("Просмотр remote-файлов подключается позже"));
     },
     writeFile: (source, path, contents) => {
@@ -166,9 +169,12 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
     },
     makeDir: (source, path) => fs.makeDir(source, path),
     deletePath: (source, path, isDir) => fs.deletePath(source, path, isDir),
-    trashPath: (source, path) => {
+    trashPath: (source, _path) => {
       if (source.kind === "local") {
-        return fs.trashPath(path);
+        return fs.trashPath(_path);
+      }
+      if (source.kind === "mtp") {
+        return Promise.reject(new Error("Корзина недоступна для MTP-хранилищ"));
       }
       return Promise.reject(new Error("Корзина недоступна для remote-источников"));
     },

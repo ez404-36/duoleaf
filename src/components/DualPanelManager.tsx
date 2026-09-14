@@ -31,7 +31,7 @@ import { isSameLocation } from "@/lib/dragPayload";
 import { useSettings } from "@/settings/useSettings";
 import type { SearchHit } from "@/types/search";
 import type { ArchiveSource } from "@/services/archive";
-import type { DirWriteCheck, DiskUsage, MountPoint } from "@/services/fs";
+import type { DirWriteCheck, DiskUsage, MtpDeviceInfo, MountPoint } from "@/services/fs";
 import type { ConnectResult } from "@/services/sshInventory";
 import type { HostKeyDecision } from "@/types/hostKey";
 import type { Bookmark, BookmarkTarget } from "@/types/bookmarks";
@@ -195,6 +195,10 @@ export interface DualPanelDeps {
    * селектор рендерится только для local-панелей.
    */
   readonly listDisks?: () => Promise<MountPoint[]>;
+  /** Перечень телефонов по USB/MTP для секции «Устройства». */
+  readonly listMtpDevices?: () => Promise<MtpDeviceInfo[]>;
+  /** «Извлечь» телефон из пула приложения (контекстное меню селектора). */
+  readonly disconnectMtpDevice?: (deviceId: string) => Promise<boolean>;
   /**
    * Монтирует ещё не смонтированный диск селектора ({@link DiskSelector},
    * `mounted: false`, только Linux/UDisks2) — возвращает путь монтирования, в
@@ -2469,15 +2473,24 @@ export function DualPanelManager({
             onSelect={(source) => void changeSource("left", source)}
           />
           <UserSelector source={left.source} onSelect={changeUserFor("left", left.source)} />
-          {left.source.kind === "local" && deps.listDisks !== undefined && (
+          {(left.source.kind === "local" || left.source.kind === "mtp") && (
             <DiskSelector
+              currentSource={left.source}
               currentPath={left.path}
               onSelect={(target) => {
                 setActiveId("left");
                 leftTabs.switchToDisk(target);
               }}
+              onSelectDevice={(deviceId, storageId) => {
+                setActiveId("left");
+                void changeSource("left", { kind: "mtp", deviceId, storageId }, "/");
+              }}
               deps={{
-                listDisks: deps.listDisks,
+                listDisks: deps.listDisks ?? (() => Promise.resolve([])),
+                ...(deps.listMtpDevices !== undefined ? { listMtpDevices: deps.listMtpDevices } : {}),
+                ...(deps.disconnectMtpDevice !== undefined
+                  ? { disconnectMtpDevice: deps.disconnectMtpDevice }
+                  : {}),
                 ...(deps.mountDisk !== undefined ? { mountDisk: deps.mountDisk } : {}),
                 ...(deps.unmountDisk !== undefined ? { unmountDisk: deps.unmountDisk } : {}),
               }}
@@ -2537,15 +2550,24 @@ export function DualPanelManager({
             onSelect={(source) => void changeSource("right", source)}
           />
           <UserSelector source={right.source} onSelect={changeUserFor("right", right.source)} />
-          {right.source.kind === "local" && deps.listDisks !== undefined && (
+          {(right.source.kind === "local" || right.source.kind === "mtp") && (
             <DiskSelector
+              currentSource={right.source}
               currentPath={right.path}
               onSelect={(target) => {
                 setActiveId("right");
                 rightTabs.switchToDisk(target);
               }}
+              onSelectDevice={(deviceId, storageId) => {
+                setActiveId("right");
+                void changeSource("right", { kind: "mtp", deviceId, storageId }, "/");
+              }}
               deps={{
-                listDisks: deps.listDisks,
+                listDisks: deps.listDisks ?? (() => Promise.resolve([])),
+                ...(deps.listMtpDevices !== undefined ? { listMtpDevices: deps.listMtpDevices } : {}),
+                ...(deps.disconnectMtpDevice !== undefined
+                  ? { disconnectMtpDevice: deps.disconnectMtpDevice }
+                  : {}),
                 ...(deps.mountDisk !== undefined ? { mountDisk: deps.mountDisk } : {}),
                 ...(deps.unmountDisk !== undefined ? { unmountDisk: deps.unmountDisk } : {}),
               }}

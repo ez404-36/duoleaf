@@ -22,7 +22,9 @@ export type PanelSource =
   | { readonly kind: "local" }
   | { readonly kind: "remote"; readonly alias: string; readonly user?: string }
   /** Расшаренная папка устройства через Duoleaf Link (read-only). */
-  | { readonly kind: "device" };
+  | { readonly kind: "device" }
+  /** Хранилище телефона по USB (MTP). */
+  | { readonly kind: "mtp"; readonly deviceId: string; readonly storageId: number };
 
 export const LOCAL_SOURCE: PanelSource = { kind: "local" };
 /** Источник «расшаренная папка устройства» (read-only). */
@@ -59,6 +61,9 @@ export function isPanelSource(value: unknown): value is PanelSource {
   if (v.kind === "local" || v.kind === "device") {
     return true;
   }
+  if (v.kind === "mtp") {
+    return typeof v.deviceId === "string" && typeof v.storageId === "number";
+  }
   if (v.kind !== "remote" || typeof v.alias !== "string") {
     return false;
   }
@@ -78,6 +83,9 @@ export function sameSource(a: PanelSource, b: PanelSource): boolean {
   if (a.kind === "remote" && b.kind === "remote") {
     return a.alias === b.alias && a.user === b.user;
   }
+  if (a.kind === "mtp" && b.kind === "mtp") {
+    return a.deviceId === b.deviceId && a.storageId === b.storageId;
+  }
   return true;
 }
 
@@ -92,5 +100,7 @@ export function describeSource(source: PanelSource): string {
       return source.alias;
     case "device":
       return "Duoleaf Link";
+    case "mtp":
+      return "Телефон (MTP)";
   }
 }

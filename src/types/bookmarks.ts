@@ -23,6 +23,9 @@ export function targetOf(source: PanelSource, path: string): BookmarkTarget {
   if (source.kind === "device") {
     throw new Error("закладка на папку телефона не поддерживается");
   }
+  if (source.kind === "mtp") {
+    throw new Error("закладки для MTP-хранилищ не поддерживаются");
+  }
   return source.kind === "local"
     ? { kind: "local", path }
     : { kind: "remote", alias: source.alias, path };

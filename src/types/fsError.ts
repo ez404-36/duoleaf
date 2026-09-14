@@ -39,6 +39,11 @@ export type FsErrorCode =
   | "duoleafLinkNoNetwork"
   | "duoleafLinkStartFailed"
   | "duoleafLinkPortInUse"
+  | "mtpDeviceBusy"
+  | "mtpDeviceGone"
+  | "mtpExclusiveAccess"
+  | "insufficientStorage"
+  | "invalidPath"
   | "other";
 
 /**
@@ -69,6 +74,11 @@ export const FS_ERROR_CODES: readonly FsErrorCode[] = [
   "duoleafLinkNoNetwork",
   "duoleafLinkStartFailed",
   "duoleafLinkPortInUse",
+  "mtpDeviceBusy",
+  "mtpDeviceGone",
+  "mtpExclusiveAccess",
+  "insufficientStorage",
+  "invalidPath",
   "other",
 ];
 

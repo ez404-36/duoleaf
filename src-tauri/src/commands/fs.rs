@@ -30,6 +30,8 @@ use crate::core::viewer::{self, ViewContent, DEFAULT_VIEW_LIMIT};
 /// Управляемое состояние приложения: менеджер remote-сессий.
 pub struct AppState {
     pub manager: Arc<TransportManager>,
+    /// Пул и файловый сервис телефонов, подключённых по USB/MTP.
+    pub mtp: Arc<crate::core::mtp::MtpService>,
     /// Активные передачи с их токенами отмены (по id операции).
     pub transfers: Mutex<std::collections::HashMap<String, CancellationToken>>,
     /// Активные поиски с их токенами отмены (по id операции).
@@ -48,6 +50,9 @@ impl AppState {
         let manager = TransportManager::with_defaults().map_err(|e| e.to_string())?;
         Ok(Self {
             manager: Arc::new(manager),
+            mtp: Arc::new(crate::core::mtp::MtpService::new(Arc::new(
+                crate::core::mtp::MtpPool::new(),
+            ))),
             transfers: Mutex::new(std::collections::HashMap::new()),
             searches: Mutex::new(std::collections::HashMap::new()),
             dir_sizes: Mutex::new(std::collections::HashMap::new()),
@@ -499,8 +504,12 @@ pub async fn fs_disconnect(
 }
 
 /// Спецификация конечной точки копирования из frontend.
-#[derive(Debug, Clone, serde::Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
 pub enum EndpointSpec {
     /// Локальный путь к файлу.
     Local { path: String },
@@ -512,6 +521,12 @@ pub enum EndpointSpec {
         path: String,
         #[serde(default)]
         user: Option<String>,
+    },
+    /// Хранилище телефона по USB/MTP.
+    Mtp {
+        device_id: String,
+        storage_id: u32,
+        path: String,
     },
 }
 
@@ -537,6 +552,49 @@ pub async fn fs_copy_entry(
                     .map_err(CommandError::from_err)?;
             } else {
                 fileops::copy_local_to_local(&src, &dst, &cancel, noop)
+                    .await
+                    .map_err(CommandError::from_err)?;
+            }
+        }
+        (
+            EndpointSpec::Mtp {
+                device_id,
+                storage_id,
+                path: src,
+            },
+            EndpointSpec::Local { path: dst },
+        ) => {
+            let contents = state
+                .mtp
+                .download_file(device_id, *storage_id, src)
+                .await?;
+            tokio::fs::write(PathBuf::from(dst), contents)
+                .await
+                .map_err(CommandError::from_err)?;
+            if move_entry {
+                state
+                    .mtp
+                    .delete(device_id, *storage_id, src)
+                    .await?;
+            }
+        }
+        (
+            EndpointSpec::Local { path: src },
+            EndpointSpec::Mtp {
+                device_id,
+                storage_id,
+                path: dst,
+            },
+        ) => {
+            let contents = tokio::fs::read(PathBuf::from(src))
+                .await
+                .map_err(CommandError::from_err)?;
+            state
+                .mtp
+                .upload_file(device_id, *storage_id, dst, contents)
+                .await?;
+            if move_entry {
+                tokio::fs::remove_file(PathBuf::from(src))
                     .await
                     .map_err(CommandError::from_err)?;
             }
@@ -617,6 +675,13 @@ pub async fn fs_copy_entry(
                     .await
                     .map_err(CommandError::from_err)?;
             }
+        }
+        (EndpointSpec::Mtp { .. }, EndpointSpec::Remote { .. })
+        | (EndpointSpec::Mtp { .. }, EndpointSpec::Mtp { .. })
+        | (EndpointSpec::Remote { .. }, EndpointSpec::Mtp { .. }) => {
+            return Err(CommandError::other(
+                "копирование между MTP и remote подключается следующей итерацией",
+            ));
         }
     }
     Ok(())
@@ -859,6 +924,25 @@ mod tests {
         file.write_all(b"hello").unwrap();
         let content = fs_local_view(f.to_string_lossy().into_owned()).unwrap();
         assert_eq!(content, ViewContent::Text { text: "hello".into() });
+    }
+
+    #[test]
+    fn endpoint_spec_accepts_mtp_camel_case() {
+        let value = serde_json::json!({
+            "kind": "mtp",
+            "deviceId": "mtp-one",
+            "storageId": 2,
+            "path": "/DCIM/photo.jpg"
+        });
+        let endpoint: EndpointSpec = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            endpoint,
+            EndpointSpec::Mtp {
+                device_id: "mtp-one".into(),
+                storage_id: 2,
+                path: "/DCIM/photo.jpg".into()
+            }
+        );
     }
 
     #[test]

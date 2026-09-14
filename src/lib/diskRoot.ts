@@ -92,5 +92,8 @@ export function tabGroupKey(
   if (source.kind === "device") {
     return "device";
   }
+  if (source.kind === "mtp") {
+    return `mtp:${source.deviceId}:${source.storageId}`;
+  }
   return `local:${diskIdForPath(disks, path)}`;
 }

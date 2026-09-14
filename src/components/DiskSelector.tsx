@@ -1,10 +1,11 @@
 import type { JSX, MouseEvent as ReactMouseEvent } from "react";
-import { useEffect, useRef, useState } from "react";
-import type { MountPoint } from "@/services/fs";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { MtpDeviceInfo, MountPoint } from "@/services/fs";
 import * as fs from "@/services/fs";
 import { findDiskForPath } from "@/lib/diskRoot";
 import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
+import type { PanelSource } from "@/types/panel";
 import { ContextMenu } from "./ContextMenu";
 import type { ContextMenuItem } from "./ContextMenu";
 import DiskIcon from "@/assets/icons/disk.svg?react";
@@ -13,6 +14,10 @@ import styles from "./DiskSelector.module.css";
 /** Инъекция зависимостей — для тестируемости без Tauri. */
 export interface DiskSelectorDeps {
   readonly listDisks: () => Promise<MountPoint[]>;
+  /** Перечень телефонов по USB/MTP. Не задаётся только в тестах без backend. */
+  readonly listMtpDevices?: () => Promise<MtpDeviceInfo[]>;
+  /** «Извлечь» телефон из пула приложения. */
+  readonly disconnectMtpDevice?: (deviceId: string) => Promise<boolean>;
   /**
    * Монтирует ещё не смонтированный диск (клик по пункту меню с `mounted:
    * false`, либо пункт «Смонтировать» контекстного меню) и возвращает путь
@@ -33,15 +38,21 @@ export interface DiskSelectorDeps {
 
 const defaultDeps: DiskSelectorDeps = {
   listDisks: fs.localDisks,
+  listMtpDevices: fs.listMtpDevices,
+  disconnectMtpDevice: fs.disconnectMtpDevice,
   mountDisk: fs.mountDisk,
   unmountDisk: fs.unmountDisk,
 };
 
 export interface DiskSelectorProps {
+  /** Источник панели: определяет активный селектор и доступность устройств. */
+  readonly currentSource?: PanelSource;
   /** Текущий путь панели (для подсветки активного диска). */
   readonly currentPath: string;
   /** Выбор диска пользователем — вызывающий навигирует в корень диска. */
   readonly onSelect: (path: string) => void;
+  /** Выбор хранилища телефона: вызывающий меняет источник и переходит в корень. */
+  readonly onSelectDevice?: (deviceId: string, storageId: number) => void;
   /**
    * Сообщает об ошибке монтирования/размонтирования (ожидаемый сбой — напр.
    * отклонённая PolicyKit-авторизация, устройство занято/исчезло, демон
@@ -100,24 +111,43 @@ function diskKey(disk: MountPoint): string {
  * шумом (всегда зелёный, никогда не меняется).
  */
 export function DiskSelector({
+  currentSource = { kind: "local" },
   currentPath,
   onSelect,
+  onSelectDevice,
   onError,
   deps = defaultDeps,
 }: DiskSelectorProps): JSX.Element | null {
   const { t } = useSettings();
   const [disks, setDisks] = useState<MountPoint[] | null>(null);
+  const [mtpDevices, setMtpDevices] = useState<MtpDeviceInfo[] | null>(null);
   const [open, setOpen] = useState(false);
   const [pendingDevice, setPendingDevice] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; disk: MountPoint } | null>(null);
+  const [deviceMenu, setDeviceMenu] = useState<{
+    x: number;
+    y: number;
+    device: MtpDeviceInfo;
+    storageId: number;
+  } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const loadDisks = (): void => {
+  const loadMtpDevices = useCallback((): void => {
+    const loader = deps.listMtpDevices;
+    if (loader === undefined) {
+      return;
+    }
+    loader()
+      .then(setMtpDevices)
+      .catch(() => setMtpDevices([]));
+  }, [deps.listMtpDevices]);
+
+  const loadDisks = useCallback((): void => {
     deps
       .listDisks()
-      .then((list) => setDisks(list))
+      .then(setDisks)
       .catch(() => setDisks([]));
-  };
+  }, [deps]);
 
   // Ленивая загрузка списка дисков при монтировании — синхронизация с внешней
   // системой (ФС), допустимое использование эффекта для data fetching.
@@ -125,22 +155,30 @@ export function DiskSelector({
   // как индикатор disk usage при недоступной статистике.
   useEffect(() => {
     let cancelled = false;
-    deps
-      .listDisks()
-      .then((list) => {
-        if (!cancelled) {
-          setDisks(list);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setDisks([]);
-        }
-      });
+    if (currentSource.kind === "local" || currentSource.kind === "mtp") {
+      deps
+        .listDisks()
+        .then((list) => {
+          if (!cancelled) setDisks(list);
+        })
+        .catch(() => {
+          if (!cancelled) setDisks([]);
+        });
+    }
+    if (currentSource.kind !== "device") {
+      deps
+        .listMtpDevices?.()
+        .then((list) => {
+          if (!cancelled) setMtpDevices(list);
+        })
+        .catch(() => {
+          if (!cancelled) setMtpDevices([]);
+        });
+    }
     return () => {
       cancelled = true;
     };
-  }, [deps]);
+  }, [currentSource.kind, deps]);
 
   // Закрывает popover-список И вложенное контекстное меню разом. Контекстное
   // меню открывается ТОЛЬКО на пункте списка, поэтому при закрытии списка
@@ -150,6 +188,7 @@ export function DiskSelector({
   const closeAll = (): void => {
     setOpen(false);
     setMenu(null);
+    setDeviceMenu(null);
   };
 
   useEffect(() => {
@@ -178,10 +217,17 @@ export function DiskSelector({
   // список (после первой загрузки) — тоже, кроме случая, когда открыто
   // контекстное меню (напр. если список временно опустел из-за гонки
   // перезагрузки — меню не должно резко исчезнуть под курсором).
-  if (disks === null || (disks.length === 0 && menu === null)) {
+  const shouldHide =
+    currentSource.kind === "local"
+      ? disks === null || (disks.length === 0 && mtpDevices?.length !== 0 && menu === null && deviceMenu === null)
+      : currentSource.kind === "mtp"
+        ? mtpDevices === null && disks === null
+        : true;
+  if (shouldHide) {
     return null;
   }
   const visibleDisks = disks ?? [];
+  const visibleDevices = mtpDevices ?? [];
 
   const active = activeDiskPath(visibleDisks, currentPath);
   const activeDisk = visibleDisks.find((d) => d.mounted && d.path === active) ?? null;
@@ -303,6 +349,20 @@ export function DiskSelector({
   };
 
   const triggerLabel = activeDisk?.name ?? t("disk.select");
+  const activeMtp =
+    currentSource.kind === "mtp"
+      ? visibleDevices
+          .flatMap((device) => device.storages.map((storage) => ({ device, storage })))
+          .find(
+            (entry) =>
+              entry.device.id === currentSource.deviceId &&
+              entry.storage.id === currentSource.storageId,
+          ) ?? null
+      : null;
+  const trigger =
+    activeMtp === null
+      ? { label: triggerLabel, icon: "disk" as const }
+      : { label: activeMtp.storage.label, icon: "mtp" as const };
 
   return (
     <div ref={rootRef} className={styles.root} data-testid="disk-selector">
@@ -319,11 +379,13 @@ export function DiskSelector({
           if (open) {
             closeAll();
           } else {
+            loadDisks();
+            loadMtpDevices();
             setOpen(true);
           }
         }}
       >
-        {triggerLabel}
+        {trigger.label}
         {activeDisk !== null && statusIndicator(activeDisk, "trigger")}
       </button>
       {open && (
@@ -355,6 +417,47 @@ export function DiskSelector({
               </button>
             );
           })}
+          {visibleDevices.length > 0 && (
+            <div className={styles.sectionTitle} data-testid="disk-selector-devices-title">
+              {t("mtp.devices")}
+            </div>
+          )}
+          {visibleDevices.length === 0 && mtpDevices !== null && currentSource.kind === "mtp" && (
+            <div className={styles.item} data-testid="disk-selector-no-devices">
+              {t("mtp.noDevices")}
+            </div>
+          )}
+          {visibleDevices.flatMap((device) =>
+            device.storages.map((storage) => {
+              const key = `${device.id}:${storage.id}`;
+              const isActive =
+                currentSource.kind === "mtp" &&
+                currentSource.deviceId === device.id &&
+                currentSource.storageId === storage.id;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="menuitem"
+                  className={cx(styles.item, isActive && styles.itemActive)}
+                  title={`${device.model ?? "MTP"} (${device.manufacturer ?? "USB"}) — ${storage.label}`}
+                  data-testid={`disk-selector-mtp-${key}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closeAll();
+                    onSelectDevice?.(device.id, storage.id);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDeviceMenu({ x: e.clientX, y: e.clientY, device, storageId: storage.id });
+                  }}
+                >
+                  {`${device.model ?? "MTP"} — ${storage.label}`}
+                </button>
+              );
+            }),
+          )}
         </div>
       )}
       {menu !== null && contextMenuItems(menu.disk).length > 0 && (
@@ -363,6 +466,26 @@ export function DiskSelector({
           y={menu.y}
           items={contextMenuItems(menu.disk)}
           onClose={() => setMenu(null)}
+        />
+      )}
+      {deviceMenu !== null && (
+        <ContextMenu
+          x={deviceMenu.x}
+          y={deviceMenu.y}
+          items={[
+            {
+              key: "eject",
+              label: t("mtp.extract"),
+              onSelect: () => {
+                const deviceId = deviceMenu.device.id;
+                deps
+                  .disconnectMtpDevice?.(deviceId)
+                  .then(() => loadMtpDevices())
+                  .catch((e: unknown) => onError?.(fsErrorText(e, t)));
+              },
+            },
+          ]}
+          onClose={() => setDeviceMenu(null)}
         />
       )}
     </div>

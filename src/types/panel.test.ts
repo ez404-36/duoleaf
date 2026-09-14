@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PanelSource } from "./panel";
-import { describeSource, LOCAL_SOURCE, sameSource } from "./panel";
+import { describeSource, isPanelSource, LOCAL_SOURCE, sameSource } from "./panel";
 
 describe("describeSource", () => {
   it("описывает локальный источник", () => {
@@ -45,5 +45,29 @@ describe("sameSource", () => {
 
   it("local и remote не совпадают", () => {
     expect(sameSource({ kind: "local" }, { kind: "remote", alias: "web" })).toBe(false);
+  });
+});
+
+describe("MTP source", () => {
+  const source: PanelSource = { kind: "mtp", deviceId: "mtp-one", storageId: 1 };
+
+  it("описывает источник телефона", () => {
+    expect(describeSource(source)).toBe("Телефон (MTP)");
+  });
+
+  it("совпадает по устройству и хранилищу", () => {
+    expect(sameSource(source, { ...source })).toBe(true);
+    expect(sameSource(source, { ...source, storageId: 2 })).toBe(false);
+    expect(sameSource(source, { ...source, deviceId: "mtp-two" })).toBe(false);
+  });
+
+  it("валидатор принимает complete-источник", () => {
+    expect(isPanelSource({ ...source })).toBe(true);
+  });
+
+  it("валидатор отвергает broken-источник", () => {
+    expect(isPanelSource({ kind: "mtp", storageId: 1 })).toBe(false);
+    expect(isPanelSource({ kind: "mtp", deviceId: "mtp-one" })).toBe(false);
+    expect(isPanelSource({ kind: "mtp", deviceId: "mtp-one", storageId: "1" })).toBe(false);
   });
 });

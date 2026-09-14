@@ -37,6 +37,9 @@ function dirSizeSource(source: PanelSource): Record<string, unknown> {
   if (source.kind === "device") {
     throw new Error("подсчёт размера папки телефона не поддерживается");
   }
+  if (source.kind === "mtp") {
+    throw new Error("подсчёт размера в MTP-хранилище пока не поддерживается");
+  }
   return source.kind === "local"
     ? { kind: "local" }
     : { kind: "remote", alias: source.alias, trustUnknown: true, user: source.user ?? null };

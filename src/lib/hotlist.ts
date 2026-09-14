@@ -57,6 +57,9 @@ export function encodeHostFilter(filter: HotlistHostFilter): string {
   if (filter.kind === "device") {
     return HOST_FILTER_DEVICE;
   }
+  if (filter.kind === "mtp") {
+    return "mtp";
+  }
   return `${HOST_FILTER_REMOTE_PREFIX}${filter.alias}`;
 }
 
@@ -70,6 +73,9 @@ export function decodeHostFilter(value: string): HotlistHostFilter {
   }
   if (value === HOST_FILTER_DEVICE) {
     return { kind: "device" };
+  }
+  if (value === "mtp") {
+    return { kind: "mtp", deviceId: "", storageId: 0 };
   }
   if (value.startsWith(HOST_FILTER_REMOTE_PREFIX)) {
     return { kind: "remote", alias: value.slice(HOST_FILTER_REMOTE_PREFIX.length) };
@@ -88,6 +94,9 @@ function matchesHostFilter(target: BookmarkTarget, hostFilter: HotlistHostFilter
   }
   if (hostFilter.kind === "device") {
     return source.kind === "device";
+  }
+  if (hostFilter.kind === "mtp") {
+    return source.kind === "mtp";
   }
   return source.kind === "remote" && source.alias === hostFilter.alias;
 }
