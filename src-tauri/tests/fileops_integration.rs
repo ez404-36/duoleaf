@@ -121,8 +121,14 @@ async fn remote_to_mtp_and_back_transfers_bytes() {
     let service = duoleaf_lib::core::mtp::MtpService::new(std::sync::Arc::new(
         duoleaf_lib::core::mtp::MtpPool::new(),
     ));
-    let devices = service.list_devices().await.expect("MTP devices");
-    let device = devices.first().expect("virtual MTP device");
+    let listing = service.list_devices().await.expect("MTP devices");
+    // Только доступные устройства; выбираем именно виртуальное, чтобы тест
+    // не трогал реальный телефон пользователя (см. core::mtp::service::tests).
+    let device = listing
+        .devices
+        .iter()
+        .find(|device| device.model.as_deref() == Some("Virtual Phone"))
+        .expect("virtual MTP device");
     let device_id = device.id.clone();
     let storage_id = device.storages[0].id;
 

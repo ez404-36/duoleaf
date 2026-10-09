@@ -44,6 +44,36 @@ beforeEach(() => {
 });
 
 describe("makeDefaultPanelDeps", () => {
+  it("проводит listMtpDevices/disconnectMtpDevice в fs-сервис (секция «Устройства» DiskSelector)", async () => {
+    // Регрессия composition root: deps без listMtpDevices означали, что в
+    // реальном приложении секция «Устройства» никогда не рендерится (тесты
+    // DiskSelector этого не ловят — они подают собственные фейки).
+    const deps = makeDefaultPanelDeps();
+    expect(deps.listMtpDevices).toBeDefined();
+    expect(deps.disconnectMtpDevice).toBeDefined();
+
+    invokeMock.mockResolvedValueOnce({
+      devices: [
+        {
+          id: "mtp-one",
+          manufacturer: "OnePlus",
+          model: "OnePlus 15",
+          storages: [
+            { id: 65537, label: "Внутренняя память", capacityBytes: 1, freeBytes: 0, readOnly: false },
+          ],
+        },
+      ],
+      inaccessible: [],
+    });
+    const listing = await deps.listMtpDevices!();
+    expect(invokeMock).toHaveBeenCalledWith("mtp_list_devices");
+    expect(listing.devices).toHaveLength(1);
+
+    invokeMock.mockResolvedValueOnce(true);
+    await expect(deps.disconnectMtpDevice!("mtp-one")).resolves.toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith("fs_mtp_disconnect", { deviceId: "mtp-one" });
+  });
+
   it("loadDir делегирует в fs_local_list", async () => {
     invokeMock.mockResolvedValueOnce([file("a")]);
     const deps = makeDefaultPanelDeps();

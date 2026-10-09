@@ -16,7 +16,7 @@ use crate::core::sftp_native::entry::{FileEntry, FileKind};
 use crate::core::viewer::{self, ViewContent, DEFAULT_VIEW_LIMIT};
 
 use super::{
-    join_mtp_path, parse_mtp_path, DeviceKey, DirWriteCheck, MtpDeviceRef, MtpError, MtpObject,
+    join_mtp_path, parse_mtp_path, DeviceKey, DirWriteCheck, MtpDeviceListing, MtpError, MtpObject,
     MtpPool, MtpProgressCallback,
 };
 
@@ -41,9 +41,12 @@ impl MtpService {
 
     /// Перечисляет доступные телефоны и их хранилища.
     ///
+    /// Недоступные устройства (заняты другим процессом) возвращаются внутри
+    /// листинга с кодом причины — см. [`MtpPool::list_devices`].
+    ///
     /// # Errors
     /// Возвращает ошибку, если USB-дискавери или кратковременное открытие не удалось.
-    pub async fn list_devices(&self) -> Result<Vec<MtpDeviceRef>, CommandError> {
+    pub async fn list_devices(&self) -> Result<MtpDeviceListing, CommandError> {
         self.pool.list_devices().await.map_err(CommandError::from)
     }
 
@@ -585,11 +588,18 @@ mod tests {
         let _device = TestDevice::new();
         let service = MtpService::new(Arc::new(MtpPool::new()));
 
-        let devices = service.list_devices().await.unwrap();
-        let device_ref = devices
+        let listing = service.list_devices().await.unwrap();
+        // Выбираем именно виртуальное устройство: на машине с подключённым
+        // реальным телефоном он тоже попадёт в devices, и тест не должен
+        // выполнять файловые операции на настоящем железе пользователя.
+        let device_ref = listing
+            .devices
             .iter()
             .find(|device_ref| {
-                device_ref.model.as_deref() == Some(device_ref.model.as_deref().unwrap_or(""))
+                device_ref
+                    .model
+                    .as_deref()
+                    .is_some_and(|model| model.starts_with("Virtual Phone "))
             })
             .unwrap();
         let device_id = device_ref.id.clone();

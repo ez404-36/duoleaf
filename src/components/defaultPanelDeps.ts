@@ -295,6 +295,12 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
     checkWriteAccess: (source, path) => fs.checkWriteAccess(source, path),
     cancelTransfer: (id) => fs.cancelTransfer(id),
     listDisks: () => fs.localDisks(),
+    // Перечень телефонов для секции «Устройства» в DiskSelector. Без этой
+    // проводки селектор в реальном приложении не получает загрузчик (deps
+    // без listMtpDevices) и секция никогда не рендерится — тесты компонента
+    // этого не видят, т.к. подают собственные фейки.
+    listMtpDevices: () => fs.listMtpDevices(),
+    disconnectMtpDevice: (deviceId) => fs.disconnectMtpDevice(deviceId),
     mountDisk: (device) => fs.mountDisk(device),
     unmountDisk: (device) => fs.unmountDisk(device),
     connect: (alias, trustUnknown) => sshInventory.connect(alias, trustUnknown),

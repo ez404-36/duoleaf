@@ -3,15 +3,18 @@
 use crate::commands::fs::AppState;
 use crate::core::disk_usage::DiskUsage;
 use crate::core::fs_error::CommandError;
-use crate::core::mtp::{DirWriteCheck, MtpDeviceRef};
+use crate::core::mtp::{DirWriteCheck, MtpDeviceListing};
 use crate::core::sftp_native::entry::FileEntry;
 use crate::core::viewer::ViewContent;
 
 /// Перечисляет подключённые MTP-устройства и их хранилища.
+///
+/// Недоступные устройства (напр. телефон занят Nautilus/gvfs) возвращаются
+/// внутри листинга с кодом причины, а не ошибкой всей команды.
 #[tauri::command]
 pub async fn mtp_list_devices(
     state: tauri::State<'_, AppState>,
-) -> Result<Vec<MtpDeviceRef>, CommandError> {
+) -> Result<MtpDeviceListing, CommandError> {
     state.mtp.list_devices().await
 }
 

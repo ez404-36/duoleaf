@@ -1,6 +1,11 @@
 import type { JSX, MouseEvent as ReactMouseEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { MtpDeviceInfo, MountPoint } from "@/services/fs";
+import type {
+  InaccessibleMtpDeviceInfo,
+  MtpDeviceInfo,
+  MtpListing,
+  MountPoint,
+} from "@/services/fs";
 import * as fs from "@/services/fs";
 import { findDiskForPath } from "@/lib/diskRoot";
 import { fsErrorText } from "@/lib/fsErrorText";
@@ -14,8 +19,11 @@ import styles from "./DiskSelector.module.css";
 /** Инъекция зависимостей — для тестируемости без Tauri. */
 export interface DiskSelectorDeps {
   readonly listDisks: () => Promise<MountPoint[]>;
-  /** Перечень телефонов по USB/MTP. Не задаётся только в тестах без backend. */
-  readonly listMtpDevices?: () => Promise<MtpDeviceInfo[]>;
+  /**
+   * Перечень телефонов по USB/MTP (доступные + недоступные с причиной).
+   * Не задаётся только в тестах без backend.
+   */
+  readonly listMtpDevices?: () => Promise<MtpListing>;
   /** «Извлечь» телефон из пула приложения. */
   readonly disconnectMtpDevice?: (deviceId: string) => Promise<boolean>;
   /**
@@ -121,6 +129,9 @@ export function DiskSelector({
   const { t } = useSettings();
   const [disks, setDisks] = useState<MountPoint[] | null>(null);
   const [mtpDevices, setMtpDevices] = useState<MtpDeviceInfo[] | null>(null);
+  const [inaccessibleDevices, setInaccessibleDevices] = useState<
+    InaccessibleMtpDeviceInfo[] | null
+  >(null);
   const [open, setOpen] = useState(false);
   const [pendingDevice, setPendingDevice] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; disk: MountPoint } | null>(null);
@@ -138,9 +149,22 @@ export function DiskSelector({
       return;
     }
     loader()
-      .then(setMtpDevices)
-      .catch(() => setMtpDevices([]));
-  }, [deps.listMtpDevices]);
+      .then((listing) => {
+        setMtpDevices([...listing.devices]);
+        setInaccessibleDevices([...listing.inaccessible]);
+      })
+      .catch((e: unknown) => {
+        setMtpDevices([]);
+        setInaccessibleDevices([]);
+        // Ошибка перечисления телефонов (напр. «ОС не даёт открыть
+        // USB-устройство» — телефон захвачен gvfs/Nautilus) — ожидаемый сбой,
+        // не крах: список деградирует в пустой, но не молча — репортим в
+        // toast-слой (см. AGENTS.md). Эффект монтирования сознательно НЕ
+        // репортит: он перезапускается на каждом рендере менеджера (deps —
+        // инлайн-объект), и тосты заспамились бы.
+        onError?.(fsErrorText(e, t));
+      });
+  }, [deps.listMtpDevices, onError, t]);
 
   const loadDisks = useCallback((): void => {
     deps
@@ -168,11 +192,17 @@ export function DiskSelector({
     if (currentSource.kind !== "device") {
       deps
         .listMtpDevices?.()
-        .then((list) => {
-          if (!cancelled) setMtpDevices(list);
+        .then((listing) => {
+          if (!cancelled) {
+            setMtpDevices([...listing.devices]);
+            setInaccessibleDevices([...listing.inaccessible]);
+          }
         })
         .catch(() => {
-          if (!cancelled) setMtpDevices([]);
+          if (!cancelled) {
+            setMtpDevices([]);
+            setInaccessibleDevices([]);
+          }
         });
     }
     return () => {
@@ -362,7 +392,10 @@ export function DiskSelector({
   const trigger =
     activeMtp === null
       ? { label: triggerLabel, icon: "disk" as const }
-      : { label: activeMtp.storage.label, icon: "mtp" as const };
+      // На триггере — модель телефона («OnePlus 15»), а не хранилище: выбор
+      // пользователя «на что смотрю» относится к устройству; конкретное
+      // хранилище и так видно в раскрытом списке («Модель — Метка»).
+      : { label: activeMtp.device.model ?? "MTP", icon: "mtp" as const };
 
   return (
     <div ref={rootRef} className={styles.root} data-testid="disk-selector">
@@ -417,12 +450,15 @@ export function DiskSelector({
               </button>
             );
           })}
-          {visibleDevices.length > 0 && (
+          {(visibleDevices.length > 0 || (inaccessibleDevices?.length ?? 0) > 0) && (
             <div className={styles.sectionTitle} data-testid="disk-selector-devices-title">
               {t("mtp.devices")}
             </div>
           )}
-          {visibleDevices.length === 0 && mtpDevices !== null && currentSource.kind === "mtp" && (
+          {visibleDevices.length === 0 &&
+            (inaccessibleDevices?.length ?? 0) === 0 &&
+            mtpDevices !== null &&
+            currentSource.kind === "mtp" && (
             <div className={styles.item} data-testid="disk-selector-no-devices">
               {t("mtp.noDevices")}
             </div>
@@ -458,6 +494,23 @@ export function DiskSelector({
               );
             }),
           )}
+          {(inaccessibleDevices ?? []).map((device) => {
+            const reason = fsErrorText({ code: device.code, message: device.message }, t);
+            return (
+              <button
+                key={device.id}
+                type="button"
+                role="menuitem"
+                className={styles.item}
+                disabled
+                aria-disabled="true"
+                title={`${device.model ?? "MTP"} (${device.manufacturer ?? "USB"}) — ${reason}`}
+                data-testid={`disk-selector-mtp-inaccessible-${device.id}`}
+              >
+                {`${device.model ?? "MTP"} — ${reason}`}
+              </button>
+            );
+          })}
         </div>
       )}
       {menu !== null && contextMenuItems(menu.disk).length > 0 && (

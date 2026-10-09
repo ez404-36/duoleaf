@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import type { MountPoint } from "@/services/fs";
+import { FsError } from "@/types/fsError";
 import type { DiskSelectorDeps } from "./DiskSelector";
 import { DiskSelector } from "./DiskSelector";
 
@@ -503,7 +504,7 @@ describe("DiskSelector: MTP devices", () => {
 
   function makeMtpDeps(overrides?: Partial<DiskSelectorDeps>): DiskSelectorDeps {
     return makeDeps({
-      listMtpDevices: vi.fn(() => Promise.resolve([phone])),
+      listMtpDevices: vi.fn(() => Promise.resolve({ devices: [phone], inaccessible: [] })),
       disconnectMtpDevice: vi.fn(() => Promise.resolve(true)),
       ...overrides,
     });
@@ -541,11 +542,16 @@ describe("DiskSelector: MTP devices", () => {
     );
     await openMenu(user);
     expect(screen.getByTestId("disk-selector-mtp-mtp-one:1").className).toMatch(/itemActive/);
+    // На триггере — модель телефона, а не метка хранилища (запрос владельца:
+    // «OnePlus 15» вместо «Внутренняя память»).
+    const trigger = screen.getByTestId("disk-selector-trigger");
+    expect(trigger).toHaveTextContent("Phone");
+    expect(trigger).not.toHaveTextContent("Internal");
   });
 
   it("обновляет список при каждом открытии popover", async () => {
     const user = userEvent.setup();
-    const listMtpDevices = vi.fn(() => Promise.resolve([phone]));
+    const listMtpDevices = vi.fn(() => Promise.resolve({ devices: [phone], inaccessible: [] }));
     renderWithProviders(
       <DiskSelector
         currentSource={{ kind: "mtp", deviceId: "mtp-one", storageId: 1 }}
@@ -584,11 +590,70 @@ describe("DiskSelector: MTP devices", () => {
     const user = userEvent.setup();
     renderWithProviders(
       <DiskSelector currentPath="/" onSelect={vi.fn()} deps={makeMtpDeps({
-        listMtpDevices: vi.fn(() => Promise.resolve([])),
+        listMtpDevices: vi.fn(() => Promise.resolve({ devices: [], inaccessible: [] })),
       })} />,
     );
     await openMenu(user);
     expect(screen.queryByTestId("disk-selector-devices-title")).not.toBeInTheDocument();
     expect(screen.queryByTestId("disk-selector-no-devices")).not.toBeInTheDocument();
+  });
+
+  it("ошибка перечисления телефонов не глотается молча — репорт в onError, список пуст", async () => {
+    const user = userEvent.setup();
+    const onError = vi.fn();
+    // Занятый gvfs-ом телефон доезжает внутри листинга (см. тест выше), а
+    // реджект команды — это сбой перечисления USB-шины; и тот, и другой
+    // не должны глотаться молча («ничего не поменялось» без объяснения).
+    renderWithProviders(
+      <DiskSelector
+        currentPath="/"
+        onSelect={vi.fn()}
+        onError={onError}
+        deps={makeMtpDeps({
+          listMtpDevices: vi.fn(() =>
+            Promise.reject(new FsError("mtpExclusiveAccess", "busy")),
+          ),
+        })}
+      />,
+    );
+    await openMenu(user);
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith(
+        "ОС не даёт открыть USB-устройство. Закройте процесс, который его использует.",
+      ),
+    );
+    expect(screen.queryByTestId("disk-selector-devices-title")).not.toBeInTheDocument();
+  });
+
+  it("занятый другим процессом телефон виден как недоступный с причиной", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <DiskSelector
+        currentPath="/"
+        onSelect={vi.fn()}
+        deps={makeMtpDeps({
+          listMtpDevices: vi.fn(() =>
+            Promise.resolve({
+              devices: [],
+              inaccessible: [
+                {
+                  id: "mtp-busy",
+                  manufacturer: "OnePlus",
+                  model: "Phone 15",
+                  code: "mtpExclusiveAccess" as const,
+                  message: "USB error: interface is busy (errno 16)",
+                },
+              ],
+            }),
+          ),
+        })}
+      />,
+    );
+    await openMenu(user);
+    const row = screen.getByTestId("disk-selector-mtp-inaccessible-mtp-busy");
+    expect(row).toBeDisabled();
+    expect(row).toHaveTextContent("ОС не даёт открыть USB-устройство");
+    // Выбор недоступного хранилища невозможен — onSelectDevice не вызывается.
+    expect(screen.queryByTestId("disk-selector-mtp-mtp-busy:1")).not.toBeInTheDocument();
   });
 });

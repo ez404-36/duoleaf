@@ -31,7 +31,7 @@ import { isSameLocation } from "@/lib/dragPayload";
 import { useSettings } from "@/settings/useSettings";
 import type { SearchHit } from "@/types/search";
 import type { ArchiveSource } from "@/services/archive";
-import type { DirWriteCheck, DiskUsage, MtpDeviceInfo, MountPoint } from "@/services/fs";
+import type { DirWriteCheck, DiskUsage, MtpListing, MountPoint } from "@/services/fs";
 import type { ConnectResult } from "@/services/sshInventory";
 import type { HostKeyDecision } from "@/types/hostKey";
 import type { Bookmark, BookmarkTarget } from "@/types/bookmarks";
@@ -199,8 +199,8 @@ export interface DualPanelDeps {
    * селектор рендерится только для local-панелей.
    */
   readonly listDisks?: () => Promise<MountPoint[]>;
-  /** Перечень телефонов по USB/MTP для секции «Устройства». */
-  readonly listMtpDevices?: () => Promise<MtpDeviceInfo[]>;
+  /** Перечень телефонов по USB/MTP (доступные + недоступные с причиной). */
+  readonly listMtpDevices?: () => Promise<MtpListing>;
   /** «Извлечь» телефон из пула приложения (контекстное меню селектора). */
   readonly disconnectMtpDevice?: (deviceId: string) => Promise<boolean>;
   /**

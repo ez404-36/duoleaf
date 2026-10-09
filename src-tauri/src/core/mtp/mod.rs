@@ -129,6 +129,34 @@ pub struct MtpStorageRef {
     pub read_only: bool,
 }
 
+/// Телефон, видимый по USB, но недоступный Duoleaf — напр. захваченный другим
+/// процессом (gvfs/Nautilus на Linux, ptpcamerad на macOS). MTP — протокол с
+/// одним инициатором: пока файл-менеджер ОС держит сессию, открыть устройство
+/// второй раз нельзя; пользователь должен видеть причину, а не пустоту.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InaccessibleMtpDevice {
+    /// Непрозрачный идентификатор (как у [`MtpDeviceRef`] — ключ известен ещё
+    /// до открытия, из USB-описателя).
+    pub id: String,
+    pub manufacturer: Option<String>,
+    pub model: Option<String>,
+    /// Машинночитаемый код для i18n (`mtpExclusiveAccess`, `mtpDeviceGone`…).
+    pub code: FsErrorCode,
+    /// Технический текст — для кода `other` и диагностики.
+    pub message: String,
+}
+
+/// Результат перечисления телефонов: доступные устройства плюс недоступные
+/// с причиной. Занятый другим процессом телефон не должен ронять весь список
+/// (в т.ч. из-за него падали тесты на машинах с подключённым телефоном).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MtpDeviceListing {
+    pub devices: Vec<MtpDeviceRef>,
+    pub inaccessible: Vec<InaccessibleMtpDevice>,
+}
+
 /// Идентификация открытого устройства для trait-абстракции.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MtpIdentity {
@@ -205,7 +233,42 @@ pub fn error_code(error: &NativeMtpError) -> FsErrorCode {
         NativeMtpError::Cancelled => FsErrorCode::Other,
         NativeMtpError::InvalidData { .. } => FsErrorCode::Other,
         NativeMtpError::Io(io_error) => FsErrorCode::from_io(io_error),
-        NativeMtpError::Timeout | NativeMtpError::Usb(_) => FsErrorCode::Other,
+        NativeMtpError::Timeout => FsErrorCode::Other,
+        // nusb на Linux для занятого интерфейса отдаёт «interface is busy
+        // (errno 16)» — под эвристику `is_exclusive_access()` библиотеки
+        // («device or resource busy») это не попадает, поэтому классифицируем
+        // самостоятельно: занятый интерфейс = захват другим процессом.
+        NativeMtpError::Usb(io_error) => usb_error_code(&io_error.to_string()),
+    }
+}
+
+/// Классифицирует текст USB-ошибки: занятый/чужой интерфейс — эксклюзивный
+/// доступ другого процесса, остальное — неспецифичный сбой транспорта.
+#[must_use]
+pub fn usb_error_code(message: &str) -> FsErrorCode {
+    let lower = message.to_lowercase();
+    if lower.contains("busy")
+        || lower.contains("access denied")
+        || lower.contains("exclusive")
+    {
+        FsErrorCode::MtpExclusiveAccess
+    } else {
+        FsErrorCode::Other
+    }
+}
+
+/// Строит запись о недоступном устройстве из USB-описателя и ошибки открытия.
+fn inaccessible_device(device: RawMtpDevice, error: &MtpError) -> InaccessibleMtpDevice {
+    let code = match error {
+        MtpError::Device(native) => error_code(native),
+        MtpError::InvalidPath(_) => FsErrorCode::InvalidPath,
+    };
+    InaccessibleMtpDevice {
+        id: device.key.id().to_owned(),
+        manufacturer: device.manufacturer,
+        model: device.model,
+        code,
+        message: error.to_string(),
     }
 }
 
@@ -693,11 +756,20 @@ impl MtpPool {
 
     /// Перечисляет устройства, кратковременно открывая каждое для статистики.
     ///
+    /// Устройство, которое видно по USB, но не открывается (занято другим
+    /// процессом, исчезло в момент опроса), попадает в `inaccessible` с кодом
+    /// причины — и НЕ роняет весь список: иначе один телефон, удерживаемый
+    /// gvfs/Nautilus, делал бы перечисление бесполезным целиком. Ошибка
+    /// перечисления самой USB-шины остаётся фатальной.
+    ///
     /// # Errors
     /// [`MtpError`] при перечислении USB или обращении к устройству.
-    pub async fn list_devices(&self) -> Result<Vec<MtpDeviceRef>, MtpError> {
+    pub async fn list_devices(&self) -> Result<MtpDeviceListing, MtpError> {
         let raw = self.opener.list().await?;
-        let mut result = Vec::with_capacity(raw.len());
+        let mut result = MtpDeviceListing {
+            devices: Vec::with_capacity(raw.len()),
+            inaccessible: Vec::new(),
+        };
         for device in raw {
             self.ids
                 .lock()
@@ -711,20 +783,29 @@ impl MtpPool {
             };
             let device_impl = match existing {
                 Some(device) => device,
-                None => self.opener.open(&device.key).await?,
+                None => match self.opener.open(&device.key).await {
+                    Ok(device) => device,
+                    Err(error) => {
+                        result.inaccessible.push(inaccessible_device(device, &error));
+                        continue;
+                    }
+                },
             };
-            let storages = device_impl.storages().await;
-            if let Err(error) = storages {
-                self.evict_if_gone(&device.key, &error).await;
-                return Err(error);
+            match device_impl.storages().await {
+                Ok(storages) => result.devices.push(MtpDeviceRef {
+                    id: device.key.id.clone(),
+                    key: device.key.clone(),
+                    manufacturer: device.manufacturer,
+                    model: device.model,
+                    storages,
+                }),
+                Err(error) => {
+                    self.evict_if_gone(&device.key, &error).await;
+                    result
+                        .inaccessible
+                        .push(inaccessible_device(device, &error));
+                }
             }
-            result.push(MtpDeviceRef {
-                id: device.key.id.clone(),
-                key: device.key.clone(),
-                manufacturer: device.manufacturer,
-                model: device.model,
-                storages: storages.unwrap_or_default(),
-            });
         }
         Ok(result)
     }
@@ -884,6 +965,57 @@ mod tests {
             operation: mtp_rs::ptp::OperationCode::GetObject,
         };
         assert_eq!(error_code(&busy), FsErrorCode::MtpDeviceBusy);
+    }
+
+    #[test]
+    fn usb_busy_maps_to_exclusive_access() {
+        // Реальный текст nusb на Linux, когда gvfs/Nautilus держит MTP-интерфейс.
+        assert_eq!(
+            usb_error_code("interface is busy (errno 16)"),
+            FsErrorCode::MtpExclusiveAccess
+        );
+        assert_eq!(
+            usb_error_code("weird usb failure"),
+            FsErrorCode::Other
+        );
+    }
+
+    #[tokio::test]
+    async fn busy_device_is_reported_inaccessible_not_fatal() {
+        #[derive(Debug)]
+        struct BusyOpener;
+
+        #[async_trait::async_trait]
+        impl MtpOpener for BusyOpener {
+            async fn list(&self) -> Result<Vec<RawMtpDevice>, MtpError> {
+                Ok(vec![RawMtpDevice {
+                    key: DeviceKey::new(Some("serial"), 0x2a70, 0x9011, 5),
+                    manufacturer: Some("OnePlus".into()),
+                    model: Some("Busy Phone".into()),
+                }])
+            }
+
+            async fn open(&self, _key: &DeviceKey) -> Result<Arc<dyn MtpDeviceOps>, MtpError> {
+                Err(MtpError::Device(NativeMtpError::Io(
+                    std::io::Error::other("Device or resource busy"),
+                )))
+            }
+        }
+
+        let pool = MtpPool {
+            opener: Box::new(BusyOpener),
+            sessions: Mutex::new(HashMap::new()),
+            ids: Mutex::new(HashMap::new()),
+        };
+        let listing = pool.list_devices().await.unwrap();
+        assert!(listing.devices.is_empty());
+        assert_eq!(listing.inaccessible.len(), 1);
+        let busy = &listing.inaccessible[0];
+        assert_eq!(busy.model.as_deref(), Some("Busy Phone"));
+        assert_eq!(busy.code, FsErrorCode::MtpExclusiveAccess);
+        // Идентификатор известен и до открытия — по нему пользователь увидит
+        // устройство в списке даже без доступа.
+        assert!(busy.id.starts_with("mtp-"));
     }
 
     #[test]

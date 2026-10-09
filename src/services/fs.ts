@@ -13,6 +13,8 @@ import { listen } from "@tauri-apps/api/event";
 import type { AttrChange } from "@/types/attrs";
 import type { PanelSource } from "@/types/panel";
 import { assertNotDevice } from "@/types/panel";
+import type { FsErrorCode } from "@/types/fsError";
+import { isFsErrorCode } from "@/types/fsError";
 import { invokeCommand } from "./command";
 
 function parseEntries(raw: unknown, cmd: string): FileEntry[] {
@@ -277,10 +279,56 @@ export function isMtpDeviceInfo(value: unknown): value is MtpDeviceInfo {
   });
 }
 
+/** Телефон, видимый по USB, но недоступный приложению (напр. занят Nautilus). */
+export interface InaccessibleMtpDeviceInfo {
+  readonly id: string;
+  readonly manufacturer: string | null;
+  readonly model: string | null;
+  /** Код причины — ключ i18n-сообщения (напр. `mtpExclusiveAccess`). */
+  readonly code: FsErrorCode;
+  /** Технический текст причины (для кода `other` и диагностики). */
+  readonly message: string;
+}
+
+/** Type guard: провалидированный недоступный телефон из invoke. */
+export function isInaccessibleMtpDeviceInfo(value: unknown): value is InaccessibleMtpDeviceInfo {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.id === "string" &&
+    (v.manufacturer === null || typeof v.manufacturer === "string") &&
+    (v.model === null || typeof v.model === "string") &&
+    isFsErrorCode(v.code) &&
+    typeof v.message === "string"
+  );
+}
+
+/** Результат перечисления телефонов: доступные + недоступные с причиной. */
+export interface MtpListing {
+  readonly devices: readonly MtpDeviceInfo[];
+  readonly inaccessible: readonly InaccessibleMtpDeviceInfo[];
+}
+
+/** Type guard: провалидированный листинг телефонов из invoke. */
+export function isMtpListing(value: unknown): value is MtpListing {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return (
+    Array.isArray(v.devices) &&
+    v.devices.every(isMtpDeviceInfo) &&
+    Array.isArray(v.inaccessible) &&
+    v.inaccessible.every(isInaccessibleMtpDeviceInfo)
+  );
+}
+
 /** Запрашивает текущий список MTP-устройств (вызывается при открытии селектора). */
-export async function listMtpDevices(): Promise<MtpDeviceInfo[]> {
+export async function listMtpDevices(): Promise<MtpListing> {
   const raw = await invokeCommand("mtp_list_devices");
-  if (!Array.isArray(raw) || !raw.every(isMtpDeviceInfo)) {
+  if (!isMtpListing(raw)) {
     throw new Error("mtp_list_devices вернул данные неожиданного формата");
   }
   return raw;

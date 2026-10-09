@@ -683,12 +683,24 @@ describe("MTP source dispatching", () => {
   });
 
   it("listMtpDevices и disconnectMtpDevice валидируют границу", async () => {
-    invokeMock.mockResolvedValueOnce([
-      { id: "mtp-one", manufacturer: "Test", model: "Phone", storages: [mtpStorage] },
-    ]);
-    await expect(listMtpDevices()).resolves.toHaveLength(1);
+    invokeMock.mockResolvedValueOnce({
+      devices: [{ id: "mtp-one", manufacturer: "Test", model: "Phone", storages: [mtpStorage] }],
+      inaccessible: [
+        { id: "mtp-two", manufacturer: null, model: "Busy", code: "mtpExclusiveAccess", message: "busy" },
+      ],
+    });
+    const listing = await listMtpDevices();
+    expect(listing.devices).toHaveLength(1);
+    expect(listing.inaccessible).toHaveLength(1);
+    expect(listing.inaccessible[0]?.code).toBe("mtpExclusiveAccess");
 
-    invokeMock.mockResolvedValueOnce([{ id: "mtp-one", storages: [{ id: 1 }] }]);
+    invokeMock.mockResolvedValueOnce({ devices: [{ id: "mtp-one", storages: [{ id: 1 }] }] });
+    await expect(listMtpDevices()).rejects.toThrow("неожиданного формата");
+
+    invokeMock.mockResolvedValueOnce({
+      devices: [],
+      inaccessible: [{ id: "mtp-two", code: "notACode", message: "x" }],
+    });
     await expect(listMtpDevices()).rejects.toThrow("неожиданного формата");
 
     invokeMock.mockResolvedValueOnce(true);
