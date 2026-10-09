@@ -13,6 +13,17 @@ const invokeMock = vi.mocked(invoke);
 const writeTextMock = vi.mocked(writeText);
 const local: PanelSource = { kind: "local" };
 
+function expectCopyCall(
+  from: unknown,
+  to: unknown,
+  moveEntry: boolean,
+): void {
+  const [command, payload] = invokeMock.mock.calls.at(-1)!;
+  expect(command).toBe("fs_copy_entry");
+  expect(payload).toMatchObject({ from, to, moveEntry });
+  expect(typeof (payload as { operationId?: unknown }).operationId).toBe("string");
+}
+
 function file(name: string, kind: FileEntry["kind"] = "file"): FileEntry {
   return {
     name,
@@ -33,6 +44,36 @@ beforeEach(() => {
 });
 
 describe("makeDefaultPanelDeps", () => {
+  it("проводит listMtpDevices/disconnectMtpDevice в fs-сервис (секция «Устройства» DiskSelector)", async () => {
+    // Регрессия composition root: deps без listMtpDevices означали, что в
+    // реальном приложении секция «Устройства» никогда не рендерится (тесты
+    // DiskSelector этого не ловят — они подают собственные фейки).
+    const deps = makeDefaultPanelDeps();
+    expect(deps.listMtpDevices).toBeDefined();
+    expect(deps.disconnectMtpDevice).toBeDefined();
+
+    invokeMock.mockResolvedValueOnce({
+      devices: [
+        {
+          id: "mtp-one",
+          manufacturer: "OnePlus",
+          model: "OnePlus 15",
+          storages: [
+            { id: 65537, label: "Внутренняя память", capacityBytes: 1, freeBytes: 0, readOnly: false },
+          ],
+        },
+      ],
+      inaccessible: [],
+    });
+    const listing = await deps.listMtpDevices!();
+    expect(invokeMock).toHaveBeenCalledWith("mtp_list_devices");
+    expect(listing.devices).toHaveLength(1);
+
+    invokeMock.mockResolvedValueOnce(true);
+    await expect(deps.disconnectMtpDevice!("mtp-one")).resolves.toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith("fs_mtp_disconnect", { deviceId: "mtp-one" });
+  });
+
   it("loadDir делегирует в fs_local_list", async () => {
     invokeMock.mockResolvedValueOnce([file("a")]);
     const deps = makeDefaultPanelDeps();
@@ -53,6 +94,18 @@ describe("makeDefaultPanelDeps", () => {
     );
   });
 
+  it("viewFile для MTP вызывает fs_mtp_view", async () => {
+    invokeMock.mockResolvedValueOnce({ kind: "text", text: "mtp" });
+    const deps = makeDefaultPanelDeps();
+    const source: PanelSource = { kind: "mtp", deviceId: "phone", storageId: 1 };
+    await expect(deps.viewFile(source, "/note.txt")).resolves.toEqual({ kind: "text", text: "mtp" });
+    expect(invokeMock).toHaveBeenCalledWith("fs_mtp_view", {
+      deviceId: "phone",
+      storageId: 1,
+      path: "/note.txt",
+    });
+  });
+
   it("writeFile для local вызывает fs_local_write_text", async () => {
     invokeMock.mockResolvedValueOnce(undefined);
     const deps = makeDefaultPanelDeps();
@@ -68,6 +121,13 @@ describe("makeDefaultPanelDeps", () => {
     await expect(
       deps.writeFile({ kind: "remote", alias: "web" }, "/f.txt", "x"),
     ).rejects.toThrow("подключается позже");
+  });
+
+  it("writeFile для MTP отклоняется как read-only просмотр", async () => {
+    const deps = makeDefaultPanelDeps();
+    const source: PanelSource = { kind: "mtp", deviceId: "phone", storageId: 1 };
+    await expect(deps.writeFile(source, "/f.txt", "x")).rejects.toThrow("режиме чтения");
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it("makeDir делегирует", async () => {
@@ -88,11 +148,19 @@ describe("makeDefaultPanelDeps", () => {
     invokeMock.mockResolvedValueOnce(undefined);
     const deps = makeDefaultPanelDeps();
     await deps.copyEntries(local, local, "/from", "/to", [file("a.txt")], false);
-    expect(invokeMock).toHaveBeenCalledWith("fs_copy_entry", {
-      from: { kind: "local", path: "/from/a.txt" },
-      to: { kind: "local", path: "/to/a.txt" },
-      moveEntry: false,
-    });
+    expectCopyCall({ kind: "local", path: "/from/a.txt" }, { kind: "local", path: "/to/a.txt" }, false);
+  });
+
+  it("copyEntries файла между remote и MTP строит mtp-endpoint", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    const deps = makeDefaultPanelDeps();
+    const to: PanelSource = { kind: "mtp", deviceId: "phone", storageId: 2 };
+    await deps.copyEntries({ kind: "remote", alias: "web" }, to, "/from", "/to", [file("a.txt")], false);
+    expectCopyCall(
+      { kind: "remote", path: "/from/a.txt", alias: "web" },
+      { kind: "mtp", deviceId: "phone", storageId: 2, path: "/to/a.txt" },
+      false,
+    );
   });
 
   it("copyEntries директории создаёт приёмник и копирует файлы верхнего уровня", async () => {
@@ -107,11 +175,11 @@ describe("makeDefaultPanelDeps", () => {
     expect(invokeMock).toHaveBeenCalledWith("fs_local_mkdir", { path: "/to/d" });
     expect(invokeMock).toHaveBeenCalledWith("fs_local_list", { path: "/from/d" });
     // Копируется только файл верхнего уровня (не поддиректория).
-    expect(invokeMock).toHaveBeenCalledWith("fs_copy_entry", {
-      from: { kind: "local", path: "/from/d/inner.txt" },
-      to: { kind: "local", path: "/to/d/inner.txt" },
-      moveEntry: false,
-    });
+    expectCopyCall(
+      { kind: "local", path: "/from/d/inner.txt" },
+      { kind: "local", path: "/to/d/inner.txt" },
+      false,
+    );
   });
 
   it("setAttrs делегирует", async () => {
@@ -245,5 +313,78 @@ describe("makeDefaultPanelDeps", () => {
     expect(deps.copyToClipboard).toBeDefined();
     await deps.copyToClipboard!("/home/egor/a.txt");
     expect(writeTextMock).toHaveBeenCalledWith("/home/egor/a.txt");
+  });
+});
+
+describe("copyEntries: агрегированный прогресс", () => {
+  it("планирует пакет, считает файлы и складывает байты", async () => {
+    const { listen } = await import("@tauri-apps/api/event");
+    const listenMock = vi.mocked(listen);
+    listenMock.mockClear();
+    type EventCallback = Parameters<typeof listen>[1];
+    let emitProgress: EventCallback | null = null;
+    listenMock.mockImplementation((_event, handler) => {
+      emitProgress = handler;
+      return Promise.resolve(() => {});
+    });
+    invokeMock.mockImplementation((command, payload) => {
+      if (
+        command === "fs_copy_entry" &&
+        emitProgress !== null &&
+        typeof payload === "object" &&
+        payload !== null &&
+        "operationId" in payload
+      ) {
+        const { operationId, to } = payload as {
+          operationId: string;
+          to: { path: string };
+        };
+        const progress = to.path.endsWith("a.txt")
+          ? { transferred: 4, total: 10 }
+          : { transferred: 5, total: 20 };
+        emitProgress({
+          event: "transfer://progress",
+          id: 1,
+          payload: { id: operationId, ...progress },
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const onStartBatch = vi.fn();
+    const onFileStart = vi.fn();
+    const onProgress = vi.fn();
+    const onEnd = vi.fn();
+    const deps = makeDefaultPanelDeps();
+    await deps.copyEntries(
+      local,
+      local,
+      "/from",
+      "/to",
+      [file("a.txt"), file("b.txt")],
+      false,
+      { onStartBatch, onFileStart, onProgress, onEnd },
+    );
+
+    expect(onStartBatch).toHaveBeenCalledWith(2, false);
+    expect(onFileStart).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/^transfer-/),
+      "a.txt",
+      1,
+      2,
+      false,
+    );
+    expect(onFileStart).toHaveBeenNthCalledWith(
+      2,
+      expect.stringMatching(/^transfer-/),
+      "b.txt",
+      2,
+      2,
+      false,
+    );
+    expect(onProgress).toHaveBeenNthCalledWith(1, expect.any(String), 4, 10);
+    expect(onProgress).toHaveBeenNthCalledWith(2, expect.any(String), 15, 30);
+    expect(onEnd).toHaveBeenCalledTimes(1);
   });
 });

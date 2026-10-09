@@ -11,6 +11,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::core::fs_error::{FsErrorCode, FsErrorKind};
@@ -175,6 +176,63 @@ pub async fn copy_remote_to_local(
     Ok(transfer::download(sftp, remote, local, cancel, on_progress).await?)
 }
 
+/// Читает remote-файл в память чанками с отменой и прогрессом.
+///
+/// Используется как транспортный буфер для MTP↔remote: диск не задействуется.
+/// Ожидаемый компромисс — размер файла ограничен доступной памятью; полноценное
+/// окно `MtpDeviceOps` подключается на следующей итерации без смены контракт
+/// команд.
+///
+/// # Errors
+/// [`FileOpError`] при сбое SFTP или отмене.
+pub async fn read_remote_to_bytes(
+    sftp: &SftpClient,
+    remote: &str,
+    cancel: &CancellationToken,
+    on_progress: impl FnMut(Progress),
+) -> Result<Vec<u8>, FileOpError> {
+    let mut src = sftp.open_for_read(remote).await?;
+    let total = src.metadata().await.ok().and_then(|metadata| metadata.size);
+    let mut bytes = Vec::new();
+    transfer::stream_copy(
+        &mut src,
+        &mut bytes,
+        total,
+        transfer::DEFAULT_CHUNK_SIZE,
+        cancel,
+        on_progress,
+    )
+    .await?;
+    Ok(bytes)
+}
+
+/// Записывает байты в remote-файл чанками с отменой и прогрессом.
+///
+/// # Errors
+/// [`FileOpError`] при сбое SFTP или отмене.
+pub async fn write_remote_from_bytes(
+    sftp: &SftpClient,
+    remote: &str,
+    bytes: &[u8],
+    permissions: Option<u32>,
+    cancel: &CancellationToken,
+    on_progress: impl FnMut(Progress),
+) -> Result<u64, FileOpError> {
+    let mut reader = bytes;
+    let mut dst = sftp.create_for_write(remote, permissions).await?;
+    let n = transfer::stream_copy(
+        &mut reader,
+        &mut dst,
+        Some(bytes.len() as u64),
+        transfer::DEFAULT_CHUNK_SIZE,
+        cancel,
+        on_progress,
+    )
+    .await?;
+    dst.shutdown().await?;
+    Ok(n)
+}
+
 /// Перемещает локальный файл. Быстрый путь — `rename` (в пределах ФС), иначе
 /// copy + удаление источника.
 ///
@@ -203,7 +261,9 @@ pub async fn move_local_to_local(
 /// [`FileOpError::Local`] при сбое; [`FileOpError::Guarded`] при защищённой цели.
 pub fn delete_local_guarded(path: &Path, home: Option<&Path>) -> Result<(), FileOpError> {
     let path_str = path.to_string_lossy();
-    let home_str = home.map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
+    let home_str = home
+        .map(|h| h.to_string_lossy().into_owned())
+        .unwrap_or_default();
     if crate::core::validation::is_root_or_home_delete_target(&path_str, &home_str) {
         return Err(FileOpError::Guarded(
             "удаление корневой/домашней директории запрещено".into(),
@@ -228,7 +288,9 @@ pub fn delete_local_guarded(path: &Path, home: Option<&Path>) -> Result<(), File
 /// сбое перемещения в корзину.
 pub fn trash_local_guarded(path: &Path, home: Option<&Path>) -> Result<(), FileOpError> {
     let path_str = path.to_string_lossy();
-    let home_str = home.map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
+    let home_str = home
+        .map(|h| h.to_string_lossy().into_owned())
+        .unwrap_or_default();
     if crate::core::validation::is_root_or_home_delete_target(&path_str, &home_str) {
         return Err(FileOpError::Guarded(
             "перемещение в корзину корневой/домашней директории запрещено".into(),
@@ -293,7 +355,9 @@ mod tests {
         write_file(&from, &payload);
 
         let cancel = CancellationToken::new();
-        let n = copy_local_to_local(&from, &to, &cancel, |_| {}).await.unwrap();
+        let n = copy_local_to_local(&from, &to, &cancel, |_| {})
+            .await
+            .unwrap();
         assert_eq!(n, payload.len() as u64);
         assert_eq!(std::fs::read(&to).unwrap(), payload);
         assert!(from.exists()); // копирование не удаляет источник
@@ -321,7 +385,9 @@ mod tests {
         let to = td.path.join("dst");
         write_file(&from, b"payload");
         let cancel = CancellationToken::new();
-        move_local_to_local(&from, &to, &cancel, |_| {}).await.unwrap();
+        move_local_to_local(&from, &to, &cancel, |_| {})
+            .await
+            .unwrap();
         assert!(!from.exists());
         assert_eq!(std::fs::read(&to).unwrap(), b"payload");
     }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode } from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders as render } from "@/test/renderWithProviders";
 import { invoke } from "@tauri-apps/api/core";
@@ -55,6 +55,60 @@ async function renderReady(deps: DualPanelDeps): Promise<void> {
   render(<DualPanelManager deps={deps} initialPath="/home" />);
   await screen.findAllByTestId("panel-row-a.txt");
 }
+
+type TransferHandlers = NonNullable<Parameters<DualPanelDeps["copyEntries"]>[6]>;
+
+describe("DualPanelManager — transfer progress", () => {
+  it("показывает прогресс и отменяет активную копию", async () => {
+    const user = userEvent.setup();
+    let handlers: TransferHandlers | undefined = undefined;
+    let resolveCopy: (() => void) | null = null;
+    const deps = makeDeps({
+      cancelTransfer: vi.fn(() => Promise.resolve()),
+      copyEntries: vi.fn(
+        (
+          _from: PanelSource,
+          _to: PanelSource,
+          _fromDir: string,
+          _toDir: string,
+          _entries: readonly FileEntry[],
+          _move: boolean,
+          transfer?: TransferHandlers,
+        ) =>
+          new Promise<void>((resolve) => {
+            handlers = transfer;
+            resolveCopy = resolve;
+          }),
+      ),
+    });
+
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    const rows = await screen.findAllByTestId("panel-row-a.txt");
+    await user.click(rows[0]!);
+    await user.keyboard("{F5}");
+    await waitFor(() => expect(handlers).not.toBeNull());
+
+    act(() => {
+      handlers?.onStartBatch(1, false);
+      handlers?.onFileStart("copy-1", "a.txt", 1, 1, false);
+      handlers?.onProgress("copy-1", 4, 10);
+    });
+
+    expect(screen.getByTestId("transfer-overlay")).toBeInTheDocument();
+    expect(screen.getByTestId("transfer-title")).toHaveTextContent("Копирование");
+    expect(screen.getByTestId("transfer-counter")).toHaveTextContent("Файл 1 из 1");
+    expect(screen.getByTestId("transfer-name")).toHaveTextContent("a.txt");
+    expect(screen.getByTestId("transfer-progress-text")).toHaveTextContent("4 Б из 10 Б");
+    await user.click(screen.getByTestId("transfer-cancel"));
+    expect(deps.cancelTransfer).toHaveBeenCalledWith("copy-1");
+
+    act(() => {
+      handlers?.onEnd();
+      resolveCopy?.();
+    });
+    await waitFor(() => expect(screen.queryByTestId("transfer-overlay")).not.toBeInTheDocument());
+  });
+});
 
 describe("DualPanelManager — onError", () => {
   it("ошибка копирования (F5) репортится через onError", async () => {
@@ -882,6 +936,7 @@ describe("DualPanelManager — тулбар кнопок (направленны
         "/home",
         expect.arrayContaining([expect.objectContaining({ name: "a.txt" })]),
         false,
+        expect.anything(),
       ),
     );
   });
@@ -1079,6 +1134,7 @@ describe("DualPanelManager — drag-and-drop между панелями", () =>
         "/home/dir",
         expect.arrayContaining([expect.objectContaining({ name: "a.txt" })]),
         false,
+        expect.anything(),
       ),
     );
   });
@@ -1918,6 +1974,7 @@ describe("DualPanelManager — строка функциональных кла�
         "/home",
         expect.arrayContaining([expect.objectContaining({ name: "a.txt" })]),
         false,
+        expect.anything(),
       ),
     );
     // Приёмник (правая) перезагружается после копирования.
@@ -2915,6 +2972,7 @@ describe("DualPanelManager — файловый буфер обмена (Ctrl+C/
         "/home",
         expect.arrayContaining([expect.objectContaining({ name: "a.txt" })]),
         false,
+        expect.anything(),
       ),
     );
   });
@@ -2955,6 +3013,7 @@ describe("DualPanelManager — файловый буфер обмена (Ctrl+C/
         "/home/dir",
         expect.arrayContaining([expect.objectContaining({ name: "a.txt" })]),
         true,
+        expect.anything(),
       ),
     );
   });

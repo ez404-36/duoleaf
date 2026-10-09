@@ -45,6 +45,11 @@ const PARAM_SAMPLES: Readonly<Record<Exclude<FsErrorCode, "other">, FsErrorParam
   duoleafLinkNoNetwork: {},
   duoleafLinkStartFailed: {},
   duoleafLinkPortInUse: { port: "46000" },
+  mtpDeviceBusy: {},
+  mtpDeviceGone: {},
+  mtpExclusiveAccess: {},
+  insufficientStorage: {},
+  invalidPath: {},
 };
 
 describe("fsErrorCodeText", () => {

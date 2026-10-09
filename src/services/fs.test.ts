@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import { FsError } from "@/types/fsError";
@@ -9,6 +12,9 @@ import {
   copyEntry,
   countEntries,
   createFile,
+  isTransferProgress,
+  listenTransferProgress,
+  newTransferOperationId,
   writeTextFile,
   deletePath,
   diskUsage,
@@ -25,7 +31,10 @@ import {
   setAttrs,
   statPath,
   trashPath,
+  disconnectMtpDevice,
+  listMtpDevices,
   viewLocalFile,
+  viewMtpFile,
 } from "./fs";
 
 const invokeMock = vi.mocked(invoke);
@@ -46,6 +55,7 @@ const entry: FileEntry = {
 
 beforeEach(() => {
   invokeMock.mockReset();
+  vi.mocked(listen).mockReset();
 });
 
 describe("listDir", () => {
@@ -591,5 +601,175 @@ describe("нормализация ошибок команд fs_* (invokeCommand
       expect(error, `команда #${String(calls.indexOf(call))}`).toBeInstanceOf(FsError);
       expect((error as FsError).code).toBe("permissionDenied");
     }
+  });
+});
+
+describe("MTP source dispatching", () => {
+  const mtp: PanelSource = { kind: "mtp", deviceId: "mtp-one", storageId: 2 };
+  const mtpStorage = {
+    id: 2,
+    label: "Internal",
+    capacityBytes: 100,
+    freeBytes: 40,
+    readOnly: false,
+  };
+
+  it("listDir вызывает fs_mtp_list", async () => {
+    invokeMock.mockResolvedValueOnce([entry]);
+    await expect(listDir(mtp, "/DCIM")).resolves.toEqual([entry]);
+    expect(invokeMock).toHaveBeenCalledWith("fs_mtp_list", {
+      deviceId: "mtp-one",
+      storageId: 2,
+      path: "/DCIM",
+    });
+  });
+
+  it("countEntries, makeDir, renamePath и deletePath диспетчеризуются в MTP", async () => {
+    invokeMock.mockResolvedValueOnce(3);
+    await expect(countEntries(mtp, "/DCIM")).resolves.toBe(3);
+
+    invokeMock.mockResolvedValueOnce(undefined);
+    await makeDir(mtp, "/DCIM/New");
+
+    invokeMock.mockResolvedValueOnce(undefined);
+    await renamePath(mtp, "/DCIM/old", "/DCIM/new");
+
+    invokeMock.mockResolvedValueOnce(undefined);
+    await deletePath(mtp, "/DCIM/old", false);
+
+    expect(invokeMock).toHaveBeenNthCalledWith(1, "fs_mtp_count_entries", {
+      deviceId: "mtp-one",
+      storageId: 2,
+      path: "/DCIM",
+    });
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "fs_mtp_mkdir", {
+      deviceId: "mtp-one",
+      storageId: 2,
+      path: "/DCIM/New",
+    });
+    expect(invokeMock).toHaveBeenNthCalledWith(3, "fs_mtp_rename", {
+      deviceId: "mtp-one",
+      storageId: 2,
+      path: "/DCIM/old",
+      to: "/DCIM/new",
+    });
+    expect(invokeMock).toHaveBeenNthCalledWith(4, "fs_mtp_delete", {
+      deviceId: "mtp-one",
+      storageId: 2,
+      path: "/DCIM/old",
+    });
+  });
+
+  it("diskUsage и checkWriteAccess вызывают MTP-команды", async () => {
+    invokeMock.mockResolvedValueOnce({ freeBytes: 40, totalBytes: 100 });
+    await expect(diskUsage(mtp, "/")).resolves.toEqual({ freeBytes: 40, totalBytes: 100 });
+
+    invokeMock.mockResolvedValueOnce({
+      writable: true,
+      sticky: false,
+      dirUid: null,
+      currentUid: null,
+      isRoot: false,
+    });
+    await expect(checkWriteAccess(mtp, "/")).resolves.toEqual(PERMISSIVE_WRITE_CHECK);
+  });
+
+  it("viewMtpFile валидирует содержимое", async () => {
+    invokeMock.mockResolvedValueOnce({ kind: "text", text: "hi" });
+    await expect(viewMtpFile(mtp, "/note.txt")).resolves.toEqual({ kind: "text", text: "hi" });
+
+    invokeMock.mockResolvedValueOnce("bad");
+    await expect(viewMtpFile(mtp, "/note.txt")).rejects.toThrow("неожиданного формата");
+  });
+
+  it("listMtpDevices и disconnectMtpDevice валидируют границу", async () => {
+    invokeMock.mockResolvedValueOnce({
+      devices: [{ id: "mtp-one", manufacturer: "Test", model: "Phone", storages: [mtpStorage] }],
+      inaccessible: [
+        { id: "mtp-two", manufacturer: null, model: "Busy", code: "mtpExclusiveAccess", message: "busy" },
+      ],
+    });
+    const listing = await listMtpDevices();
+    expect(listing.devices).toHaveLength(1);
+    expect(listing.inaccessible).toHaveLength(1);
+    expect(listing.inaccessible[0]?.code).toBe("mtpExclusiveAccess");
+
+    invokeMock.mockResolvedValueOnce({ devices: [{ id: "mtp-one", storages: [{ id: 1 }] }] });
+    await expect(listMtpDevices()).rejects.toThrow("неожиданного формата");
+
+    invokeMock.mockResolvedValueOnce({
+      devices: [],
+      inaccessible: [{ id: "mtp-two", code: "notACode", message: "x" }],
+    });
+    await expect(listMtpDevices()).rejects.toThrow("неожиданного формата");
+
+    invokeMock.mockResolvedValueOnce(true);
+    await expect(disconnectMtpDevice("mtp-one")).resolves.toBe(true);
+    invokeMock.mockResolvedValueOnce("yes");
+    await expect(disconnectMtpDevice("mtp-one")).rejects.toThrow("неожиданного формата");
+  });
+
+  it("неприменимые операции деградируют без похода на backend", async () => {
+    await expect(setAttrs(mtp, "/f", { mode: 0o644 })).rejects.toThrow("MTP");
+    await expect(readLink(mtp, "/f")).rejects.toThrow("MTP");
+    await expect(statPath(mtp, "/f")).rejects.toThrow("MTP");
+    expect(endpointOf(mtp, "/f")).toEqual({
+      kind: "mtp",
+      deviceId: "mtp-one",
+      storageId: 2,
+      path: "/f",
+    });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("transfer progress", () => {
+  it("copyEntry отправляет operationId", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await copyEntry({ kind: "local", path: "/a" }, { kind: "local", path: "/b" }, true, "copy-1");
+    expect(invokeMock).toHaveBeenCalledWith("fs_copy_entry", {
+      from: { kind: "local", path: "/a" },
+      to: { kind: "local", path: "/b" },
+      moveEntry: true,
+      operationId: "copy-1",
+    });
+    expect(newTransferOperationId()).toMatch(/^transfer-/);
+  });
+
+  it("copyEntry без id сохраняет совместимость и не отправляет поле", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await copyEntry({ kind: "local", path: "/a" }, { kind: "local", path: "/b" }, false);
+    expect(invokeMock).toHaveBeenCalledWith("fs_copy_entry", {
+      from: { kind: "local", path: "/a" },
+      to: { kind: "local", path: "/b" },
+      moveEntry: false,
+    });
+  });
+
+  it("isTransferProgress валидирует границу", () => {
+    expect(isTransferProgress({ id: "x", transferred: 2, total: 4 })).toBe(true);
+    expect(isTransferProgress({ id: "x", transferred: 2, total: null })).toBe(true);
+    expect(isTransferProgress({ id: "x", transferred: 2 })).toBe(false);
+    expect(isTransferProgress({ id: "x", transferred: "2", total: 4 })).toBe(false);
+  });
+
+  it("listenTransferProgress фильтрует и валидирует события", async () => {
+    const unlisten = vi.fn();
+    vi.mocked(listen).mockResolvedValueOnce(unlisten);
+    const onProgress = vi.fn();
+    const unsubscribe = await listenTransferProgress(onProgress);
+
+    expect(listen).toHaveBeenCalledWith("transfer://progress", expect.any(Function));
+    const call = vi.mocked(listen).mock.calls[0];
+    expect(call).toBeDefined();
+    const handler = call![1] as (event: { payload: unknown }) => void;
+    handler({ payload: { id: "x", transferred: 1, total: 2 } });
+    handler({ payload: { id: "x", transferred: 1 } });
+
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenCalledWith({ id: "x", transferred: 1, total: 2 });
+    unsubscribe();
+    expect(unlisten).toHaveBeenCalledTimes(1);
   });
 });

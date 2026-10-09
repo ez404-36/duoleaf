@@ -35,6 +35,9 @@ function searchSource(source: PanelSource): Record<string, unknown> {
   if (source.kind === "device") {
     throw new Error("поиск в папке телефона не поддерживается");
   }
+  if (source.kind === "mtp") {
+    throw new Error("поиск в MTP-хранилище пока не поддерживается");
+  }
   return source.kind === "local"
     ? { kind: "local" }
     : { kind: "remote", alias: source.alias, trustUnknown: true, user: source.user ?? null };

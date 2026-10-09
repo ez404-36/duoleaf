@@ -95,3 +95,26 @@ describe("isSameLocation", () => {
     expect(isSameLocation(p, { kind: "remote", alias: "db" }, "/srv")).toBe(false);
   });
 });
+
+describe("isSameLocation: MTP", () => {
+  it("то же устройство и хранилище → true", () => {
+    const source = { kind: "mtp", deviceId: "phone", storageId: 1 } as const;
+    const p: DragPayload = {
+      source,
+      dir: "/DCIM",
+      entries: [{ name: "a", kind: "file" }],
+    };
+    expect(isSameLocation(p, { ...source }, "/DCIM")).toBe(true);
+  });
+
+  it("другое хранилище того же телефона → false", () => {
+    const p: DragPayload = {
+      source: { kind: "mtp", deviceId: "phone", storageId: 1 },
+      dir: "/DCIM",
+      entries: [{ name: "a", kind: "file" }],
+    };
+    expect(
+      isSameLocation(p, { kind: "mtp", deviceId: "phone", storageId: 2 }, "/DCIM"),
+    ).toBe(false);
+  });
+});

@@ -6,7 +6,7 @@
  */
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
-import type { DualPanelDeps } from "./DualPanelManager";
+import type { CopyTransferHandlers, DualPanelDeps } from "./DualPanelManager";
 import * as fs from "@/services/fs";
 import * as sshInventory from "@/services/sshInventory";
 import { fetchDeviceDir, fetchDeviceFile, listenDuoleafLinkEvents } from "@/services/duoleafLink";
@@ -105,6 +105,107 @@ async function copyFromDevice(
  * рекурсивный обход содержимого (рекурсия ограничена одним уровнем вложенности
  * на UI-стороне в MVP; глубокую рекурсию берёт на себя пост-MVP).
  */
+type CopyTask = {
+  readonly from: PanelSource;
+  readonly to: PanelSource;
+  readonly srcPath: string;
+  readonly dstPath: string;
+  readonly move: boolean;
+  readonly name: string;
+};
+
+/**
+ * Разворачивает выделение в линейный список файловых задач (директории —
+ * только верхний уровень, как и раньше в MVP). mkdir выполняется во время
+ * планирования, поэтому общее число файлов в пакете известно до начала.
+ */
+async function planCopyTasks(
+  from: PanelSource,
+  to: PanelSource,
+  fromDir: string,
+  toDir: string,
+  entries: readonly FileEntry[],
+  move: boolean,
+): Promise<readonly CopyTask[]> {
+  const tasks: CopyTask[] = [];
+
+  for (const entry of entries) {
+    const srcPath = joinPath(fromDir, entry.name);
+    const dstPath = joinPath(toDir, entry.name);
+    if (entry.kind === "directory") {
+      await fs.makeDir(to, dstPath);
+      const children = await fs.listDir(from, srcPath);
+      for (const child of children) {
+        if (child.kind === "directory") {
+          continue;
+        }
+        tasks.push({
+          from,
+          to,
+          srcPath: joinPath(srcPath, child.name),
+          dstPath: joinPath(dstPath, child.name),
+          move: false,
+          name: child.name,
+        });
+      }
+    } else {
+      tasks.push({ from, to, srcPath, dstPath, move, name: entry.name });
+    }
+  }
+
+  return tasks;
+}
+
+/** Копирует один файл и публикует агрегированный байтовый прогресс. */
+async function copyTask(
+  task: CopyTask,
+  completedBytesBefore: number,
+  fileIndex: number,
+  fileCount: number,
+  transfer?: CopyTransferHandlers,
+): Promise<number> {
+  const id = fs.newTransferOperationId();
+  transfer?.onFileStart(id, task.name, fileIndex, fileCount, task.move);
+  if (transfer === undefined) {
+    await fs.copyEntry(
+      fs.endpointOf(task.from, task.srcPath),
+      fs.endpointOf(task.to, task.dstPath),
+      task.move,
+      id,
+    );
+    return 0;
+  }
+
+  let lastTransferred = 0;
+  let lastTotal: number | null = null;
+  const unlisten = await fs.listenTransferProgress((progress) => {
+    if (progress.id !== id) {
+      return;
+    }
+    lastTransferred = progress.transferred;
+    if (progress.total !== null) {
+      lastTotal = progress.total;
+    }
+    transfer.onProgress(
+      id,
+      completedBytesBefore + progress.transferred,
+      lastTotal === null ? null : completedBytesBefore + lastTotal,
+    );
+  });
+
+  try {
+    await fs.copyEntry(
+      fs.endpointOf(task.from, task.srcPath),
+      fs.endpointOf(task.to, task.dstPath),
+      task.move,
+      id,
+    );
+  } finally {
+    unlisten();
+  }
+  return lastTotal ?? lastTransferred;
+}
+
 async function copyEntries(
   from: PanelSource,
   to: PanelSource,
@@ -112,6 +213,7 @@ async function copyEntries(
   toDir: string,
   entries: readonly FileEntry[],
   move: boolean,
+  transfer?: CopyTransferHandlers,
 ): Promise<void> {
   if (from.kind === "device") {
     await copyFromDevice(fromDir, to, toDir, entries);
@@ -120,24 +222,26 @@ async function copyEntries(
   if (to.kind === "device") {
     throw deviceReadOnly();
   }
-  for (const entry of entries) {
-    const srcPath = joinPath(fromDir, entry.name);
-    const dstPath = joinPath(toDir, entry.name);
-    if (entry.kind === "directory") {
-      // Создаём директорию-приёмник и копируем её файлы верхнего уровня.
-      await fs.makeDir(to, dstPath);
-      const children = await fs.listDir(from, srcPath);
-      const files = children.filter((c) => c.kind !== "directory");
-      for (const child of files) {
-        await fs.copyEntry(
-          fs.endpointOf(from, joinPath(srcPath, child.name)),
-          fs.endpointOf(to, joinPath(dstPath, child.name)),
-          false,
-        );
-      }
-    } else {
-      await fs.copyEntry(fs.endpointOf(from, srcPath), fs.endpointOf(to, dstPath), move);
+
+  const tasks = await planCopyTasks(from, to, fromDir, toDir, entries, move);
+  if (tasks.length === 0) {
+    return;
+  }
+
+  transfer?.onStartBatch(tasks.length, move);
+  let completedBytes = 0;
+  try {
+    for (const [index, task] of tasks.entries()) {
+      completedBytes += await copyTask(
+        task,
+        completedBytes,
+        index + 1,
+        tasks.length,
+        transfer,
+      );
     }
+  } finally {
+    transfer?.onEnd();
   }
 }
 
@@ -156,19 +260,28 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
       if (source.kind === "local") {
         return fs.viewLocalFile(path);
       }
+      if (source.kind === "mtp") {
+        return fs.viewMtpFile(source, path);
+      }
       return Promise.reject(new Error("Просмотр remote-файлов подключается позже"));
     },
     writeFile: (source, path, contents) => {
       if (source.kind === "local") {
         return fs.writeTextFile(path, contents);
       }
+      if (source.kind === "mtp") {
+        return Promise.reject(new Error("Сохранение недоступно: файл открыт в режиме чтения"));
+      }
       return Promise.reject(new Error("Редактирование remote-файлов подключается позже"));
     },
     makeDir: (source, path) => fs.makeDir(source, path),
     deletePath: (source, path, isDir) => fs.deletePath(source, path, isDir),
-    trashPath: (source, path) => {
+    trashPath: (source, _path) => {
       if (source.kind === "local") {
-        return fs.trashPath(path);
+        return fs.trashPath(_path);
+      }
+      if (source.kind === "mtp") {
+        return Promise.reject(new Error("Корзина недоступна для MTP-хранилищ"));
       }
       return Promise.reject(new Error("Корзина недоступна для remote-источников"));
     },
@@ -180,7 +293,14 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
     countEntries: (source, path) => fs.countEntries(source, path),
     diskUsage: (source, path) => fs.diskUsage(source, path),
     checkWriteAccess: (source, path) => fs.checkWriteAccess(source, path),
+    cancelTransfer: (id) => fs.cancelTransfer(id),
     listDisks: () => fs.localDisks(),
+    // Перечень телефонов для секции «Устройства» в DiskSelector. Без этой
+    // проводки селектор в реальном приложении не получает загрузчик (deps
+    // без listMtpDevices) и секция никогда не рендерится — тесты компонента
+    // этого не видят, т.к. подают собственные фейки.
+    listMtpDevices: () => fs.listMtpDevices(),
+    disconnectMtpDevice: (deviceId) => fs.disconnectMtpDevice(deviceId),
     mountDisk: (device) => fs.mountDisk(device),
     unmountDisk: (device) => fs.unmountDisk(device),
     connect: (alias, trustUnknown) => sshInventory.connect(alias, trustUnknown),

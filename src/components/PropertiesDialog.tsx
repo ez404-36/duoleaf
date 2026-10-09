@@ -124,6 +124,9 @@ export function PropertiesDialog({
   const dirSizeHandleRef = useRef<DirSizeHandle | null>(null);
 
   const ownershipAvailable = entry.uid !== null || entry.gid !== null;
+  // MTP не переносит POSIX-модель: эти блоки вводили бы пользователя в
+  // заблуждение, вместо «деградированных» полей ввода их нужно скрывать.
+  const posixAvailable = source.kind !== "mtp";
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -277,8 +280,9 @@ export function PropertiesDialog({
           </div>
         )}
 
-        <div className={styles.section}>
-          <p className={styles.sectionTitle}>Права (mode)</p>
+        {posixAvailable && (
+          <div className={styles.section}>
+            <p className={styles.sectionTitle}>Права (mode)</p>
           {modeAvailable ? (
             <>
               <div className={styles.matrix}>
@@ -309,10 +313,12 @@ export function PropertiesDialog({
               Права недоступны для этого источника (Windows-локальная ФС).
             </p>
           )}
-        </div>
+          </div>
+        )}
 
-        <div className={styles.section}>
-          <p className={styles.sectionTitle}>Владелец</p>
+        {posixAvailable && (
+          <div className={styles.section}>
+            <p className={styles.sectionTitle}>Владелец</p>
           {ownershipAvailable ? (
             <>
               <div className={styles.field}>
@@ -341,7 +347,8 @@ export function PropertiesDialog({
               uid/gid недоступны для этого источника.
             </p>
           )}
-        </div>
+          </div>
+        )}
 
         <div className={styles.section}>
           <p className={styles.sectionTitle}>Время</p>

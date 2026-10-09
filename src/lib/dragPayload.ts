@@ -90,5 +90,11 @@ export function isSameLocation(
   if (payload.source.kind === "remote" && targetSource.kind === "remote") {
     return payload.source.alias === targetSource.alias;
   }
+  if (payload.source.kind === "mtp" && targetSource.kind === "mtp") {
+    return (
+      payload.source.deviceId === targetSource.deviceId &&
+      payload.source.storageId === targetSource.storageId
+    );
+  }
   return true;
 }

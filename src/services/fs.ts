@@ -9,9 +9,12 @@ import type { FileEntry } from "@/types/sftp";
 import { isFileEntry } from "@/types/sftp";
 import type { ViewContent } from "@/types/fsView";
 import { isViewContent } from "@/types/fsView";
+import { listen } from "@tauri-apps/api/event";
 import type { AttrChange } from "@/types/attrs";
 import type { PanelSource } from "@/types/panel";
 import { assertNotDevice } from "@/types/panel";
+import type { FsErrorCode } from "@/types/fsError";
+import { isFsErrorCode } from "@/types/fsError";
 import { invokeCommand } from "./command";
 
 function parseEntries(raw: unknown, cmd: string): FileEntry[] {
@@ -26,6 +29,12 @@ export async function listDir(source: PanelSource, path: string): Promise<FileEn
   assertNotDevice(source);
   if (source.kind === "local") {
     return parseEntries(await invokeCommand("fs_local_list", { path }), "fs_local_list");
+  }
+  if (source.kind === "mtp") {
+    return parseEntries(
+      await invokeCommand("fs_mtp_list", mtpArgs(source, path)),
+      "fs_mtp_list",
+    );
   }
   return parseEntries(
     await invokeCommand("fs_remote_list", {
@@ -48,6 +57,8 @@ export async function countEntries(source: PanelSource, path: string): Promise<n
   const result =
     source.kind === "local"
       ? await invokeCommand("fs_local_count_entries", { path })
+      : source.kind === "mtp"
+        ? await invokeCommand("fs_mtp_count_entries", mtpArgs(source, path))
       : await invokeCommand("fs_remote_count_entries", {
           alias: source.alias,
           path,
@@ -64,6 +75,8 @@ export async function makeDir(source: PanelSource, path: string): Promise<void> 
   assertNotDevice(source);
   if (source.kind === "local") {
     await invokeCommand("fs_local_mkdir", { path });
+  } else if (source.kind === "mtp") {
+    await invokeCommand("fs_mtp_mkdir", mtpArgs(source, path));
   } else {
     await invokeCommand("fs_remote_mkdir", { alias: source.alias, path, user: source.user ?? null });
   }
@@ -95,6 +108,8 @@ export async function renamePath(source: PanelSource, from: string, to: string):
   assertNotDevice(source);
   if (source.kind === "local") {
     await invokeCommand("fs_local_rename", { from, to });
+  } else if (source.kind === "mtp") {
+    await invokeCommand("fs_mtp_rename", { ...mtpArgs(source, from), to });
   } else {
     await invokeCommand("fs_remote_rename", {
       alias: source.alias,
@@ -114,6 +129,8 @@ export async function deletePath(
   assertNotDevice(source);
   if (source.kind === "local") {
     await invokeCommand("fs_local_delete", { path });
+  } else if (source.kind === "mtp") {
+    await invokeCommand("fs_mtp_delete", mtpArgs(source, path));
   } else {
     await invokeCommand("fs_remote_delete", {
       alias: source.alias,
@@ -141,6 +158,9 @@ export async function setAttrs(
   change: AttrChange,
 ): Promise<void> {
   assertNotDevice(source);
+  if (source.kind === "mtp") {
+    throw new Error("Права и атрибуты недоступны для MTP-хранилищ");
+  }
   if (source.kind === "local") {
     await invokeCommand("fs_local_set_attrs", { path, change });
   } else {
@@ -156,6 +176,9 @@ export async function setAttrs(
 /** Читает цель симлинка (для диалога свойств). */
 export async function readLink(source: PanelSource, path: string): Promise<string> {
   assertNotDevice(source);
+  if (source.kind === "mtp") {
+    throw new Error("Симлинки не поддерживаются протоколом MTP");
+  }
   const result =
     source.kind === "local"
       ? await invokeCommand("fs_local_read_link", { path })
@@ -177,6 +200,9 @@ export async function readLink(source: PanelSource, path: string): Promise<strin
  */
 export async function statPath(source: PanelSource, path: string): Promise<FileEntry> {
   assertNotDevice(source);
+  if (source.kind === "mtp") {
+    throw new Error("lstat недоступен для MTP-хранилищ");
+  }
   const result =
     source.kind === "local"
       ? await invokeCommand("fs_local_lstat", { path })
@@ -196,6 +222,123 @@ export async function viewLocalFile(path: string): Promise<ViewContent> {
   const result = await invokeCommand("fs_local_view", { path });
   if (!isViewContent(result)) {
     throw new Error("fs_local_view вернул данные неожиданного формата");
+  }
+  return result;
+}
+
+/** Просмотр файла телефона по USB (F3). */
+export async function viewMtpFile(
+  source: Extract<PanelSource, { kind: "mtp" }>,
+  path: string,
+): Promise<ViewContent> {
+  const result = await invokeCommand("fs_mtp_view", mtpArgs(source, path));
+  if (!isViewContent(result)) {
+    throw new Error("fs_mtp_view вернул данные неожиданного формата");
+  }
+  return result;
+}
+
+/** Перечень телефонов, подключённых по USB в режиме MTP. */
+export interface MtpStorageInfo {
+  readonly id: number;
+  readonly label: string;
+  readonly capacityBytes: number;
+  readonly freeBytes: number;
+  readonly readOnly: boolean;
+}
+
+/** Перечень телефонов, подключённых по USB в режиме MTP. */
+export interface MtpDeviceInfo {
+  readonly id: string;
+  readonly manufacturer: string | null;
+  readonly model: string | null;
+  readonly storages: readonly MtpStorageInfo[];
+}
+
+/** Type guard: провалидированный телефон из invoke. */
+export function isMtpDeviceInfo(value: unknown): value is MtpDeviceInfo {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  if (typeof v.id !== "string" || !Array.isArray(v.storages)) {
+    return false;
+  }
+  return v.storages.every((storage) => {
+    if (typeof storage !== "object" || storage === null) {
+      return false;
+    }
+    const s = storage as Record<string, unknown>;
+    return (
+      typeof s.id === "number" &&
+      typeof s.label === "string" &&
+      typeof s.capacityBytes === "number" &&
+      typeof s.freeBytes === "number" &&
+      typeof s.readOnly === "boolean"
+    );
+  });
+}
+
+/** Телефон, видимый по USB, но недоступный приложению (напр. занят Nautilus). */
+export interface InaccessibleMtpDeviceInfo {
+  readonly id: string;
+  readonly manufacturer: string | null;
+  readonly model: string | null;
+  /** Код причины — ключ i18n-сообщения (напр. `mtpExclusiveAccess`). */
+  readonly code: FsErrorCode;
+  /** Технический текст причины (для кода `other` и диагностики). */
+  readonly message: string;
+}
+
+/** Type guard: провалидированный недоступный телефон из invoke. */
+export function isInaccessibleMtpDeviceInfo(value: unknown): value is InaccessibleMtpDeviceInfo {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.id === "string" &&
+    (v.manufacturer === null || typeof v.manufacturer === "string") &&
+    (v.model === null || typeof v.model === "string") &&
+    isFsErrorCode(v.code) &&
+    typeof v.message === "string"
+  );
+}
+
+/** Результат перечисления телефонов: доступные + недоступные с причиной. */
+export interface MtpListing {
+  readonly devices: readonly MtpDeviceInfo[];
+  readonly inaccessible: readonly InaccessibleMtpDeviceInfo[];
+}
+
+/** Type guard: провалидированный листинг телефонов из invoke. */
+export function isMtpListing(value: unknown): value is MtpListing {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return (
+    Array.isArray(v.devices) &&
+    v.devices.every(isMtpDeviceInfo) &&
+    Array.isArray(v.inaccessible) &&
+    v.inaccessible.every(isInaccessibleMtpDeviceInfo)
+  );
+}
+
+/** Запрашивает текущий список MTP-устройств (вызывается при открытии селектора). */
+export async function listMtpDevices(): Promise<MtpListing> {
+  const raw = await invokeCommand("mtp_list_devices");
+  if (!isMtpListing(raw)) {
+    throw new Error("mtp_list_devices вернул данные неожиданного формата");
+  }
+  return raw;
+}
+
+/** Извлекает MTP-устройство из пула Duoleaf. */
+export async function disconnectMtpDevice(deviceId: string): Promise<boolean> {
+  const result = await invokeCommand("fs_mtp_disconnect", { deviceId });
+  if (typeof result !== "boolean") {
+    throw new Error("fs_mtp_disconnect вернул данные неожиданного формата");
   }
   return result;
 }
@@ -229,11 +372,16 @@ export async function diskUsage(source: PanelSource, path: string): Promise<Disk
   const result =
     source.kind === "local"
       ? await invokeCommand("fs_local_disk_usage", { path })
-      : await invokeCommand("fs_remote_disk_usage", {
-          alias: source.alias,
-          path,
-          user: source.user ?? null,
-        });
+      : source.kind === "mtp"
+        ? await invokeCommand("fs_mtp_disk_usage", {
+            deviceId: source.deviceId,
+            storageId: source.storageId,
+          })
+        : await invokeCommand("fs_remote_disk_usage", {
+            alias: source.alias,
+            path,
+            user: source.user ?? null,
+          });
   if (result === null) {
     return null;
   }
@@ -314,6 +462,16 @@ export async function checkWriteAccess(
   path: string,
 ): Promise<DirWriteCheck> {
   assertNotDevice(source);
+  if (source.kind === "mtp") {
+    const result = await invokeCommand("fs_mtp_check_write_access", {
+      deviceId: source.deviceId,
+      storageId: source.storageId,
+    });
+    if (!isDirWriteCheck(result)) {
+      throw new Error("fs_mtp_check_write_access вернул данные неожиданного формата");
+    }
+    return result;
+  }
   if (source.kind !== "local") {
     return PERMISSIVE_WRITE_CHECK;
   }
@@ -436,6 +594,12 @@ export type EndpointSpec =
       readonly alias: string;
       readonly path: string;
       readonly user?: string;
+    }
+  | {
+      readonly kind: "mtp";
+      readonly deviceId: string;
+      readonly storageId: number;
+      readonly path: string;
     };
 
 /** Конвертирует источник панели + путь в спецификацию конечной точки. */
@@ -443,14 +607,88 @@ export function endpointOf(source: PanelSource, path: string): EndpointSpec {
   assertNotDevice(source);
   return source.kind === "local"
     ? { kind: "local", path }
+    : source.kind === "mtp"
+      ? {
+          kind: "mtp",
+          deviceId: source.deviceId,
+          storageId: source.storageId,
+          path,
+        }
     : { kind: "remote", alias: source.alias, path, ...(source.user !== undefined ? { user: source.user } : {}) };
 }
 
-/** Копирует/перемещает один файл между конечными точками (4 направления). */
+function mtpArgs(
+  source: Extract<PanelSource, { kind: "mtp" }>,
+  path?: string,
+): { deviceId: string; storageId: number; path?: string } {
+  return {
+    deviceId: source.deviceId,
+    storageId: source.storageId,
+    ...(path === undefined ? {} : { path }),
+  };
+}
+
+/** Прогресс активной копии (зеркало `TransferProgressEvent`). */
+export interface TransferProgress {
+  readonly id: string;
+  readonly transferred: number;
+  readonly total: number | null;
+}
+
+/** Type guard: провалидированный прогресс из Tauri event. */
+export function isTransferProgress(value: unknown): value is TransferProgress {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.id === "string" &&
+    typeof v.transferred === "number" &&
+    (typeof v.total === "number" || v.total === null)
+  );
+}
+
+let transferCounter = 0;
+
+/** Генерирует id новой копии (сессия-локальный, не безопасен как секрет). */
+export function newTransferOperationId(): string {
+  transferCounter += 1;
+  return `transfer-${Date.now().toString()}-${transferCounter.toString()}`;
+}
+
+/** Подписывается на прогресс копий. Возвращает unsubscribe. */
+export async function listenTransferProgress(
+  onProgress: (progress: TransferProgress) => void,
+): Promise<() => void> {
+  const unlisten = await listen("transfer://progress", (event) => {
+    const payload = event.payload;
+    if (isTransferProgress(payload)) {
+      onProgress(payload);
+    }
+  });
+  return unlisten;
+}
+
+/**
+ * Копирует/перемещает один файл между конечными точками (все направления).
+ * `operationId` позволяет вызвать `fs_cancel_transfer`; если не задан, backend
+ * создаёт собственный id (совместимость со старыми потребителями/тестами).
+ */
 export async function copyEntry(
   from: EndpointSpec,
   to: EndpointSpec,
   move: boolean,
+  operationId?: string,
 ): Promise<void> {
-  await invokeCommand("fs_copy_entry", { from, to, moveEntry: move });
+  await invokeCommand("fs_copy_entry", {
+    from,
+    to,
+    moveEntry: move,
+    ...(operationId === undefined ? {} : { operationId }),
+  });
+}
+
+/** Отменяет активную копию по id операции. */
+export async function cancelTransfer(operationId: string): Promise<void> {
+  await invokeCommand("fs_cancel_transfer", { id: operationId });
 }

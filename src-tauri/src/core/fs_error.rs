@@ -104,6 +104,18 @@ pub enum FsErrorCode {
     /// Указанный пользователем порт занят другим приложением. Параметр `port`.
     DuoleafLinkPortInUse,
 
+    // --- MTP (телефон по USB) ---
+    /// Устройство занято другим процессом (gvfs/Проводник).
+    MtpDeviceBusy,
+    /// Устройство отключено или PTP-сессия потеряна.
+    MtpDeviceGone,
+    /// ОС не даёт открыть USB-устройство (напр. `ptpcamerad` на macOS).
+    MtpExclusiveAccess,
+    /// Хранилище телефона заполнено.
+    InsufficientStorage,
+    /// Относительный или небезопасный MTP-путь.
+    InvalidPath,
+
     /// Прочая ошибка — смотреть `message` [`CommandError`].
     Other,
 }
@@ -369,6 +381,11 @@ mod tests {
             (FsErrorCode::DuoleafLinkNoNetwork, "\"duoleafLinkNoNetwork\""),
             (FsErrorCode::DuoleafLinkStartFailed, "\"duoleafLinkStartFailed\""),
             (FsErrorCode::DuoleafLinkPortInUse, "\"duoleafLinkPortInUse\""),
+            (FsErrorCode::MtpDeviceBusy, "\"mtpDeviceBusy\""),
+            (FsErrorCode::MtpDeviceGone, "\"mtpDeviceGone\""),
+            (FsErrorCode::MtpExclusiveAccess, "\"mtpExclusiveAccess\""),
+            (FsErrorCode::InsufficientStorage, "\"insufficientStorage\""),
+            (FsErrorCode::InvalidPath, "\"invalidPath\""),
             (FsErrorCode::Other, "\"other\""),
         ];
         for (code, expected) in pairs {

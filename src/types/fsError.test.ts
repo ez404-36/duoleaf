@@ -45,6 +45,11 @@ describe("isFsErrorCode", () => {
       "duoleafLinkNoNetwork",
       "duoleafLinkStartFailed",
       "duoleafLinkPortInUse",
+      "mtpDeviceBusy",
+      "mtpDeviceGone",
+      "mtpExclusiveAccess",
+      "insufficientStorage",
+      "invalidPath",
       "other",
     ]);
   });
