@@ -7,6 +7,8 @@
 use std::sync::Arc;
 
 use mtp_rs::ptp::ObjectHandle;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_util::sync::CancellationToken;
 
 use crate::core::disk_usage::DiskUsage;
 use crate::core::fs_error::CommandError;
@@ -15,7 +17,7 @@ use crate::core::viewer::{self, ViewContent, DEFAULT_VIEW_LIMIT};
 
 use super::{
     join_mtp_path, parse_mtp_path, DeviceKey, DirWriteCheck, MtpDeviceRef, MtpError, MtpObject,
-    MtpPool,
+    MtpPool, MtpProgressCallback,
 };
 
 /// Файловый сервис MTP.
@@ -259,6 +261,38 @@ impl MtpService {
         .await
     }
 
+    /// Стримингово читает файл телефона в writer.
+    ///
+    /// # Errors
+    /// `NotFound` для отсутствующего файла; ошибки транспорта, записи или отмены.
+    pub async fn download_file_to(
+        &self,
+        device_id: &str,
+        storage_id: u32,
+        path: &str,
+        writer: &mut (dyn AsyncWrite + Unpin + Send),
+        cancel: &CancellationToken,
+        on_progress: MtpProgressCallback<'_>,
+    ) -> Result<u64, CommandError> {
+        let (parent_path, name) = split_parent(path)?;
+        self.with_device(device_id, |device| async move {
+            let resolve_device = Arc::clone(&device);
+            let parent = resolve(resolve_device, storage_id, &parent_path).await?;
+            let child_device = Arc::clone(&device);
+            let object = find_child(child_device, storage_id, parent, &name)
+                .await?
+                .ok_or_else(|| not_found(&name))?;
+            if object.kind == FileKind::Directory {
+                return Err(CommandError::other("MTP-путь является директорией"));
+            }
+            device
+                .download_to(storage_id, object.handle, writer, cancel, on_progress)
+                .await
+                .map_err(CommandError::from)
+        })
+        .await
+    }
+
     /// Загружает файл в путь MTP-хранилища.
     ///
     /// # Errors
@@ -278,6 +312,44 @@ impl MtpService {
             ensure_absent(absent_device, storage_id, parent, &name).await?;
             device
                 .upload(storage_id, parent, &name, contents)
+                .await
+                .map_err(CommandError::from)?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Стримингово загружает reader в новый файл телефона.
+    ///
+    /// # Errors
+    /// `AlreadyExists`, если цель занята; ошибки транспорта/чтения/отмены.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upload_file_from(
+        &self,
+        device_id: &str,
+        storage_id: u32,
+        path: &str,
+        total_size: u64,
+        reader: &mut (dyn AsyncRead + Unpin + Send),
+        cancel: &CancellationToken,
+        on_progress: MtpProgressCallback<'_>,
+    ) -> Result<(), CommandError> {
+        let (parent_path, name) = split_parent(path)?;
+        self.with_device(device_id, |device| async move {
+            let resolve_device = Arc::clone(&device);
+            let parent = resolve(resolve_device, storage_id, &parent_path).await?;
+            let absent_device = Arc::clone(&device);
+            ensure_absent(absent_device, storage_id, parent, &name).await?;
+            device
+                .upload_from(
+                    storage_id,
+                    parent,
+                    &name,
+                    total_size,
+                    reader,
+                    cancel,
+                    on_progress,
+                )
                 .await
                 .map_err(CommandError::from)?;
             Ok(())

@@ -7,16 +7,21 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::stream;
 use mtp_rs::mtp::MtpDevice as NativeMtpDevice;
+use mtp_rs::mtp::DEFAULT_CANCEL_TIMEOUT;
 use mtp_rs::ptp::{ObjectHandle, ObjectInfo, StorageId};
 use mtp_rs::Error as NativeMtpError;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::Mutex;
+use tokio_util::io::ReaderStream;
+use tokio_util::sync::CancellationToken;
 
 use crate::core::fs_error::{CommandError, FsErrorCode, FsErrorKind};
 use crate::core::sftp_native::entry::{FileEntry, FileKind};
@@ -25,6 +30,9 @@ pub mod service;
 
 pub use crate::core::local_fs::write_access::DirWriteCheck;
 pub use service::MtpService;
+
+/// Callback прогресса MTP-передачи (`transferred, total`).
+pub type MtpProgressCallback<'a> = &'a mut (dyn FnMut(u64, Option<u64>) + Send);
 
 /// Стабильный ключ физического устройства.
 ///
@@ -247,6 +255,16 @@ pub trait MtpDeviceOps: Send + Sync {
     /// Читает содержимое файла.
     async fn download(&self, storage_id: u32, handle: ObjectHandle) -> Result<Vec<u8>, MtpError>;
 
+    /// Стримингово читает файл в writer с прогрессом и кооперативной отменой.
+    async fn download_to(
+        &self,
+        storage_id: u32,
+        handle: ObjectHandle,
+        writer: &mut (dyn AsyncWrite + Unpin + Send),
+        cancel: &CancellationToken,
+        on_progress: MtpProgressCallback<'_>,
+    ) -> Result<u64, MtpError>;
+
     /// Загружает файл в `parent`; возвращает протокольный handle.
     async fn upload(
         &self,
@@ -254,6 +272,19 @@ pub trait MtpDeviceOps: Send + Sync {
         parent: ObjectHandle,
         name: &str,
         contents: Vec<u8>,
+    ) -> Result<ObjectHandle, MtpError>;
+
+    /// Стримингово загружает данные из reader в новый объект MTP.
+    #[allow(clippy::too_many_arguments)]
+    async fn upload_from(
+        &self,
+        storage_id: u32,
+        parent: ObjectHandle,
+        name: &str,
+        total_size: u64,
+        reader: &mut (dyn AsyncRead + Unpin + Send),
+        cancel: &CancellationToken,
+        on_progress: MtpProgressCallback<'_>,
     ) -> Result<ObjectHandle, MtpError>;
 }
 
@@ -341,6 +372,40 @@ impl MtpDeviceOps for NativeMtpDevice {
         storage.download(handle).await.map_err(Into::into)
     }
 
+    async fn download_to(
+        &self,
+        storage_id: u32,
+        handle: ObjectHandle,
+        writer: &mut (dyn AsyncWrite + Unpin + Send),
+        cancel: &CancellationToken,
+        on_progress: MtpProgressCallback<'_>,
+    ) -> Result<u64, MtpError> {
+        let storage = self.find_storage(StorageId(storage_id)).await?;
+        let mut download = storage.download_stream(handle).await?;
+        let total = download.size();
+        let mut transferred = 0u64;
+
+        while let Some(chunk_result) = download.next_chunk().await {
+            if cancel.is_cancelled() {
+                download.cancel(DEFAULT_CANCEL_TIMEOUT).await?;
+                return Err(MtpError::Device(NativeMtpError::Cancelled));
+            }
+            let chunk = chunk_result?;
+            writer
+                .write_all(&chunk)
+                .await
+                .map_err(|error| MtpError::Device(NativeMtpError::Io(error)))?;
+            transferred += chunk.len() as u64;
+            on_progress(transferred, Some(total));
+        }
+
+        writer
+            .flush()
+            .await
+            .map_err(|error| MtpError::Device(NativeMtpError::Io(error)))?;
+        Ok(transferred)
+    }
+
     async fn upload(
         &self,
         storage_id: u32,
@@ -358,6 +423,45 @@ impl MtpDeviceOps for NativeMtpDevice {
             Ok(handle) => Ok(handle),
             Err(error) => {
                 cleanup_partial_upload(&storage, parent, name).await;
+                Err(error.into())
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn upload_from(
+        &self,
+        storage_id: u32,
+        parent: ObjectHandle,
+        name: &str,
+        total_size: u64,
+        reader: &mut (dyn AsyncRead + Unpin + Send),
+        cancel: &CancellationToken,
+        on_progress: MtpProgressCallback<'_>,
+    ) -> Result<ObjectHandle, MtpError> {
+        let storage = self.find_storage(StorageId(storage_id)).await?;
+        let info = mtp_rs::NewObjectInfo::file(name, total_size);
+        let chunks = ReaderStream::new(&mut *reader);
+        let upload_parent = optional_parent(parent);
+        let upload_result = storage
+            .upload_with_progress(
+                upload_parent,
+                info,
+                chunks,
+                move |progress: mtp_rs::Progress| {
+                    if cancel.is_cancelled() {
+                        return ControlFlow::Break(());
+                    }
+                    on_progress(progress.bytes_transferred, progress.total_bytes);
+                    ControlFlow::Continue(())
+                },
+            )
+            .await;
+
+        match upload_result {
+            Ok(handle) => Ok(handle),
+            Err(error) => {
+                cleanup_partial_upload(&storage, upload_parent, name).await;
                 Err(error.into())
             }
         }

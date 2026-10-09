@@ -13,6 +13,17 @@ const invokeMock = vi.mocked(invoke);
 const writeTextMock = vi.mocked(writeText);
 const local: PanelSource = { kind: "local" };
 
+function expectCopyCall(
+  from: unknown,
+  to: unknown,
+  moveEntry: boolean,
+): void {
+  const [command, payload] = invokeMock.mock.calls.at(-1)!;
+  expect(command).toBe("fs_copy_entry");
+  expect(payload).toMatchObject({ from, to, moveEntry });
+  expect(typeof (payload as { operationId?: unknown }).operationId).toBe("string");
+}
+
 function file(name: string, kind: FileEntry["kind"] = "file"): FileEntry {
   return {
     name,
@@ -107,11 +118,7 @@ describe("makeDefaultPanelDeps", () => {
     invokeMock.mockResolvedValueOnce(undefined);
     const deps = makeDefaultPanelDeps();
     await deps.copyEntries(local, local, "/from", "/to", [file("a.txt")], false);
-    expect(invokeMock).toHaveBeenCalledWith("fs_copy_entry", {
-      from: { kind: "local", path: "/from/a.txt" },
-      to: { kind: "local", path: "/to/a.txt" },
-      moveEntry: false,
-    });
+    expectCopyCall({ kind: "local", path: "/from/a.txt" }, { kind: "local", path: "/to/a.txt" }, false);
   });
 
   it("copyEntries файла между remote и MTP строит mtp-endpoint", async () => {
@@ -119,11 +126,11 @@ describe("makeDefaultPanelDeps", () => {
     const deps = makeDefaultPanelDeps();
     const to: PanelSource = { kind: "mtp", deviceId: "phone", storageId: 2 };
     await deps.copyEntries({ kind: "remote", alias: "web" }, to, "/from", "/to", [file("a.txt")], false);
-    expect(invokeMock).toHaveBeenCalledWith("fs_copy_entry", {
-      from: { kind: "remote", path: "/from/a.txt", alias: "web" },
-      to: { kind: "mtp", deviceId: "phone", storageId: 2, path: "/to/a.txt" },
-      moveEntry: false,
-    });
+    expectCopyCall(
+      { kind: "remote", path: "/from/a.txt", alias: "web" },
+      { kind: "mtp", deviceId: "phone", storageId: 2, path: "/to/a.txt" },
+      false,
+    );
   });
 
   it("copyEntries директории создаёт приёмник и копирует файлы верхнего уровня", async () => {
@@ -138,11 +145,11 @@ describe("makeDefaultPanelDeps", () => {
     expect(invokeMock).toHaveBeenCalledWith("fs_local_mkdir", { path: "/to/d" });
     expect(invokeMock).toHaveBeenCalledWith("fs_local_list", { path: "/from/d" });
     // Копируется только файл верхнего уровня (не поддиректория).
-    expect(invokeMock).toHaveBeenCalledWith("fs_copy_entry", {
-      from: { kind: "local", path: "/from/d/inner.txt" },
-      to: { kind: "local", path: "/to/d/inner.txt" },
-      moveEntry: false,
-    });
+    expectCopyCall(
+      { kind: "local", path: "/from/d/inner.txt" },
+      { kind: "local", path: "/to/d/inner.txt" },
+      false,
+    );
   });
 
   it("setAttrs делегирует", async () => {
@@ -276,5 +283,78 @@ describe("makeDefaultPanelDeps", () => {
     expect(deps.copyToClipboard).toBeDefined();
     await deps.copyToClipboard!("/home/egor/a.txt");
     expect(writeTextMock).toHaveBeenCalledWith("/home/egor/a.txt");
+  });
+});
+
+describe("copyEntries: агрегированный прогресс", () => {
+  it("планирует пакет, считает файлы и складывает байты", async () => {
+    const { listen } = await import("@tauri-apps/api/event");
+    const listenMock = vi.mocked(listen);
+    listenMock.mockClear();
+    type EventCallback = Parameters<typeof listen>[1];
+    let emitProgress: EventCallback | null = null;
+    listenMock.mockImplementation((_event, handler) => {
+      emitProgress = handler;
+      return Promise.resolve(() => {});
+    });
+    invokeMock.mockImplementation((command, payload) => {
+      if (
+        command === "fs_copy_entry" &&
+        emitProgress !== null &&
+        typeof payload === "object" &&
+        payload !== null &&
+        "operationId" in payload
+      ) {
+        const { operationId, to } = payload as {
+          operationId: string;
+          to: { path: string };
+        };
+        const progress = to.path.endsWith("a.txt")
+          ? { transferred: 4, total: 10 }
+          : { transferred: 5, total: 20 };
+        emitProgress({
+          event: "transfer://progress",
+          id: 1,
+          payload: { id: operationId, ...progress },
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const onStartBatch = vi.fn();
+    const onFileStart = vi.fn();
+    const onProgress = vi.fn();
+    const onEnd = vi.fn();
+    const deps = makeDefaultPanelDeps();
+    await deps.copyEntries(
+      local,
+      local,
+      "/from",
+      "/to",
+      [file("a.txt"), file("b.txt")],
+      false,
+      { onStartBatch, onFileStart, onProgress, onEnd },
+    );
+
+    expect(onStartBatch).toHaveBeenCalledWith(2, false);
+    expect(onFileStart).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/^transfer-/),
+      "a.txt",
+      1,
+      2,
+      false,
+    );
+    expect(onFileStart).toHaveBeenNthCalledWith(
+      2,
+      expect.stringMatching(/^transfer-/),
+      "b.txt",
+      2,
+      2,
+      false,
+    );
+    expect(onProgress).toHaveBeenNthCalledWith(1, expect.any(String), 4, 10);
+    expect(onProgress).toHaveBeenNthCalledWith(2, expect.any(String), 15, 30);
+    expect(onEnd).toHaveBeenCalledTimes(1);
   });
 });

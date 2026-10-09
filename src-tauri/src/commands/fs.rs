@@ -12,6 +12,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -26,6 +27,7 @@ use crate::core::sftp_native::transfer::Progress;
 use crate::core::ssh_transport::{reject_unknown_policy, trust_all_policy};
 use crate::core::transport_manager::{PasswordProvider, TransportManager};
 use crate::core::viewer::{self, ViewContent, DEFAULT_VIEW_LIMIT};
+use tauri::Emitter;
 
 /// Управляемое состояние приложения: менеджер remote-сессий.
 pub struct AppState {
@@ -57,6 +59,41 @@ impl AppState {
             searches: Mutex::new(std::collections::HashMap::new()),
             dir_sizes: Mutex::new(std::collections::HashMap::new()),
         })
+    }
+
+    /// Регистрирует токен отмены активной передачи.
+    pub(crate) async fn register_transfer(&self, id: &str, cancel: CancellationToken) {
+        self.transfers.lock().await.insert(id.to_owned(), cancel);
+    }
+
+    /// Удаляет регистрацию завершённой передачи.
+    pub(crate) async fn unregister_transfer(&self, id: &str) {
+        self.transfers.lock().await.remove(id);
+    }
+}
+
+/// Строит throttled-колбэк, публикующий прогресс передачи в frontend.
+///
+/// USB/SFTP отдают данные 32–64 КиБ чанками; без порога на большой файл
+/// приходят тысячи событий. Событие также всегда отдаётся на завершении.
+fn transfer_progress_callback<'a, R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    operation_id: &str,
+) -> impl FnMut(Progress) + 'a {
+    let app = app.clone();
+    let operation_id = operation_id.to_owned();
+    let mut last_emitted = 0u64;
+
+    move |progress: Progress| {
+        let complete = progress.total == Some(progress.transferred);
+        if progress.transferred.saturating_sub(last_emitted) < 64 * 1024 && !complete {
+            return;
+        }
+        last_emitted = progress.transferred;
+        let _ = app.emit(
+            "transfer://progress",
+            TransferProgressEvent::new(operation_id.clone(), progress),
+        );
     }
 }
 
@@ -550,242 +587,341 @@ pub enum EndpointSpec {
 #[tauri::command]
 pub async fn fs_copy_entry(
     state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
     from: EndpointSpec,
     to: EndpointSpec,
     move_entry: bool,
+    operation_id: Option<String>,
 ) -> Result<(), CommandError> {
+    let operation_id = operation_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let cancel = CancellationToken::new();
-    let noop = |_: Progress| {};
+    state.register_transfer(&operation_id, cancel.clone()).await;
+    let mut progress = transfer_progress_callback(&app, &operation_id);
 
-    match (&from, &to) {
-        (EndpointSpec::Local { path: src }, EndpointSpec::Local { path: dst }) => {
-            let (src, dst) = (PathBuf::from(src), PathBuf::from(dst));
-            if move_entry {
-                fileops::move_local_to_local(&src, &dst, &cancel, noop)
+    let result_future = async {
+        match (&from, &to) {
+            (EndpointSpec::Local { path: src }, EndpointSpec::Local { path: dst }) => {
+                let (src, dst) = (PathBuf::from(src), PathBuf::from(dst));
+                if move_entry {
+                    fileops::move_local_to_local(&src, &dst, &cancel, &mut progress)
+                        .await
+                        .map_err(CommandError::from_err)?;
+                } else {
+                    fileops::copy_local_to_local(&src, &dst, &cancel, &mut progress)
+                        .await
+                        .map_err(CommandError::from_err)?;
+                }
+            }
+            (
+                EndpointSpec::Mtp {
+                    device_id,
+                    storage_id,
+                    path: src,
+                },
+                EndpointSpec::Local { path: dst },
+            ) => {
+                let mut destination = tokio::fs::File::create(PathBuf::from(dst))
                     .await
                     .map_err(CommandError::from_err)?;
-            } else {
-                fileops::copy_local_to_local(&src, &dst, &cancel, noop)
+                let mut mtp_progress =
+                    |transferred, total| progress(Progress { transferred, total });
+                state
+                    .mtp
+                    .download_file_to(
+                        device_id,
+                        *storage_id,
+                        src,
+                        &mut destination,
+                        &cancel,
+                        &mut mtp_progress,
+                    )
+                    .await?;
+                if move_entry {
+                    state.mtp.delete(device_id, *storage_id, src).await?;
+                }
+            }
+            (
+                EndpointSpec::Local { path: src },
+                EndpointSpec::Mtp {
+                    device_id,
+                    storage_id,
+                    path: dst,
+                },
+            ) => {
+                let mut source = tokio::fs::File::open(PathBuf::from(src))
                     .await
                     .map_err(CommandError::from_err)?;
-            }
-        }
-        (
-            EndpointSpec::Mtp {
-                device_id,
-                storage_id,
-                path: src,
-            },
-            EndpointSpec::Local { path: dst },
-        ) => {
-            let contents = state.mtp.download_file(device_id, *storage_id, src).await?;
-            tokio::fs::write(PathBuf::from(dst), contents)
-                .await
-                .map_err(CommandError::from_err)?;
-            if move_entry {
-                state.mtp.delete(device_id, *storage_id, src).await?;
-            }
-        }
-        (
-            EndpointSpec::Local { path: src },
-            EndpointSpec::Mtp {
-                device_id,
-                storage_id,
-                path: dst,
-            },
-        ) => {
-            let contents = tokio::fs::read(PathBuf::from(src))
-                .await
-                .map_err(CommandError::from_err)?;
-            state
-                .mtp
-                .upload_file(device_id, *storage_id, dst, contents)
-                .await?;
-            if move_entry {
-                tokio::fs::remove_file(PathBuf::from(src))
+                let total_size = source
+                    .metadata()
                     .await
-                    .map_err(CommandError::from_err)?;
+                    .ok()
+                    .map(|meta| meta.len())
+                    .ok_or_else(|| {
+                        CommandError::other("не удалось определить размер файла для MTP")
+                    })?;
+                let mut mtp_progress =
+                    |transferred, total| progress(Progress { transferred, total });
+                state
+                    .mtp
+                    .upload_file_from(
+                        device_id,
+                        *storage_id,
+                        dst,
+                        total_size,
+                        &mut source,
+                        &cancel,
+                        &mut mtp_progress,
+                    )
+                    .await?;
+                if move_entry {
+                    tokio::fs::remove_file(PathBuf::from(src))
+                        .await
+                        .map_err(CommandError::from_err)?;
+                }
             }
-        }
-        (
-            EndpointSpec::Local { path: src },
-            EndpointSpec::Remote {
-                alias,
-                path: dst,
-                user,
-            },
-        ) => {
-            let session = state
-                .manager
-                .get(alias, user.as_deref())
-                .await
-                .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
-            fileops::copy_local_to_remote(
-                session.sftp(),
-                &PathBuf::from(src),
-                dst,
-                None,
-                &cancel,
-                noop,
-            )
-            .await
-            .map_err(CommandError::from_err)?;
-            if move_entry {
-                std::fs::remove_file(src).map_err(CommandError::from_err)?;
-            }
-        }
-        (
-            EndpointSpec::Remote {
-                alias,
-                path: src,
-                user,
-            },
-            EndpointSpec::Local { path: dst },
-        ) => {
-            let session = state
-                .manager
-                .get(alias, user.as_deref())
-                .await
-                .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
-            fileops::copy_remote_to_local(session.sftp(), src, &PathBuf::from(dst), &cancel, noop)
+            (
+                EndpointSpec::Local { path: src },
+                EndpointSpec::Remote {
+                    alias,
+                    path: dst,
+                    user,
+                },
+            ) => {
+                let session = state
+                    .manager
+                    .get(alias, user.as_deref())
+                    .await
+                    .ok_or_else(|| {
+                        CommandError::other(format!("нет активной сессии для {alias}"))
+                    })?;
+                fileops::copy_local_to_remote(
+                    session.sftp(),
+                    &PathBuf::from(src),
+                    dst,
+                    None,
+                    &cancel,
+                    &mut progress,
+                )
                 .await
                 .map_err(CommandError::from_err)?;
-            if move_entry {
-                session
+                if move_entry {
+                    std::fs::remove_file(src).map_err(CommandError::from_err)?;
+                }
+            }
+            (
+                EndpointSpec::Remote {
+                    alias,
+                    path: src,
+                    user,
+                },
+                EndpointSpec::Local { path: dst },
+            ) => {
+                let session = state
+                    .manager
+                    .get(alias, user.as_deref())
+                    .await
+                    .ok_or_else(|| {
+                        CommandError::other(format!("нет активной сессии для {alias}"))
+                    })?;
+                fileops::copy_remote_to_local(
+                    session.sftp(),
+                    src,
+                    &PathBuf::from(dst),
+                    &cancel,
+                    &mut progress,
+                )
+                .await
+                .map_err(CommandError::from_err)?;
+                if move_entry {
+                    session
+                        .sftp()
+                        .remove_file(src)
+                        .await
+                        .map_err(CommandError::from_err)?;
+                }
+            }
+            (
+                EndpointSpec::Remote {
+                    alias,
+                    path: src,
+                    user,
+                },
+                EndpointSpec::Mtp {
+                    device_id,
+                    storage_id,
+                    path: dst,
+                },
+            ) => {
+                let session = state
+                    .manager
+                    .get(alias, user.as_deref())
+                    .await
+                    .ok_or_else(|| {
+                        CommandError::other(format!("нет активной сессии для {alias}"))
+                    })?;
+                let mut source = session
                     .sftp()
-                    .remove_file(src)
+                    .open_for_read(src)
                     .await
                     .map_err(CommandError::from_err)?;
+                let total_size = source.metadata().await.ok().and_then(|meta| meta.size);
+                let mut mtp_progress =
+                    |transferred, total| progress(Progress { transferred, total });
+                match total_size {
+                    Some(total_size) => {
+                        state
+                            .mtp
+                            .upload_file_from(
+                                device_id,
+                                *storage_id,
+                                dst,
+                                total_size,
+                                &mut source,
+                                &cancel,
+                                &mut mtp_progress,
+                            )
+                            .await?;
+                    }
+                    None => {
+                        let mut bytes = Vec::new();
+                        source
+                            .read_to_end(&mut bytes)
+                            .await
+                            .map_err(CommandError::from_err)?;
+                        state
+                            .mtp
+                            .upload_file(device_id, *storage_id, dst, bytes)
+                            .await?;
+                    }
+                }
+                if move_entry {
+                    session
+                        .sftp()
+                        .remove_file(src)
+                        .await
+                        .map_err(CommandError::from_err)?;
+                }
             }
-        }
-        (
-            EndpointSpec::Remote {
-                alias,
-                path: src,
-                user,
-            },
-            EndpointSpec::Mtp {
-                device_id,
-                storage_id,
-                path: dst,
-            },
-        ) => {
-            let session = state
-                .manager
-                .get(alias, user.as_deref())
-                .await
-                .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
-            let bytes = fileops::read_remote_to_bytes(session.sftp(), src, &cancel, noop)
+            (
+                EndpointSpec::Mtp {
+                    device_id,
+                    storage_id,
+                    path: src,
+                },
+                EndpointSpec::Remote {
+                    alias,
+                    path: dst,
+                    user,
+                },
+            ) => {
+                let session = state
+                    .manager
+                    .get(alias, user.as_deref())
+                    .await
+                    .ok_or_else(|| {
+                        CommandError::other(format!("нет активной сессии для {alias}"))
+                    })?;
+                let mut destination = session
+                    .sftp()
+                    .create_for_write(dst, None)
+                    .await
+                    .map_err(CommandError::from_err)?;
+                let mut mtp_progress =
+                    |transferred, total| progress(Progress { transferred, total });
+                state
+                    .mtp
+                    .download_file_to(
+                        device_id,
+                        *storage_id,
+                        src,
+                        &mut destination,
+                        &cancel,
+                        &mut mtp_progress,
+                    )
+                    .await?;
+                destination
+                    .shutdown()
+                    .await
+                    .map_err(CommandError::from_err)?;
+                if move_entry {
+                    state.mtp.delete(device_id, *storage_id, src).await?;
+                }
+            }
+            (
+                EndpointSpec::Mtp {
+                    device_id: src_device,
+                    storage_id: src_storage,
+                    path: src,
+                },
+                EndpointSpec::Mtp {
+                    device_id: dst_device,
+                    storage_id: dst_storage,
+                    path: dst,
+                },
+            ) => {
+                let bytes = state
+                    .mtp
+                    .download_file(src_device, *src_storage, src)
+                    .await?;
+                state
+                    .mtp
+                    .upload_file(dst_device, *dst_storage, dst, bytes)
+                    .await?;
+                if move_entry {
+                    state.mtp.delete(src_device, *src_storage, src).await?;
+                }
+            }
+            (
+                EndpointSpec::Remote {
+                    alias: src_alias,
+                    path: src,
+                    user: src_user,
+                },
+                EndpointSpec::Remote {
+                    alias: dst_alias,
+                    path: dst,
+                    user: dst_user,
+                },
+            ) => {
+                let src_session = state
+                    .manager
+                    .get(src_alias, src_user.as_deref())
+                    .await
+                    .ok_or_else(|| {
+                        CommandError::other(format!("нет активной сессии для {src_alias}"))
+                    })?;
+                let dst_session = state
+                    .manager
+                    .get(dst_alias, dst_user.as_deref())
+                    .await
+                    .ok_or_else(|| {
+                        CommandError::other(format!("нет активной сессии для {dst_alias}"))
+                    })?;
+                fileops::copy_remote_to_remote(
+                    src_session.sftp(),
+                    src,
+                    dst_session.sftp(),
+                    dst,
+                    None,
+                    &cancel,
+                    &mut progress,
+                )
                 .await
                 .map_err(CommandError::from_err)?;
-            state
-                .mtp
-                .upload_file(device_id, *storage_id, dst, bytes)
-                .await?;
-            if move_entry {
-                session
-                    .sftp()
-                    .remove_file(src)
-                    .await
-                    .map_err(CommandError::from_err)?;
+                if move_entry {
+                    src_session
+                        .sftp()
+                        .remove_file(src)
+                        .await
+                        .map_err(CommandError::from_err)?;
+                }
             }
         }
-        (
-            EndpointSpec::Mtp {
-                device_id,
-                storage_id,
-                path: src,
-            },
-            EndpointSpec::Remote {
-                alias,
-                path: dst,
-                user,
-            },
-        ) => {
-            let bytes = state.mtp.download_file(device_id, *storage_id, src).await?;
-            let session = state
-                .manager
-                .get(alias, user.as_deref())
-                .await
-                .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
-            fileops::write_remote_from_bytes(session.sftp(), dst, &bytes, None, &cancel, noop)
-                .await
-                .map_err(CommandError::from_err)?;
-            if move_entry {
-                state.mtp.delete(device_id, *storage_id, src).await?;
-            }
-        }
-        (
-            EndpointSpec::Mtp {
-                device_id: src_device,
-                storage_id: src_storage,
-                path: src,
-            },
-            EndpointSpec::Mtp {
-                device_id: dst_device,
-                storage_id: dst_storage,
-                path: dst,
-            },
-        ) => {
-            let bytes = state
-                .mtp
-                .download_file(src_device, *src_storage, src)
-                .await?;
-            state
-                .mtp
-                .upload_file(dst_device, *dst_storage, dst, bytes)
-                .await?;
-            if move_entry {
-                state.mtp.delete(src_device, *src_storage, src).await?;
-            }
-        }
-        (
-            EndpointSpec::Remote {
-                alias: src_alias,
-                path: src,
-                user: src_user,
-            },
-            EndpointSpec::Remote {
-                alias: dst_alias,
-                path: dst,
-                user: dst_user,
-            },
-        ) => {
-            let src_session = state
-                .manager
-                .get(src_alias, src_user.as_deref())
-                .await
-                .ok_or_else(|| {
-                    CommandError::other(format!("нет активной сессии для {src_alias}"))
-                })?;
-            let dst_session = state
-                .manager
-                .get(dst_alias, dst_user.as_deref())
-                .await
-                .ok_or_else(|| {
-                    CommandError::other(format!("нет активной сессии для {dst_alias}"))
-                })?;
-            fileops::copy_remote_to_remote(
-                src_session.sftp(),
-                src,
-                dst_session.sftp(),
-                dst,
-                None,
-                &cancel,
-                noop,
-            )
-            .await
-            .map_err(CommandError::from_err)?;
-            if move_entry {
-                src_session
-                    .sftp()
-                    .remove_file(src)
-                    .await
-                    .map_err(CommandError::from_err)?;
-            }
-        }
-    }
-    Ok(())
+        Ok(())
+    };
+    let result = result_future.await;
+    state.unregister_transfer(&operation_id).await;
+    result
 }
 
 /// Событие прогресса передачи для frontend (эмитится через Tauri events).

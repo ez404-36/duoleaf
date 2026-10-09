@@ -127,6 +127,13 @@ export const ru = {
   "disk.status.unmounted": "Не подключён",
   "disk.contextMenu.mount": "Смонтировать",
   "disk.contextMenu.unmount": "Размонтировать",
+  "transfer.title": "Передача",
+  "transfer.copy": "Копирование",
+  "transfer.move": "Перемещение",
+  "transfer.fileCounter": "Файл {current} из {total}",
+  "transfer.progress": "{transferred} из {total}",
+  "transfer.transferred": "Передано: {transferred}",
+  "transfer.cancel": "Отменить",
 
   // Телефон по USB (MTP)
   "mtp.devices": "Устройства",
@@ -543,6 +550,13 @@ export const en: Record<MessageKey, string> = {
   "disk.status.unmounted": "Not mounted",
   "disk.contextMenu.mount": "Mount",
   "disk.contextMenu.unmount": "Unmount",
+  "transfer.title": "Transfer",
+  "transfer.copy": "Copy",
+  "transfer.move": "Move",
+  "transfer.fileCounter": "File {current} of {total}",
+  "transfer.progress": "{transferred} of {total}",
+  "transfer.transferred": "Transferred: {transferred}",
+  "transfer.cancel": "Cancel",
 
   "mtp.devices": "Devices",
   "mtp.extract": "Eject",

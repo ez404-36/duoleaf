@@ -137,7 +137,11 @@ export interface DualPanelDeps {
     toDir: string,
     entries: readonly FileEntry[],
     move: boolean,
+    /** Агрегированный прогресс пакета; опционален для DI-тестов. */
+    transfer?: CopyTransferHandlers,
   ) => Promise<void>;
+  /** Отменяет активную копию по backend id. */
+  readonly cancelTransfer?: (id: string) => Promise<void>;
   /** Применяет изменение атрибутов записи. */
   readonly setAttrs: (source: PanelSource, path: string, change: AttrChange) => Promise<void>;
   /** Читает цель симлинка. */
@@ -285,6 +289,36 @@ interface ViewerState {
   readonly source: PanelSource;
   readonly content: ViewContent | null;
   readonly error: string | null;
+}
+
+/** Колбэки агрегированного прогресса пакетной операции F5/F6/DnD. */
+export interface CopyTransferHandlers {
+  /** Вызывается один раз: сколько файлов войдёт в пакет и это копия/move. */
+  readonly onStartBatch: (fileCount: number, move: boolean) => void;
+  /** Начало очередного файла: index начинается с 1. */
+  readonly onFileStart: (
+    id: string,
+    name: string,
+    fileIndex: number,
+    fileCount: number,
+    move: boolean,
+  ) => void;
+  /** Агрегированный байтовый прогресс по уже завершённым + текущему файлу. */
+  readonly onProgress: (id: string, transferred: number, total: number | null) => void;
+  /** Завершение/прерывание всего пакета: UI должен скрыть индикатор. */
+  readonly onEnd: () => void;
+}
+
+/** Активная файловая передача для индикатора F5/F6/DnD. */
+interface ActiveTransfer {
+  /** Backend id текущего файла; null, пока операция не дошла до копирования файла. */
+  readonly id: string | null;
+  readonly name: string;
+  readonly move: boolean;
+  readonly fileIndex: number;
+  readonly fileCount: number;
+  readonly transferred: number;
+  readonly total: number | null;
 }
 
 /** Состояние открытого редактора F4 (только local text-файл). */
@@ -590,6 +624,7 @@ export function DualPanelManager({
     recordHistory,
   );
   const [activeId, setActiveId] = useState<PanelId>("left");
+  const [activeTransfer, setActiveTransfer] = useState<ActiveTransfer | null>(null);
   const [viewer, setViewer] = useState<ViewerState | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [propsState, setPropsState] = useState<PropsState | null>(null);
@@ -904,6 +939,56 @@ export function DualPanelManager({
     },
     [notifyProp, onError],
   );
+
+  // Передачи публикуют backend-событие `transfer://progress`; индикатор живёт
+  // в менеджере, потому что один вызов F5/F6/DnD копирует несколько файлов.
+  const transferHandlers = useMemo(
+    (): CopyTransferHandlers => ({
+      onStartBatch: (fileCount, move) => {
+        setActiveTransfer({
+          id: null,
+          name: "",
+          move,
+          fileIndex: 1,
+          fileCount,
+          transferred: 0,
+          total: null,
+        });
+      },
+      onFileStart: (id, name, fileIndex, fileCount, move) => {
+        setActiveTransfer({
+          id,
+          name,
+          move,
+          fileIndex,
+          fileCount,
+          transferred: 0,
+          total: null,
+        });
+      },
+      onProgress: (id, transferred, total) => {
+        setActiveTransfer((current) =>
+          current?.id === id ? { ...current, transferred, total } : current,
+        );
+      },
+      onEnd: () => {
+        setActiveTransfer(null);
+      },
+    }),
+    [],
+  );
+
+  const cancelActiveTransfer = useCallback(async () => {
+    const id = activeTransfer?.id;
+    if (id === null || id === undefined) {
+      return;
+    }
+    try {
+      await deps.cancelTransfer?.(id);
+    } catch (e) {
+      reportError(e);
+    }
+  }, [activeTransfer, deps, reportError]);
 
   // Закладки — для пунктов контекстного меню записи «Добавить/Удалить из
   // закладок» (ПКМ по директории). Загружаются лениво при первом монтировании
@@ -1537,7 +1622,15 @@ export function DualPanelManager({
         return;
       }
       try {
-        await deps.copyEntries(from.source, to.source, from.path, to.path, entries, move);
+        await deps.copyEntries(
+          from.source,
+          to.source,
+          from.path,
+          to.path,
+          entries,
+          move,
+          transferHandlers,
+        );
         await to.reload();
         if (move) {
           await from.reload();
@@ -1546,7 +1639,7 @@ export function DualPanelManager({
         reportError(e);
       }
     },
-    [deps, panelOf, otherOf, targetsOfPanel, reportError],
+    [deps, panelOf, otherOf, targetsOfPanel, reportError, transferHandlers],
   );
 
   // Копирование/вырезание цели панели `id` во внутренний буфер обмена
@@ -1586,7 +1679,15 @@ export function DualPanelManager({
         return;
       }
       try {
-        await deps.copyEntries(clip.source, to.source, clip.dir, to.path, clip.entries, move);
+        await deps.copyEntries(
+          clip.source,
+          to.source,
+          clip.dir,
+          to.path,
+          clip.entries,
+          move,
+          transferHandlers,
+        );
         // Перечитываем обе стороны, если их текущий вид совпадает с приёмником
         // (появились новые записи) или с источником cut (записи исчезли).
         for (const panel of [left, right]) {
@@ -1604,7 +1705,7 @@ export function DualPanelManager({
         reportError(e);
       }
     },
-    [clipboard, deps, panelOf, left, right, reportError],
+    [clipboard, deps, panelOf, left, right, reportError, transferHandlers],
   );
 
   const mkdirIn = useCallback(
@@ -2450,18 +2551,72 @@ export function DualPanelManager({
       }));
       void (async () => {
         try {
-          await deps.copyEntries(payload.source, to.source, payload.dir, targetDir, entries, false);
+          await deps.copyEntries(
+          payload.source,
+          to.source,
+          payload.dir,
+          targetDir,
+          entries,
+          false,
+          transferHandlers,
+        );
           await to.reload();
         } catch (e) {
           reportError(e);
         }
       })();
     },
-    [deps, panelOf, reportError],
+    [deps, panelOf, reportError, transferHandlers],
   );
 
   return (
     <div className={styles.manager} data-testid="dual-panel">
+      {activeTransfer !== null && (
+        <div className={styles.transferOverlay} role="status" data-testid="transfer-overlay">
+          <div className={styles.transferCard}>
+            <p className={styles.transferTitle} data-testid="transfer-title">
+              {t(activeTransfer.move ? "transfer.move" : "transfer.copy")}
+            </p>
+            <p className={styles.transferCounter} data-testid="transfer-counter">
+              {t("transfer.fileCounter", {
+                current: activeTransfer.fileIndex,
+                total: activeTransfer.fileCount,
+              })}
+            </p>
+            <p className={styles.transferName} data-testid="transfer-name">
+              {activeTransfer.name}
+            </p>
+            <div className={styles.transferTrack} aria-hidden="true">
+              <div
+                className={styles.transferBar}
+                style={{
+                  width: activeTransfer.total === null ? "25%" : `${Math.min(100, Math.max(0, activeTransfer.transferred / activeTransfer.total * 100))}%`,
+                }}
+                data-testid="transfer-progress-bar"
+              />
+            </div>
+            <p className={styles.transferText} data-testid="transfer-progress-text">
+              {activeTransfer.total === null
+                ? t("transfer.transferred", {
+                    transferred: formatSize(activeTransfer.transferred, false),
+                  })
+                : t("transfer.progress", {
+                    transferred: formatSize(activeTransfer.transferred, false),
+                    total: formatSize(activeTransfer.total, false),
+                  })}
+            </p>
+            <button
+              type="button"
+              className={styles.transferCancel}
+              data-testid="transfer-cancel"
+              disabled={activeTransfer.id === null}
+              onClick={() => void cancelActiveTransfer()}
+            >
+              {t("transfer.cancel")}
+            </button>
+          </div>
+        </div>
+      )}
       <div className={styles.viewModeBar}>
         <HotlistButton onClick={() => setHotlistOpen(true)} />
         <ViewModeToolbar />

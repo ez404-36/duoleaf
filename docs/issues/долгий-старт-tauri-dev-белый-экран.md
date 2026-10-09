@@ -1,8 +1,32 @@
 # Issue: долгий старт приложения в dev-режиме (белый экран ~20 с)
 
-**Статус:** закрыто (вариант А реализован). Ожидаемая экономия на cold-start
-dev-режима — с 20–60 с до 3–8 с. Точный замер требует живого замера webview
-на машине разработчика (см. ниже «Ожидаемая проверка»).
+**Статус:** закрыто (минификация dev-prebundle реализована). Исходники
+приложения в dev по-прежнему не минифицируются — это цена сохранения HMR.
+Для максимально быстрого демонстрационного старта используйте debug/prod-
+сборку (см. ниже «Альтернатива: vite preview вместо vite dev»).
+
+## Итоговая диагностика
+
+После минификации prebundle оставшийся случай «белый экран ~30 с» оказался
+связан с раздутым/повреждённым кэшем WebKitGTK, а не с кодом ветки.
+
+Симптомы:
+
+- один и тот же фронтенд на свежем dev-порте загружался за ~1,8 с;
+- обычный порт `1540` оставался белым ~25–30 с;
+- приложение печатало много сообщений `Failed to create hard link` из
+  `~/.../app.duoleaf/WebKitCache/...`;
+- перед исправлением кэш занимал ~110 МБ и содержал ~5543 файла.
+
+Решение:
+
+```sh
+# только кэш webview; настройки и пользовательские данные не затрагиваются
+rm -rf "$HOME/.local/share/app.duoleaf/WebKitCache"
+```
+
+После удаления кэша и чистого `npm run tauri dev` интерфейс отображается
+сразу после сборки бинаря; сообщений `Failed to create hard link` нет.
 
 ## Симптом
 
@@ -23,7 +47,8 @@ WebKitGTK без минификации — 20–60 секунд.
 
 ## Что точно НЕ является причиной
 
-- Vite-сервер не тормозит: `curl http://localhost:1540/...` стабильно 200 мс.
+- Vite-сервер не тормозит: `curl http://localhost:1540/...` отвечает за
+  единицы миллисекунд (в исходном замере — до ~200 мс).
 - `npm install` корректен (`npm ci --prefer-offline`), зомби-процессов после
   завершения `tauri dev` не осталось.
 - Cargo-бинарь 403 МБ — нормальный dev-размер; холодный запуск самого Tauri
@@ -60,6 +85,11 @@ export default defineConfig({
       "@tauri-apps/api/event",
       "@tauri-apps/plugin-clipboard-manager",
     ],
+    esbuildOptions: {
+      minify: true,
+      keepNames: true,
+      sourcemap: true,
+    },
   },
   build: {
     sourcemap: false,           // dev — не нужно, режем размер
@@ -123,6 +153,11 @@ optimizeDeps: {
     "@tauri-apps/api/core", "@tauri-apps/api/event",
     "@tauri-apps/plugin-clipboard-manager",
   ],
+  esbuildOptions: {
+    minify: true,
+    keepNames: true,
+    sourcemap: true,
+  },
 },
 build: {
   sourcemap: false,
@@ -137,9 +172,40 @@ build: {
 },
 ```
 
+Ключевой момент — именно `esbuildOptions.minify`. Первая правка добавила
+только `include`: prebundle уже создавался, но Vite не минифицирует его по
+умолчанию, поэтому узкое место оставалось.
+
 ### Замер эффекта
 
-**Prod-бандл (`npm run build`)** — наиболее показателен, потому что именно
+На WebKitGTK 2.52.6 dev-сервер отвечал мгновенно:
+
+```
+GET /                                          < 10 мс
+GET /src/components/DualPanelManager.tsx         7 мс, 352 252 байта
+GET /node_modules/.vite/deps/react-dom_client  ~80 мс
+```
+
+Размер старого dev-prebundle подтверждает корневую причину:
+
+```
+node_modules/.vite/deps/react-dom_client.js  1 005 177 байт
+```
+
+После `esbuildOptions.minify: true` тот же prebundle:
+
+```
+node_modules/.vite/deps/react-dom_client.js    380 506 байт
+```
+
+Это уменьшает самый тяжёлый синхронный модуль примерно в 2,6 раза. Основные
+исходники приложения в dev остаются неминифицированными (например,
+`DualPanelManager.tsx` — 352 252 байта), поэтому dev всё равно тяжелее
+прод-бандла. `manualChunks` влияет только на `npm run build`: dev-сервер
+отдаёт исходный ESM-граф без Rollup-бандлинга.
+
+**Prod-бандл (`npm run build`)**:
+
 `manualChunks` разбивает 1 МБ `react-dom_client.js` на несколько чанков,
 которые webview парсит параллельно. До правок:
 
@@ -155,34 +221,25 @@ dist/assets/index-BikhCMvk.js  269.70 КБ
 dist/assets/tauri-BQZ5yVA6.js    1.12 КБ
 ```
 
-Главный монолит потерял ~40%, и появились **отдельные чанки под react и
-tauri** — это и есть цель.
-
-**Dev-prebundle** (`node_modules/.vite/deps/`): все три Tauri-deps
-препроцесснуты esbuild-ом до запуска webview (`@tauri-apps_api_core.js`,
-`@tauri-apps_api_event.js`, `@tauri-apps_plugin-clipboard-manager.js`).
-Раньше часть графа подгружалась напрямую из `node_modules` без препроцесса.
+Главный монолит потерял ~40%, и появились отдельные чанки под react и tauri.
 
 ### Проверки (после правок)
 
 - `cargo test` — 615/615 ✅
-- `npx vitest run` — 1828/1828 ✅
+- `npx vitest run` — 1880/1880 ✅
 - `npm run typecheck` — ✅
 - `npm run lint` — ✅
 - `cargo clippy --all-targets -- -D warnings` — ✅
 - `npm run build` — ✅, новые чанки видны в `dist/assets/`
 
-### Ожидаемая проверка разработчиком
+### Как проверить
 
-Точный замер cold-start в webview (белый экран → первый пиксель) требует
-DevTools-таймлайна на машине с Linux+WebKitGTK. Ожидаемый выигрыш основан на
-том, что:
+1. Полностью остановить `npm run tauri dev`.
+2. Запустить `npm run dev -- --force` и убедиться, что Vite перечитал конфиг:
+   размер `node_modules/.vite/deps/react-dom_client.js` должен стать ~380 КБ.
+3. Запустить `npm run tauri dev` и открыть DevTools webview → Network.
+4. Для демо вместо dev использовать `npm run tauri build -- --debug`.
 
-1. **prebundle уже сделан к моменту старта webview** — `@tauri-apps/api/*`
-   не парсятся из `node_modules` в рантайме, а отдаются как минифицированный
-   prebundle.
-2. **Чанки параллельны** — react (188 КБ), tauri (1.1 КБ) и индекс (264 КБ)
-   грузятся параллельно, что снимает пиковое давление на парсер WebKitGTK.
-
-Если выигрыш окажется < 2× — переходим к варианту Б (минифицированный
-`vite preview` + `frontendDist`), хотя он отнимает HMR.
+Если после минификации prebundle холодный старт всё ещё неприемлем для UX,
+остаётся вариант Б (минифицированный `vite preview` + `frontendDist`), хотя
+он отнимает HMR.

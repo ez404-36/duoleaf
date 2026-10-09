@@ -28,18 +28,13 @@ export default defineConfig({
     },
   },
   // ── Быстрый старт webview в dev-режиме (см. docs/issues/долгий-старт-…) ──
-  // Корневая причина «белого экрана 20–60 с» — холодный парсинг ~1 МБ
+  // Корневая причина «белого экрана 20–60 с» — холодный парсинг ~1.2 МБ
   // не-минифицированного ESM в WebKitGTK на Linux. Vite-сервер тут ни при
   // чём (`curl http://localhost:1540/...` → 200 мс); узкое место — сам
-  // парсинг. Два рычага помогают:
-  //   (1) `optimizeDeps.include` — esbuild-препроцесс для тяжёлых deps
-  //       выполняется ДО первого запроса webview; без него части графа
-  //       грузятся из node_modules напрямую, и их парсинг ложится на
-  //       WebKitGTK в рантайме.
-  //   (2) `build.rollupOptions.output.manualChunks` — разбивает единый
-  //       1 МБ `react-dom_client` на 2–3 чанка: webview парсит их
-  //       параллельно и общий холодный парсинг заметно короче. Применяется
-  //       и к dev-серверу (Vite использует rollup для оптимизации deps).
+  // парсинг. Поэтому главный рычаг — минификация dev-prebundle: без неё
+  // `react-dom/client` отдаётся как ~1 МБ development-кода, с ней — примерно
+  // в 6–8 раз меньше. `include` дополнительно гарантирует, что тяжёлые
+  // зависимости обработаны до первого запроса webview.
   optimizeDeps: {
     include: [
       "react",
@@ -49,6 +44,11 @@ export default defineConfig({
       "@tauri-apps/api/event",
       "@tauri-apps/plugin-clipboard-manager",
     ],
+    esbuildOptions: {
+      minify: true,
+      keepNames: true,
+      sourcemap: true,
+    },
   },
   build: {
     // Sourcemap off в dev не нужен: исходники читаются напрямую по

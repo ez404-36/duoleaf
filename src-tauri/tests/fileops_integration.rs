@@ -122,11 +122,7 @@ async fn remote_to_mtp_and_back_transfers_bytes() {
         duoleaf_lib::core::mtp::MtpPool::new(),
     ));
     let devices = service.list_devices().await.expect("MTP devices");
-    let device = devices
-        .iter()
-        .find(|d| d.id == "missing")
-        .or_else(|| devices.first())
-        .expect("virtual MTP device");
+    let device = devices.first().expect("virtual MTP device");
     let device_id = device.id.clone();
     let storage_id = device.storages[0].id;
 
@@ -142,16 +138,45 @@ async fn remote_to_mtp_and_back_transfers_bytes() {
     assert_eq!(bytes, payload);
 
     let mtp_path = "/transfer.bin";
-    service
-        .upload_file(&device_id, storage_id, mtp_path, bytes)
-        .await
-        .expect("bytes→MTP");
+    let mut progress: Vec<(u64, Option<u64>)> = Vec::new();
+    {
+        let mut reader = bytes.as_slice();
+        let mut collect = |transferred: u64, total: Option<u64>| {
+            progress.push((transferred, total));
+        };
+        service
+            .upload_file_from(
+                &device_id,
+                storage_id,
+                mtp_path,
+                bytes.len() as u64,
+                &mut reader,
+                &cancel,
+                &mut collect,
+            )
+            .await
+            .expect("stream→MTP");
+    }
+    assert!(progress.contains(&(bytes.len() as u64, Some(bytes.len() as u64))));
 
-    let transferred = service
-        .download_file(&device_id, storage_id, mtp_path)
+    let mut transferred = Vec::new();
+    let mut transferred_progress = Vec::new();
+    let mut collect = |chunk_transferred: u64, total: Option<u64>| {
+        transferred_progress.push((chunk_transferred, total));
+    };
+    service
+        .download_file_to(
+            &device_id,
+            storage_id,
+            mtp_path,
+            &mut transferred,
+            &cancel,
+            &mut collect,
+        )
         .await
-        .expect("MTP→bytes");
+        .expect("MTP→stream");
     assert_eq!(transferred, payload);
+    assert!(transferred_progress.contains(&(payload.len() as u64, Some(payload.len() as u64))));
 
     let remote_dst = format!("{base}/mtp_dst.bin");
     fileops::write_remote_from_bytes(

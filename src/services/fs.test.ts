@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import { FsError } from "@/types/fsError";
@@ -9,6 +12,9 @@ import {
   copyEntry,
   countEntries,
   createFile,
+  isTransferProgress,
+  listenTransferProgress,
+  newTransferOperationId,
   writeTextFile,
   deletePath,
   diskUsage,
@@ -49,6 +55,7 @@ const entry: FileEntry = {
 
 beforeEach(() => {
   invokeMock.mockReset();
+  vi.mocked(listen).mockReset();
 });
 
 describe("listDir", () => {
@@ -701,5 +708,56 @@ describe("MTP source dispatching", () => {
       path: "/f",
     });
     expect(invokeMock).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("transfer progress", () => {
+  it("copyEntry отправляет operationId", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await copyEntry({ kind: "local", path: "/a" }, { kind: "local", path: "/b" }, true, "copy-1");
+    expect(invokeMock).toHaveBeenCalledWith("fs_copy_entry", {
+      from: { kind: "local", path: "/a" },
+      to: { kind: "local", path: "/b" },
+      moveEntry: true,
+      operationId: "copy-1",
+    });
+    expect(newTransferOperationId()).toMatch(/^transfer-/);
+  });
+
+  it("copyEntry без id сохраняет совместимость и не отправляет поле", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await copyEntry({ kind: "local", path: "/a" }, { kind: "local", path: "/b" }, false);
+    expect(invokeMock).toHaveBeenCalledWith("fs_copy_entry", {
+      from: { kind: "local", path: "/a" },
+      to: { kind: "local", path: "/b" },
+      moveEntry: false,
+    });
+  });
+
+  it("isTransferProgress валидирует границу", () => {
+    expect(isTransferProgress({ id: "x", transferred: 2, total: 4 })).toBe(true);
+    expect(isTransferProgress({ id: "x", transferred: 2, total: null })).toBe(true);
+    expect(isTransferProgress({ id: "x", transferred: 2 })).toBe(false);
+    expect(isTransferProgress({ id: "x", transferred: "2", total: 4 })).toBe(false);
+  });
+
+  it("listenTransferProgress фильтрует и валидирует события", async () => {
+    const unlisten = vi.fn();
+    vi.mocked(listen).mockResolvedValueOnce(unlisten);
+    const onProgress = vi.fn();
+    const unsubscribe = await listenTransferProgress(onProgress);
+
+    expect(listen).toHaveBeenCalledWith("transfer://progress", expect.any(Function));
+    const call = vi.mocked(listen).mock.calls[0];
+    expect(call).toBeDefined();
+    const handler = call![1] as (event: { payload: unknown }) => void;
+    handler({ payload: { id: "x", transferred: 1, total: 2 } });
+    handler({ payload: { id: "x", transferred: 1 } });
+
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenCalledWith({ id: "x", transferred: 1, total: 2 });
+    unsubscribe();
+    expect(unlisten).toHaveBeenCalledTimes(1);
   });
 });

@@ -9,6 +9,7 @@ import type { FileEntry } from "@/types/sftp";
 import { isFileEntry } from "@/types/sftp";
 import type { ViewContent } from "@/types/fsView";
 import { isViewContent } from "@/types/fsView";
+import { listen } from "@tauri-apps/api/event";
 import type { AttrChange } from "@/types/attrs";
 import type { PanelSource } from "@/types/panel";
 import { assertNotDevice } from "@/types/panel";
@@ -579,11 +580,67 @@ function mtpArgs(
   };
 }
 
-/** Копирует/перемещает один файл между конечными точками (4 направления). */
+/** Прогресс активной копии (зеркало `TransferProgressEvent`). */
+export interface TransferProgress {
+  readonly id: string;
+  readonly transferred: number;
+  readonly total: number | null;
+}
+
+/** Type guard: провалидированный прогресс из Tauri event. */
+export function isTransferProgress(value: unknown): value is TransferProgress {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.id === "string" &&
+    typeof v.transferred === "number" &&
+    (typeof v.total === "number" || v.total === null)
+  );
+}
+
+let transferCounter = 0;
+
+/** Генерирует id новой копии (сессия-локальный, не безопасен как секрет). */
+export function newTransferOperationId(): string {
+  transferCounter += 1;
+  return `transfer-${Date.now().toString()}-${transferCounter.toString()}`;
+}
+
+/** Подписывается на прогресс копий. Возвращает unsubscribe. */
+export async function listenTransferProgress(
+  onProgress: (progress: TransferProgress) => void,
+): Promise<() => void> {
+  const unlisten = await listen("transfer://progress", (event) => {
+    const payload = event.payload;
+    if (isTransferProgress(payload)) {
+      onProgress(payload);
+    }
+  });
+  return unlisten;
+}
+
+/**
+ * Копирует/перемещает один файл между конечными точками (все направления).
+ * `operationId` позволяет вызвать `fs_cancel_transfer`; если не задан, backend
+ * создаёт собственный id (совместимость со старыми потребителями/тестами).
+ */
 export async function copyEntry(
   from: EndpointSpec,
   to: EndpointSpec,
   move: boolean,
+  operationId?: string,
 ): Promise<void> {
-  await invokeCommand("fs_copy_entry", { from, to, moveEntry: move });
+  await invokeCommand("fs_copy_entry", {
+    from,
+    to,
+    moveEntry: move,
+    ...(operationId === undefined ? {} : { operationId }),
+  });
+}
+
+/** Отменяет активную копию по id операции. */
+export async function cancelTransfer(operationId: string): Promise<void> {
+  await invokeCommand("fs_cancel_transfer", { id: operationId });
 }
