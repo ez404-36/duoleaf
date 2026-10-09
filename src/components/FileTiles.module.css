@@ -32,6 +32,16 @@
   user-select: none;
   text-align: center;
   font-size: var(--font-size-sm);
+  transition: background-color var(--transition-fast);
+}
+
+/* Единый hover с файловым списком; выделение и cut-состояние остаются читаемыми. */
+.tile:hover:not(.selectedTile) {
+  background: var(--color-bg-hover);
+}
+
+.selectedTile:hover {
+  background: var(--color-bg-selected-hover);
 }
 
 .cursorTile {

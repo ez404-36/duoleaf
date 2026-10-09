@@ -5,7 +5,8 @@ import type { MultiRenameCaseMode, MultiRenameRule, RenamePair } from "@/lib/mul
 import { DEFAULT_MULTI_RENAME_RULE, buildRenamePlan, planSafeExecutionOrder } from "@/lib/multiRename";
 import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
-import { Select } from "./Select";
+import { Button } from "@/ui/Button";
+import { Select } from "@/ui/Select";
 import styles from "./MultiRenameDialog.module.css";
 
 export type { RenamePair };
@@ -257,24 +258,21 @@ export function MultiRenameDialog({
         </div>
 
         <div className={styles.actions}>
-          <button
-            type="button"
-            className={styles.button}
+          <Button
             disabled={busy}
             onClick={onClose}
-            data-testid="mrt-close"
+            testId="mrt-close"
           >
             {t("action.cancel")}
-          </button>
-          <button
-            type="button"
-            className={styles.primary}
+          </Button>
+          <Button
+            variant="primary"
             disabled={!canRun}
             onClick={() => void run()}
-            data-testid="mrt-run"
+            testId="mrt-run"
           >
             {t("multiRename.run")}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

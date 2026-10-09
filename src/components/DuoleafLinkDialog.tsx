@@ -19,6 +19,7 @@ import { fsErrorText } from "@/lib/fsErrorText";
 import { formatSize } from "@/lib/fileSort";
 import { useSettings } from "@/settings/useSettings";
 import { useToast } from "@/toast/useToast";
+import { Button } from "@/ui/Button";
 import styles from "./DuoleafLinkDialog.module.css";
 
 /** Строка списка трансферов (агрегирует события по id). */
@@ -479,14 +480,12 @@ export function DuoleafLinkDialog({
             )}
             <div className={styles.urlRow}>
               <code className={styles.url}>{endpoint.url}</code>
-              <button
-                type="button"
-                className={styles.button}
+              <Button
                 onClick={() => void copyUrl()}
-                data-testid="duoleaf-link-copy"
+                testId="duoleaf-link-copy"
               >
                 {t("duoleafLink.copyUrl")}
-              </button>
+              </Button>
             </div>
             {copied && <p className={styles.copiedHint}>{t("duoleafLink.copied")}</p>}
           </div>
@@ -616,45 +615,39 @@ export function DuoleafLinkDialog({
         <div className={styles.actions}>
           {running ? (
             <>
-              <button
-                type="button"
-                className={styles.primary}
+              <Button
+                variant="primary"
                 disabled={busy || targetDraft === appliedTarget}
                 onClick={() => void applyTarget()}
-                data-testid="duoleaf-link-apply"
+                testId="duoleaf-link-apply"
               >
                 {t("duoleafLink.applyTarget")}
-              </button>
-              <button
-                type="button"
-                className={styles.button}
+              </Button>
+              <Button
                 disabled={busy}
                 onClick={() => void stop()}
-                data-testid="duoleaf-link-stop"
+                testId="duoleaf-link-stop"
               >
                 {t("duoleafLink.stop")}
-              </button>
+              </Button>
             </>
           ) : (
-            <button
-              type="button"
-              className={styles.primary}
+            <Button
+              variant="primary"
               disabled={busy || parsedPort.error !== null}
               onClick={() => void start()}
-              data-testid="duoleaf-link-start"
+              testId="duoleaf-link-start"
             >
               {t("duoleafLink.start")}
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            className={styles.button}
+          <Button
             disabled={busy}
             onClick={onClose}
-            data-testid="duoleaf-link-close"
+            testId="duoleaf-link-close"
           >
             {t("action.cancel")}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

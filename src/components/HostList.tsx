@@ -7,6 +7,7 @@ import type { FsError } from "@/types/fsError";
 import { toFsError } from "@/types/fsError";
 import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
+import { Button } from "@/ui/Button";
 import styles from "./HostList.module.css";
 
 /** Состояние reachability-проверки для одного хоста. */
@@ -167,8 +168,8 @@ interface CustomButtonProps {
 
 function CustomButton({ label, onClick }: CustomButtonProps): JSX.Element {
   return (
-    <button type="button" onClick={onClick}>
+    <Button size="sm" onClick={onClick}>
       {label}
-    </button>
+    </Button>
   );
 }

@@ -23,6 +23,7 @@ import {
   visibleColumns,
 } from "@/lib/columns";
 import { formatMtime, formatPermissions, formatSize } from "@/lib/fileSort";
+import { Button } from "@/ui/Button";
 import { describeSource } from "@/types/panel";
 import type { RowHandlers } from "@/lib/panelRowHandlers";
 import { useSettings } from "@/settings/useSettings";
@@ -612,14 +613,14 @@ export function FilePanel({
         <div className={styles.error} role="alert">
           <span>{fsErrorText(panel.error, t)}</span>
           {onReconnect !== undefined && panel.source.kind === "remote" && (
-            <button
-              type="button"
-              className={styles.reconnectButton}
-              data-testid="panel-reconnect"
+            <Button
+              variant="primary"
+              size="sm"
+              testId="panel-reconnect"
               onClick={onReconnect}
             >
               {t("panel.reconnect")}
-            </button>
+            </Button>
           )}
         </div>
       )}

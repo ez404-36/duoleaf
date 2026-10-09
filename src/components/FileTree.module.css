@@ -22,6 +22,16 @@
   -webkit-user-select: none;
   user-select: none;
   font-size: var(--font-size-sm);
+  transition: background-color var(--transition-fast);
+}
+
+/* Дерево использует тот же hover, что и список/плитки, без смены визуального языка. */
+.row:hover:not(.selectedRow) {
+  background: var(--color-bg-hover);
+}
+
+.selectedRow:hover {
+  background: var(--color-bg-selected-hover);
 }
 
 .cursorRow {

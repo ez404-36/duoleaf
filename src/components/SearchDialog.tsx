@@ -8,6 +8,7 @@ import type { FsError } from "@/types/fsError";
 import { toFsError } from "@/types/fsError";
 import { fsErrorPayloadText, fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
+import { Button } from "@/ui/Button";
 import { ContextMenu } from "./ContextMenu";
 import styles from "./SearchDialog.module.css";
 
@@ -196,31 +197,27 @@ export function SearchDialog({
             />
           </label>
           <div className={styles.actions}>
-            <button
+            <Button
               type="submit"
-              className={styles.primary}
+              variant="primary"
               disabled={status === "running"}
-              data-testid="search-run"
+              testId="search-run"
             >
               {t("search.run")}
-            </button>
-            <button
-              type="button"
-              className={styles.button}
+            </Button>
+            <Button
               disabled={status !== "running"}
               onClick={() => void cancel()}
-              data-testid="search-cancel"
+              testId="search-cancel"
             >
               {t("search.cancel")}
-            </button>
-            <button
-              type="button"
-              className={styles.button}
+            </Button>
+            <Button
               onClick={onClose}
-              data-testid="search-close"
+              testId="search-close"
             >
               {t("action.close")}
-            </button>
+            </Button>
           </div>
         </form>
 

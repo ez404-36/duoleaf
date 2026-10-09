@@ -67,6 +67,7 @@ import { StatusBar } from "./StatusBar";
 import { HotlistDialog } from "./HotlistDialog";
 import type { HotlistTab } from "./HotlistDialog";
 import { HotlistButton } from "./HotlistButton";
+import { Button } from "@/ui/Button";
 import { computePanelStats } from "@/lib/panelStats";
 import type { PanelActions } from "./PanelActionsBar";
 import type { ContextMenuItem } from "./ContextMenu";
@@ -2605,15 +2606,15 @@ export function DualPanelManager({
                     total: formatSize(activeTransfer.total, false),
                   })}
             </p>
-            <button
-              type="button"
-              className={styles.transferCancel}
-              data-testid="transfer-cancel"
+            <Button
+              size="sm"
+              fullWidth
+              testId="transfer-cancel"
               disabled={activeTransfer.id === null}
               onClick={() => void cancelActiveTransfer()}
             >
               {t("transfer.cancel")}
-            </button>
+            </Button>
           </div>
         </div>
       )}

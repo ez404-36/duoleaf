@@ -3,7 +3,8 @@ import type { ViewMode } from "@/lib/viewMode";
 import { VIEW_MODES } from "@/lib/viewMode";
 import { useSettings } from "@/settings/useSettings";
 import type { MessageKey } from "@/i18n";
-import { Tooltip } from "./Tooltip";
+import { Tooltip } from "@/ui/Tooltip";
+import { IconButton } from "@/ui/IconButton";
 import styles from "./ViewModeToolbar.module.css";
 
 const LABEL_KEY: Record<ViewMode, MessageKey> = {
@@ -41,16 +42,16 @@ export function ViewModeToolbar(): JSX.Element {
         const active = viewMode === mode;
         return (
           <Tooltip key={mode} label={t(LABEL_KEY[mode])}>
-            <button
-              type="button"
-              className={active ? `${styles.button} ${styles.active}` : styles.button}
-              aria-label={t(LABEL_KEY[mode])}
-              aria-pressed={active}
-              data-testid={`view-mode-toolbar-${mode}`}
+            <IconButton
+              label={t(LABEL_KEY[mode])}
+              active={active}
+              size="sm"
+              className={styles.button}
+              testId={`view-mode-toolbar-${mode}`}
               onClick={() => setViewMode(mode)}
             >
               <span aria-hidden="true">{GLYPH[mode]}</span>
-            </button>
+            </IconButton>
           </Tooltip>
         );
       })}

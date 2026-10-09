@@ -1,12 +1,8 @@
 import type { JSX } from "react";
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { useSettings } from "@/settings/useSettings";
-import styles from "./ConfirmDialog.module.css";
-
-/** Объединяет CSS-классы, отбрасывая пустые/undefined. */
-function cx(...classes: Array<string | undefined | false>): string {
-  return classes.filter((c): c is string => Boolean(c)).join(" ");
-}
+import { Button } from "@/ui/Button";
+import { Dialog } from "@/ui/Dialog";
 
 export interface ConfirmDialogProps {
   /** Текст вопроса (уже локализованный). */
@@ -51,61 +47,35 @@ export function ConfirmDialog({
   const { t } = useSettings();
   const confirmRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    confirmRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") {
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
-
   return (
-    <div className={styles.overlay} role="presentation" onClick={onCancel}>
-      <div
-        className={styles.dialog}
-        role="alertdialog"
-        aria-modal="true"
-        aria-label={message}
-        data-testid="confirm-dialog"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <p className={styles.message}>{message}</p>
-        <div className={styles.actions}>
-          <button
-            type="button"
-            className={styles.button}
-            data-testid="confirm-cancel"
-            onClick={onCancel}
-          >
+    <Dialog
+      role="alertdialog"
+      ariaLabel={message}
+      onClose={onCancel}
+      testId="confirm-dialog"
+      initialFocusRef={confirmRef}
+      footer={
+        <>
+          <Button testId="confirm-cancel" onClick={onCancel}>
             {cancelLabel ?? t("dialog.cancel")}
-          </button>
+          </Button>
           {secondaryLabel !== undefined && onSecondary !== undefined && (
-            <button
-              type="button"
-              className={styles.button}
-              data-testid="confirm-secondary"
-              onClick={onSecondary}
-            >
+            <Button testId="confirm-secondary" onClick={onSecondary}>
               {secondaryLabel}
-            </button>
+            </Button>
           )}
-          <button
-            ref={confirmRef}
-            type="button"
-            className={cx(styles.primary, danger && styles.danger)}
-            data-testid="confirm-ok"
+          <Button
+            buttonRef={confirmRef}
+            variant={danger ? "danger" : "primary"}
+            testId="confirm-ok"
             onClick={onConfirm}
           >
             {confirmLabel ?? t("dialog.ok")}
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </>
+      }
+    >
+      <p>{message}</p>
+    </Dialog>
   );
 }

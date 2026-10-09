@@ -24,8 +24,9 @@ import type { HotlistDiskFilter, HotlistHostFilter } from "@/lib/hotlist";
 import { parentPath } from "@/lib/fsPath";
 import { useLocalDisks } from "@/hooks/useLocalDisks";
 import { useSettings } from "@/settings/useSettings";
-import { Select } from "./Select";
-import type { SelectOption } from "./Select";
+import { Button } from "@/ui/Button";
+import { Select } from "@/ui/Select";
+import type { SelectOption } from "@/ui/Select";
 import styles from "./HotlistDialog.module.css";
 
 /** Инъекция зависимостей — для тестируемости без Tauri. */
@@ -414,14 +415,12 @@ export function HotlistDialog({
         </div>
 
         <div className={styles.footer}>
-          <button
-            type="button"
-            className={styles.button}
+          <Button
             onClick={onClose}
-            data-testid="hotlist-close"
+            testId="hotlist-close"
           >
             {t("hotlist.close")}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

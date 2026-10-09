@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import type { ViewContent } from "@/types/fsView";
 import { useSettings } from "@/settings/useSettings";
 import type { MessageKey, TranslateParams } from "@/i18n";
+import { Button } from "@/ui/Button";
 import styles from "./FileViewer.module.css";
 
 /** Тип функции перевода из контекста настроек (см. `SettingsContextValue.t`). */
@@ -63,23 +64,22 @@ export function FileViewer({
           <span className={styles.name}>{name}</span>
           <div className={styles.actions}>
             {onEdit !== undefined && (
-              <button
-                type="button"
-                className={styles.edit}
-                data-testid="viewer-edit"
+              <Button
+                variant="primary"
+                size="sm"
+                testId="viewer-edit"
                 onClick={onEdit}
               >
                 {t("viewer.edit")}
-              </button>
+              </Button>
             )}
-            <button
-              type="button"
-              className={styles.close}
-              data-testid="viewer-close"
+            <Button
+              size="sm"
+              testId="viewer-close"
               onClick={onClose}
             >
               {t("viewer.close")}
-            </button>
+            </Button>
           </div>
         </header>
         <div className={styles.body}>{renderBody(content, error ?? null, t)}</div>

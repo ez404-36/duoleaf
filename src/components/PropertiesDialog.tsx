@@ -24,6 +24,7 @@ import { toFsError } from "@/types/fsError";
 import type { Translate } from "@/lib/fsErrorText";
 import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
+import { Button } from "@/ui/Button";
 import styles from "./PropertiesDialog.module.css";
 
 function cx(...classes: Array<string | undefined | false>): string {
@@ -388,18 +389,17 @@ export function PropertiesDialog({
         )}
 
         <div className={styles.actions}>
-          <button type="button" className={styles.button} onClick={onClose}>
+          <Button onClick={onClose}>
             Отмена
-          </button>
-          <button
-            type="button"
-            className={cx(styles.button, styles.primary)}
-            data-testid="apply-button"
+          </Button>
+          <Button
+            variant="primary"
+            testId="apply-button"
             disabled={busy || !inputsValid || !hasChanges}
             onClick={() => void apply()}
           >
             Применить
-          </button>
+          </Button>
         </div>
       </div>
     </div>

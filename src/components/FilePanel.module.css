@@ -165,6 +165,17 @@
   -webkit-user-select: none;
   user-select: none;
   font-size: var(--font-size-sm);
+  transition: background-color var(--transition-fast);
+}
+
+/* Наведение — лёгкий сигнал интерактивности; выделение и drop не перебиваем. */
+.row:hover:not(.selectedRow):not(.dropRow) {
+  background: var(--color-bg-hover);
+}
+
+.selectedRow:hover,
+.dropRow:hover {
+  background: var(--color-bg-selected-hover);
 }
 
 .cursorRow {

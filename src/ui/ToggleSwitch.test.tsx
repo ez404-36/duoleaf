@@ -5,7 +5,9 @@ import { ToggleSwitch } from "./ToggleSwitch";
 
 describe("ToggleSwitch", () => {
   it("рендерит подпись и отражает checked", () => {
-    render(<ToggleSwitch checked={true} onChange={vi.fn()} label="Показать скрытые" testId="t" />);
+    render(
+      <ToggleSwitch checked={true} onChange={vi.fn()} label="Показать скрытые" testId="t" />,
+    );
     expect(screen.getByTestId("t")).toHaveTextContent("Показать скрытые");
     expect(screen.getByTestId("t-input")).toBeChecked();
   });
@@ -26,5 +28,13 @@ describe("ToggleSwitch", () => {
   it("имеет role=switch с корректным aria-checked", () => {
     render(<ToggleSwitch checked={true} onChange={vi.fn()} label="X" testId="t" />);
     expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("disabled не вызывает onChange", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<ToggleSwitch checked={false} onChange={onChange} label="X" disabled testId="t" />);
+    await user.click(screen.getByTestId("t-input"));
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

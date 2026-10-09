@@ -1,13 +1,10 @@
 import type { JSX } from "react";
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import type { HostKeyDecision } from "@/types/hostKey";
 import { isKeyChanged } from "@/types/hostKey";
+import { Button } from "@/ui/Button";
+import { Dialog } from "@/ui/Dialog";
 import styles from "./HostKeyPrompt.module.css";
-
-/** Объединяет CSS-классы, отбрасывая пустые/undefined. */
-function cx(...classes: Array<string | undefined | false>): string {
-  return classes.filter((c): c is string => Boolean(c)).join(" ");
-}
 
 export interface HostKeyPromptProps {
   /** Alias/адрес хоста, к которому идёт подключение. */
@@ -35,20 +32,6 @@ export function HostKeyPrompt({
 }: HostKeyPromptProps): JSX.Element | null {
   const confirmRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    confirmRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") {
-        onReject();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onReject]);
-
   if (decision.decision === "trusted") {
     return null;
   }
@@ -56,49 +39,43 @@ export function HostKeyPrompt({
   const changed = isKeyChanged(decision);
 
   return (
-    <div className={styles.overlay} role="presentation" onClick={onReject}>
-      <div
-        className={styles.dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Подтверждение ключа хоста"
-        data-testid="host-key-prompt"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className={cx(styles.title, changed && styles.warning)}>
-          {changed ? "Ключ хоста изменился!" : "Неизвестный хост"}
-        </h2>
-        <div className={styles.body}>
-          {decision.decision === "changed" ? (
-            <p>
-              Ключ хоста <span className={styles.host}>{host}</span> отличается от
-              ранее сохранённого (тип <code>{decision.knownKeyType}</code>). Это может
-              означать атаку «человек посередине». Продолжайте только если вы уверены.
-            </p>
-          ) : (
-            <p>
-              Подлинность хоста <span className={styles.host}>{host}</span> не может
-              быть подтверждена. Проверьте отпечаток ключа перед подключением.
-            </p>
-          )}
-          <code className={styles.fingerprint} data-testid="host-key-fingerprint">
-            {decision.fingerprint}
-          </code>
-        </div>
-        <div className={styles.actions}>
-          <button type="button" className={styles.button} onClick={onReject}>
-            Отклонить
-          </button>
-          <button
-            ref={confirmRef}
-            type="button"
-            className={cx(styles.button, changed ? styles.danger : styles.primary)}
+    <Dialog
+      role="alertdialog"
+      ariaLabel="Подтверждение ключа хоста"
+      title={changed ? "Ключ хоста изменился!" : "Неизвестный хост"}
+      titleTone={changed ? "danger" : "default"}
+      width="md"
+      onClose={onReject}
+      testId="host-key-prompt"
+      initialFocusRef={confirmRef}
+      footer={
+        <>
+          <Button onClick={onReject}>Отклонить</Button>
+          <Button
+            buttonRef={confirmRef}
+            variant={changed ? "danger" : "primary"}
             onClick={onConfirm}
           >
             {changed ? "Всё равно подключиться" : "Доверять и подключиться"}
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </>
+      }
+    >
+      {decision.decision === "changed" ? (
+        <p>
+          Ключ хоста <span className={styles.host}>{host}</span> отличается от
+          ранее сохранённого (тип <code>{decision.knownKeyType}</code>). Это может
+          означать атаку «человек посередине». Продолжайте только если вы уверены.
+        </p>
+      ) : (
+        <p>
+          Подлинность хоста <span className={styles.host}>{host}</span> не может
+          быть подтверждена. Проверьте отпечаток ключа перед подключением.
+        </p>
+      )}
+      <code className={styles.fingerprint} data-testid="host-key-fingerprint">
+        {decision.fingerprint}
+      </code>
+    </Dialog>
   );
 }

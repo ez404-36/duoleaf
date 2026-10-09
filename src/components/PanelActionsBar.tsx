@@ -10,7 +10,8 @@ import CopyIcon from "@/assets/icons/copy.svg?react";
 import RenameIcon from "@/assets/icons/rename.svg?react";
 import TrashIcon from "@/assets/icons/trash.svg?react";
 import SearchIcon from "@/assets/icons/search.svg?react";
-import { Tooltip } from "./Tooltip";
+import { Tooltip } from "@/ui/Tooltip";
+import { IconButton } from "@/ui/IconButton";
 import styles from "./PanelActionsBar.module.css";
 
 /**
@@ -81,11 +82,10 @@ function ActionButton({ action, labelKey, testId, disabled, onClick, icon }: Act
   const shortcut = useShortcut(action);
   return (
     <Tooltip label={t(labelKey)} {...(shortcut !== undefined ? { shortcut } : {})}>
-      <button
-        type="button"
-        className={styles.button}
-        aria-label={t(labelKey)}
-        data-testid={testId}
+      <IconButton
+        label={t(labelKey)}
+        size="sm"
+        testId={testId}
         disabled={disabled}
         onClick={(e) => {
           e.stopPropagation();
@@ -93,7 +93,7 @@ function ActionButton({ action, labelKey, testId, disabled, onClick, icon }: Act
         }}
       >
         {icon}
-      </button>
+      </IconButton>
     </Tooltip>
   );
 }
@@ -130,11 +130,10 @@ export function PanelActionsBar({ actions }: PanelActionsBarProps): JSX.Element 
   return (
     <div className={styles.bar} data-testid="panel-actions">
       <Tooltip label={t("actions.back")}>
-        <button
-          type="button"
-          className={styles.button}
-          aria-label={t("actions.back")}
-          data-testid="action-back"
+        <IconButton
+          label={t("actions.back")}
+          size="sm"
+          testId="action-back"
           disabled={!canGoBack}
           onClick={(e) => {
             e.stopPropagation();
@@ -142,14 +141,13 @@ export function PanelActionsBar({ actions }: PanelActionsBarProps): JSX.Element 
           }}
         >
           <ArrowLeftIcon aria-hidden="true" />
-        </button>
+        </IconButton>
       </Tooltip>
       <Tooltip label={t("actions.forward")}>
-        <button
-          type="button"
-          className={styles.button}
-          aria-label={t("actions.forward")}
-          data-testid="action-forward"
+        <IconButton
+          label={t("actions.forward")}
+          size="sm"
+          testId="action-forward"
           disabled={!canGoForward}
           onClick={(e) => {
             e.stopPropagation();
@@ -157,7 +155,7 @@ export function PanelActionsBar({ actions }: PanelActionsBarProps): JSX.Element 
           }}
         >
           <ArrowRightIcon aria-hidden="true" />
-        </button>
+        </IconButton>
       </Tooltip>
       <ActionButton
         action="refresh"

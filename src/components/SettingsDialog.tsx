@@ -9,10 +9,11 @@ import { comboEquals, findComboConflict, formatCombo } from "@/lib/keymap";
 import type { PanelAction } from "@/lib/panelShortcuts";
 import { ACTION_LABEL_KEY, PANEL_ACTIONS } from "@/lib/panelShortcuts";
 import { MAX_FBAR_ACTIONS, MIN_FBAR_ACTIONS } from "@/lib/functionKeyBar";
-import { ToggleSwitch } from "./ToggleSwitch";
+import { ToggleSwitch } from "@/ui/ToggleSwitch";
+import { Button } from "@/ui/Button";
 import { ShortcutCapture } from "./ShortcutCapture";
-import { Select } from "./Select";
-import { Tooltip } from "./Tooltip";
+import { Select } from "@/ui/Select";
+import { Tooltip } from "@/ui/Tooltip";
 import CloseIcon from "@/assets/icons/close.svg?react";
 import HelpIcon from "@/assets/icons/help.svg?react";
 import styles from "./SettingsDialog.module.css";
@@ -434,17 +435,15 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
                 )}
 
                 <div className={styles.shortcutFooter}>
-                  <button
-                    type="button"
-                    className={styles.button}
-                    data-testid="settings-shortcut-reset-all"
+                  <Button
+                    testId="settings-shortcut-reset-all"
                     onClick={() => {
                       setConflict(null);
                       resetKeymap();
                     }}
                   >
                     {t("settings.shortcuts.resetAll")}
-                  </button>
+                  </Button>
                 </div>
               </section>
             )}
@@ -618,17 +617,15 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
                 </p>
 
                 <div className={styles.shortcutFooter}>
-                  <button
-                    type="button"
-                    className={styles.button}
-                    data-testid="settings-fbar-reset-all"
+                  <Button
+                    testId="settings-fbar-reset-all"
                     onClick={() => {
                       setLiveMessage("");
                       resetFunctionKeyBarActions();
                     }}
                   >
                     {t("settings.fbar.resetAll")}
-                  </button>
+                  </Button>
                 </div>
               </section>
             )}

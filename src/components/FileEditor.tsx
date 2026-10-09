@@ -2,6 +2,7 @@ import type { JSX } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
+import { Button } from "@/ui/Button";
 import styles from "./FileEditor.module.css";
 
 export interface FileEditorProps {
@@ -130,23 +131,20 @@ export function FileEditor({
             )}
           </span>
           <div className={styles.actions}>
-            <button
-              type="button"
-              className={styles.save}
-              data-testid="editor-save"
+            <Button
+              variant="primary"
+              testId="editor-save"
               disabled={saving || !dirty}
               onClick={() => void save()}
             >
               {t("editor.save")}
-            </button>
-            <button
-              type="button"
-              className={styles.close}
-              data-testid="editor-close"
+            </Button>
+            <Button
+              testId="editor-close"
               onClick={() => void requestClose()}
             >
               {t("editor.close")}
-            </button>
+            </Button>
           </div>
         </header>
         {error !== null && (

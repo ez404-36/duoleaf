@@ -8,24 +8,35 @@ export interface ToggleSwitchProps {
   readonly onChange: (checked: boolean) => void;
   /** Видимая подпись рядом с переключателем. */
   readonly label: string;
+  /** Блокирует взаимодействие и делает переключатель visually disabled. */
+  readonly disabled?: boolean;
   /** `data-testid` корневого `<label>` (сам input получает суффикс `-input`). */
   readonly testId?: string;
 }
 
 /**
  * Переключатель on/off (визуально — switch, семантически — `role="switch"`
- * на нативном чекбоксе). Общий компонент для булевых настроек — первое
- * применение в {@link SettingsDialog}, где таких настроек становится
- * несколько (скрытые файлы, порядок папок и т.д.).
+ * на нативном чекбоксе). Часть ui-kit: управление состоянием остаётся
+ * нативным, а визуал состояния задан одним набором токенов.
  */
-export function ToggleSwitch({ checked, onChange, label, testId }: ToggleSwitchProps): JSX.Element {
+export function ToggleSwitch({
+  checked,
+  onChange,
+  label,
+  disabled = false,
+  testId,
+}: ToggleSwitchProps): JSX.Element {
   return (
-    <label className={styles.root} data-testid={testId}>
+    <label
+      className={disabled ? `${styles.root} ${styles.disabled}` : styles.root}
+      data-testid={testId}
+    >
       <input
         type="checkbox"
         role="switch"
         className={styles.input}
         checked={checked}
+        disabled={disabled}
         aria-checked={checked}
         data-testid={testId !== undefined ? `${testId}-input` : undefined}
         onChange={(e) => onChange(e.target.checked)}

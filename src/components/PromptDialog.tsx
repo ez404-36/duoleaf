@@ -1,7 +1,9 @@
 import type { JSX } from "react";
 import { useEffect, useRef, useState } from "react";
 import { useSettings } from "@/settings/useSettings";
-import styles from "./PromptDialog.module.css";
+import { Button } from "@/ui/Button";
+import { Dialog } from "@/ui/Dialog";
+import { TextField } from "@/ui/TextField";
 
 export interface PromptDialogProps {
   /** Заголовок диалога (уже локализованный текст). */
@@ -58,51 +60,42 @@ export function PromptDialog({
   };
 
   return (
-    <div className={styles.overlay} role="presentation" onClick={onCancel}>
-      <div
-        className={styles.dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        data-testid="prompt-dialog"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className={styles.title}>{title}</h2>
-        <input
-          ref={inputRef}
-          className={styles.input}
-          type="text"
-          value={value}
-          aria-label={t("dialog.prompt.label")}
-          data-testid="prompt-input"
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              submit();
-            }
-          }}
-        />
-        <div className={styles.actions}>
-          <button
-            type="button"
-            className={styles.button}
-            data-testid="prompt-cancel"
-            onClick={onCancel}
-          >
+    <Dialog
+      title={title}
+      ariaLabel={title}
+      onClose={onCancel}
+      testId="prompt-dialog"
+      initialFocusRef={inputRef}
+      footer={
+        <>
+          <Button testId="prompt-cancel" onClick={onCancel}>
             {t("dialog.cancel")}
-          </button>
-          <button
-            type="button"
-            className={styles.primary}
+          </Button>
+          <Button
+            variant="primary"
             disabled={!canSubmit}
-            data-testid="prompt-submit"
+            testId="prompt-submit"
             onClick={submit}
           >
             {confirmLabel ?? t("dialog.ok")}
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </>
+      }
+    >
+      <TextField
+        inputRef={inputRef}
+        label={t("dialog.prompt.label")}
+        testId="prompt-field"
+        inputTestId="prompt-input"
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            submit();
+          }
+        }}
+      />
+    </Dialog>
   );
 }

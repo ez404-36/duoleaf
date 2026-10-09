@@ -1,42 +1,6 @@
-.overlay {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-modal);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
-}
-
-.dialog {
-  width: min(520px, 92vw);
-  background: var(--color-bg-elevated);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-elevated);
-  padding: var(--space-6);
-  color: var(--color-text);
-}
-
-.title {
-  margin: 0 0 var(--space-4);
-  font-size: var(--font-size-lg);
-  font-weight: 600;
-}
-
-.warning {
-  color: var(--color-danger);
-}
-
-.body {
-  margin-bottom: var(--space-5);
-  color: var(--color-text-muted);
-  line-height: 1.5;
-}
-
 .fingerprint {
   display: block;
-  margin-top: var(--space-3);
+  margin: var(--space-4) 0 0;
   padding: var(--space-3);
   border-radius: var(--radius-sm);
   background: var(--color-bg-hover);
@@ -50,45 +14,4 @@
 .host {
   font-family: var(--font-mono);
   color: var(--color-text);
-}
-
-.actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-3);
-}
-
-.button {
-  padding: var(--space-3) var(--space-5);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-panel);
-  color: var(--color-text);
-  font: inherit;
-  cursor: pointer;
-}
-
-.button:hover {
-  background: var(--color-bg-hover);
-}
-
-.button:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
-}
-
-.primary {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  color: var(--color-text-inverse);
-}
-
-.primary:hover {
-  background: var(--color-accent-hover);
-}
-
-.danger {
-  background: var(--color-danger);
-  border-color: var(--color-danger);
-  color: var(--color-text-inverse);
 }

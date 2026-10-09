@@ -27,6 +27,16 @@
 
 - **Токены темы.** Цвета, отступы, радиусы, типографика берутся из `src/theme.css`. Не
   хардкодить значения в компонентах.
+- **Ui-kit — первый слой интерфейса.** Переиспользуемые контролы и визуальные поверхности
+  живут в `src/ui` (`Button`, `IconButton`, `Dialog`, `Select`, `TextField`, `Tooltip`,
+  `Surface`, `ToggleSwitch`) и экспортируются через `src/ui/index.ts`. Локальный компонент
+  экрана не должен копировать кнопку, icon-кнопку, диалог, select, tooltip, поле ввода,
+  переключатель или повторять их состояния. Если элемент нужен двум и более экранам, сначала
+  переносим его в ui-kit, затем используем в экранах. Стили контрола принадлежат ui-kit;
+  потребителю можно передать только класс раскладки. Специализированные составные контроли
+  (popover-селекторы, меню, вкладки, строки ФС, сортируемые заголовки) остаются domain-компонентами,
+  но обязаны использовать токены и соседние primitives (`Tooltip`, `Dialog`, `Button`) там, где
+  применимо.
 - **Стандартная палитра — зелёный + белый.** `--color-accent`/`--color-accent-hover` взяты из
   палитры логотипа (`src/assets/logo.svg`/`src-tauri/app-icon.svg`): light —
   `#1f6a39`/`#17512c`, dark — `#4cae5c`/`#6cc47a`. `--color-success` намеренно **другого
@@ -37,7 +47,8 @@
   опасности/предупреждения не меняется палитрой бренда.
   **Каркас интерфейса** (не поверхности с плотным текстом) тоже слегка зеленоватый:
   `--color-bg` (фон окна за пределами панелей), `--color-bg-hover` (hover кнопок/вкладок/пунктов
-  меню), `--color-border`/`--color-border-strong` (границы/разделители) — все с лёгким зелёным
+  меню/записей), `--color-bg-selected` и `--color-bg-selected-hover`, а также
+  `--color-border`/`--color-border-strong` (границы/разделители) — все с лёгким зелёным
   оттенком. **Белые/светлые поверхности с текстом** (`--color-bg-panel`, `--color-bg-elevated` —
   файловая панель, диалоги, попапы) **намеренно нейтральны** (белый/тёмно-серый, не тонируются)
   — вторая опорная часть айдентики «зелёный + белый», сохраняющая читаемость плотного текста.
@@ -45,10 +56,17 @@
   `--color-text-inverse`/`--color-bg-panel` (accent/success), и текст (`--color-text`/
   `--color-text-muted`) поверх новых `--color-bg`/`--color-bg-hover` — везде запас ≥4.6:1
   в обеих темах.
+  `--color-accent-soft`, `--color-success-soft`, `--color-warning-soft` и
+  `--color-danger-soft` — фоны некритичных статусов, чипов и «мягких» вызовов к действию.
+  Это дополнение к поверхности, а не замена нейтральной поверхности с плотным текстом.
 - **Оверлеи модалов — scrim из токена.** Фон затемнения (`.overlay`) берётся из
   `--color-scrim` + `backdrop-filter: blur(var(--overlay-blur))`, а не из хардкод-`rgba`.
   Плотность подобрана так, чтобы контрастные элементы фона (иконки панелей под оверлеем) не
   «просвечивали» артефактами. Не занижать плотность обратно к полупрозрачной.
+- **Движение — обратная связь, а не украшение.** Для hover/press/раскрытия используются
+  короткие `--transition-fast`/`--transition-medium` и одна функция easing; фокус и selection
+  остаются мгновенно заметными. Общее правило `prefers-reduced-motion` в `src/theme.css`
+  обязательно: анимацию нельзя возвращать «локальным» `!important` или бесконечным циклом.
 - **Прокручиваемые области — не нативный оверлейный скроллбар.** Нативный overlay-скроллбар
   WebKitGTK (WebView Tauri) рисуется ПОВЕРХ всего, игнорируя z-index и `backdrop-filter`, и
   «просвечивает» сквозь модальные оверлеи мелькающей полосой (автоскрывается ~2 сек). Устранено
@@ -62,6 +80,10 @@
   `:hover` (та же специфичность класса, но не завязан на модификатор) при наведении на
   выбранный элемент затирает акцентный фон бледным `--color-bg-hover`, а текст (обычно
   `--color-text-inverse`) остаётся светлым и становится нечитаемым на светлом фоне.
+- **Hover файловых записей — один для всех представлений.** Строки списка, плитки и узлы дерева
+  используют `--color-bg-hover`; выбранная/DnD-цель — `--color-bg-selected-hover`. Hover не
+  подменяет outline курсора и не отменяет выделение. Переход — только
+  `background-color` на `--transition-fast`; иконки/текст при наведении не прыгают.
 - **Темы.** Все элементы должны корректно выглядеть в light и dark темах.
 - **Локализация.** Весь пользовательский текст — через i18n (RU/EN), без хардкода строк.
   Реализация: `src/i18n` (словари `ru`/`en`, `translate()`), доступ через `useSettings().t`.
@@ -153,6 +175,77 @@
 
 ## Реестр элементов
 
+### Ui-kit: кнопка (Button)
+
+- **Компонент:** `src/ui/Button.tsx` (+ `Button.module.css`)
+- **Назначение:** стандартное действие в тулбарах, диалогах, формах и пустых состояниях.
+- **Пропсы / варианты:** `variant: "primary" | "secondary" | "ghost" | "danger"`,
+  `size: "sm" | "md"`, `fullWidth`, `testId`, обычные props кнопки. По умолчанию —
+  `secondary`/`md`, `type="button"`.
+- **Правила:** одно основное действие экрана/диалога — `primary`; обычные операции —
+  `secondary`; второстепенные действия в шапке и панелях — `ghost`; разрушительные — `danger`.
+  Не переопределять фон, границы, радиус и фокус вручную. `className` — только раскладка.
+- **Пример:** `<Button variant="primary">Создать</Button>`.
+
+### Ui-kit: icon-кнопка (IconButton)
+
+- **Компонент:** `src/ui/IconButton.tsx` (+ `IconButton.module.css`)
+- **Назначение:** action в toolbar и панели, когда виден только символ/иконка; включает
+  устойчивый `active`-статус для toolbar-переключателей.
+- **Пропсы / варианты:** `label`, `children`, `active?`, остальные props `Button`
+  (`variant`, `size`, `testId`, `buttonRef`, стандартные props кнопки). По умолчанию —
+  `secondary`/`md`; для плотных панелей — `size="sm"`.
+- **Правила:** иконка/глиф декоративны; доступное имя задаёт `label`. Не использовать
+  IconButton для пунктов меню, вкладок или строк списка — это отдельные роли и клавиатурные
+  модели. Нативный `title` запрещён; hover/focus-описание — `Tooltip`.
+- **Пример:** `<IconButton label="Список" active size="sm" testId="mode-list">…</IconButton>`.
+
+### Ui-kit: диалог (Dialog)
+
+- **Компонент:** `src/ui/Dialog.tsx` (+ `Dialog.module.css`)
+- **Назначение:** модальный каркас для prompt/confirm/security-диалогов и сложных форм.
+- **Пропсы / варианты:** `onClose`, `ariaLabel`, `title?`, `titleTone?`, `children`,
+  `footer?`, `role: "dialog" | "alertdialog"`, `width: "sm" | "md"`, `testId`,
+  `initialFocusRef?`.
+- **Правила:** Escape и клик по оверлею вызывают `onClose`; клик по контенту не закрывает.
+  Dialog централизует scrim, начальный фокус и Tab-trap. Не писать локальный `.overlay`
+  с хардкод-`rgba`, не дублировать слушатель Escape. Для подтверждений и
+  security-предупреждений — `role="alertdialog"`; опасный заголовок — `titleTone="danger"`.
+  Кнопки футера — `Button`; одна основная — `primary`, разрушительная — `danger`.
+- **Пример:** `<Dialog title="Новая папка" onClose={close} testId="prompt-dialog" footer={...}>...</Dialog>`.
+
+### Ui-kit: поле ввода (TextField)
+
+- **Компонент:** `src/ui/TextField.tsx` (+ `TextField.module.css`)
+- **Назначение:** текстовый ввод с видимой подписью, подсказкой и inline-ошибкой.
+- **Пропсы / варианты:** `label`, `description?`, `error?`, `className?`, `testId?`,
+  `inputTestId?`, `inputRef?`, остальные props `<input>`.
+- **Правила:** подпись всегда видимая и связана через `<label htmlFor>`; `error` выводит
+  `aria-invalid` и `aria-describedby`; подсказка не попадает в accessible name. Не дублировать
+  полю отдельный `.label` + `.input` в локальном CSS.
+- **Пример:** `<TextField label="Маска" description="Поддерживаются * и ?" />`.
+
+### Ui-kit: поверхность (Surface)
+
+- **Компонент:** `src/ui/Surface.tsx` (+ `Surface.module.css`)
+- **Назначение:** карточка, секция настроек, контейнер пустого состояния или другая
+  «белая» поверхность без файловой логики.
+- **Пропсы / варианты:** `as: "div" | "section" | "aside"`,
+  `tone: "panel" | "elevated" | "canvas"`, `padding: "none" | "sm" | "md" | "lg"`,
+  `rounded`, `interactive`.
+- **Правила:** семантический тег выбирает потребитель; визуальный слой — Surface. Не
+  создавать новый `<div class="card">` с локальным набором границ, радиусов и теней.
+- **Пример:** `<Surface as="section" padding="md">Содержимое</Surface>`.
+
+### Ui-kit: переключатель (ToggleSwitch)
+
+- **Компонент:** `src/ui/ToggleSwitch.tsx` (+ `ToggleSwitch.module.css`)
+- **Назначение:** булевы настройки и быстрые переключатели состояния.
+- **Пропсы / варианты:** `checked`, `onChange`, `label`, `disabled?`, `testId?`.
+- **Правила:** семантика — нативный input с `role="switch"`; фокус виден на треке. Не
+  заменять чекбокс/switch самодельным `<button aria-pressed>` без полной клавиатурной модели.
+- **Пример:** `<ToggleSwitch checked={value} onChange={setValue} label="Показать скрытые" />`.
+
 ### App-shell
 
 - **Компонент:** `src/components/AppShell.tsx` (+ `AppShell.module.css`)
@@ -181,19 +274,19 @@
 
 ### TOFU-подтверждение host-key (HostKeyPrompt)
 
-- **Компонент:** `src/components/HostKeyPrompt.tsx` (+ `HostKeyPrompt.module.css`)
+- **Компонент:** `src/components/HostKeyPrompt.tsx`; модальный каркас — `src/ui/Dialog`.
 - **Назначение:** кастомный модал подтверждения ключа хоста при первом
   подключении (`unknown`) или смене ключа (`changed`).
 - **Пропсы / варианты:** `host`, `decision` (`HostKeyDecision`), `onConfirm`,
   `onReject`. Для `trusted` не рендерится.
-- **Правила:** кастомный overlay (не нативный `<dialog>`); показывает отпечаток
-  моноширинным шрифтом; при `changed` — красное предупреждение о MITM. Escape и
-  клик по оверлею = отклонить; фокус на кнопке подтверждения; клик по диалогу не
-  закрывает (`stopPropagation`).
+- **Правила:** ui-kit `Dialog` (`role="alertdialog"`, width `md`); показывает отпечаток
+  моноширинным шрифтом; при `changed` — danger-заголовок и danger-кнопка о MITM.
+  Escape и клик по оверлею = отклонить; фокус на кнопке подтверждения.
 
 ### Запрос пароля SSH-хоста (PasswordPrompt)
 
-- **Компонент:** `src/components/PasswordPrompt.tsx` (+ `PasswordPrompt.module.css`)
+- **Компонент:** `src/components/PasswordPrompt.tsx`; модальный каркас — `src/ui/Dialog`,
+  поле — `src/ui/TextField`.
 - **Назначение:** кастомный модал ввода пароля, когда цепочка аутентификации
   `agent → key-file → password (keychain)` не нашла рабочего метода (host-key
   уже принят/доверен, но agent/ключ отклонены сервером и в keychain нет
@@ -203,9 +296,9 @@
   существующей логике.
 - **Пропсы / варианты:** `host`, `onSubmit(password)`, `onCancel`, `busy?`
   (идёт повторное подключение), `error?` (ошибка предыдущей попытки, напр.
-  неверный пароль — inline `role="alert"`).
-- **Правила:** кастомный overlay; поле `type="password"`; Escape и клик по
-  оверлею = отмена; клик по диалогу не закрывает (`stopPropagation`); фокус —
+  неверный пароль — inline `role="alert"` через `TextField.error`).
+- **Правила:** ui-kit `Dialog` + `TextField`; поле `type="password"`; Escape и клик по
+  оверлею = отмена; фокус —
   на поле при монтировании. Введённый пароль сохраняется в системном keychain
   (`ssh_set_password`/`services/sshInventory.setPassword`) перед повторным
   `connect(alias, trustUnknown=true)` — так же, как `HostKeyPrompt` сохраняет
@@ -383,7 +476,7 @@
 
 ### Кастомный select (Select)
 
-- **Компонент:** `src/components/Select.tsx` (+ `.module.css`)
+- **Компонент:** `src/ui/Select.tsx` (+ `.module.css`)
 - **Назначение:** выбор одного значения из списка (замена нативному `<select>`, запрещённому
   UI-конвенциями — нативные `<option>` не подчиняются токенам темы и рендерятся системным UI,
   из-за чего в тёмной теме список опций/выбранное значение могли оставаться светлыми и
@@ -651,7 +744,7 @@
 
 ### Тултип (Tooltip)
 
-- **Компонент:** `src/components/Tooltip.tsx` (+ `.module.css`)
+- **Компонент:** `src/ui/Tooltip.tsx` (+ `.module.css`)
 - **Назначение:** кастомная всплывающая подсказка к элементу управления (кнопке,
   триггеру меню и т.п.) — единственная замена нативного `title` (запрещён
   UI-конвенциями). Оборачивает `children` в `<span>` и ловит события на нём
@@ -1207,26 +1300,27 @@
 
 ### Prompt-диалог (PromptDialog)
 
-- **Компонент:** `src/components/PromptDialog.tsx` (+ `.module.css`)
+- **Компонент:** `src/components/PromptDialog.tsx`; модальный каркас — `src/ui/Dialog`,
+  поле — `src/ui/TextField`.
 - **Назначение:** кастомный запрос строки (замена нативного `window.prompt`), напр.
   имя новой папки или **переименование** (с предзаполнением текущего имени). Мост
   Promise ↔ UI держит `DualPanelManager`.
 - **Пропсы / варианты:** `title`, `initialValue?`, `confirmLabel?` (метка кнопки
   подтверждения, по умолчанию `dialog.ok`), `onSubmit(value)`, `onCancel`.
-- **Правила:** кастомный overlay; Enter = submit (обрезка пробелов), Escape/оверлей =
+- **Правила:** ui-kit `Dialog`; Enter = submit (обрезка пробелов), Escape/оверлей =
   cancel, клик по диалогу — нет. Пустое значение блокирует submit. Фокус на поле,
   текст выделяется (удобно для rename).
 
 ### Confirm-диалог (ConfirmDialog)
 
-- **Компонент:** `src/components/ConfirmDialog.tsx` (+ `.module.css`)
+- **Компонент:** `src/components/ConfirmDialog.tsx`; модальный каркас и кнопки — `src/ui`.
 - **Назначение:** кастомное подтверждение действия (замена `window.confirm`), напр.
   удаление. Для опасных действий — `danger`-вариант кнопки. Опционально — **трёхкнопочный
   режим** (вопрос с тремя исходами, напр. «Сохранить перед закрытием?» в `FileEditor`).
 - **Пропсы / варианты:** `message`, `onConfirm`, `onCancel`, `danger?`, `confirmLabel?`,
   `cancelLabel?`, `secondaryLabel?` + `onSecondary?` (третья кнопка между «Отмена» и
   подтверждением; рендерится только когда заданы оба).
-- **Правила:** `role="alertdialog"`; Escape/оверлей = **cancel** (в трёхкнопочном режиме —
+- **Правила:** ui-kit `Dialog` с `role="alertdialog"`; Escape/оверлей = **cancel** (в трёхкнопочном режиме —
   «остаться»/третий исход, не то же, что `onSecondary`), клик по диалогу — нет.
   Фокус на кнопке подтверждения. Нативные модалки не используются.
 

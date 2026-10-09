@@ -20,6 +20,7 @@
   --color-bg-elevated: #ffffff;
   --color-bg-hover: #e2f0e6;
   --color-bg-selected: #dcefe0;
+  --color-bg-selected-hover: #d2e9da;
   --color-border: #cddccf;
   --color-border-strong: #a7c2ab;
   --color-text: #1b1f27;
@@ -27,9 +28,13 @@
   --color-text-inverse: #ffffff;
   --color-accent: #1f6a39;
   --color-accent-hover: #17512c;
+  --color-accent-soft: #d5e8da;
   --color-danger: #d33a3a;
+  --color-danger-soft: #f6dcdb;
   --color-warning: #c77b12;
+  --color-warning-soft: #f6e8cf;
   --color-success: #5c7d0f;
+  --color-success-soft: #e4edd2;
 
   /* Отступы */
   --space-1: 2px;
@@ -40,9 +45,10 @@
   --space-6: 24px;
 
   /* Радиусы */
-  --radius-sm: 3px;
-  --radius-md: 6px;
-  --radius-lg: 10px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
 
   /* Типографика */
   --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -51,6 +57,13 @@
   --font-size-md: 13px;
   --font-size-lg: 15px;
   --line-height: 1.4;
+
+  /* Контролы и переходы: единая механика состояний для ui-kit. */
+  --control-height-sm: 30px;
+  --control-height-md: 36px;
+  --transition-fast: 140ms cubic-bezier(0.2, 0, 0, 1);
+  --transition-medium: 220ms cubic-bezier(0.2, 0, 0, 1);
+  --focus-ring: 0 0 0 2px var(--color-bg-panel), 0 0 0 4px var(--color-accent);
 
   /* Прочее */
   --z-popover: 900;
@@ -88,6 +101,7 @@
   --color-bg-elevated: #232833;
   --color-bg-hover: #22362b;
   --color-bg-selected: #1f3a2c;
+  --color-bg-selected-hover: #264737;
   --color-border: #24362b;
   --color-border-strong: #35513f;
   --color-text: #e6e9ef;
@@ -95,9 +109,13 @@
   --color-text-inverse: #16191f;
   --color-accent: #4cae5c;
   --color-accent-hover: #6cc47a;
+  --color-accent-soft: #1d332a;
   --color-danger: #e5605f;
+  --color-danger-soft: #402527;
   --color-warning: #e0a53c;
+  --color-warning-soft: #3f3220;
   --color-success: #9ccc3f;
+  --color-success-soft: #2b3620;
   --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.45);
   --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.5);
   /* Тултип инвертируется в тёмной теме — светлый фон, тёмный текст. */
@@ -178,4 +196,20 @@ body {
    * `user-select: text`.
    */
   user-select: none;
+}
+
+/*
+ * Анимации в 2026-интерфейсе — только обратная связь, а не «представление».
+ * Для пользователей с reduced motion сохраняем мгновенное изменение состояния
+ * (цвет/фокус/значение чекбокса), но убираем движение и повторяющиеся анимации.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }

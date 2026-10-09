@@ -1,7 +1,8 @@
 import type { JSX } from "react";
 import { useSettings } from "@/settings/useSettings";
 import { formatCombo } from "@/lib/keymap";
-import { Tooltip } from "./Tooltip";
+import { Tooltip } from "@/ui/Tooltip";
+import { IconButton } from "@/ui/IconButton";
 import styles from "./HotlistButton.module.css";
 
 export interface HotlistButtonProps {
@@ -22,18 +23,18 @@ export function HotlistButton({ onClick }: HotlistButtonProps): JSX.Element {
   const shortcut = combos.length > 0 ? formatCombo(combos[0]!) : undefined;
   return (
     <Tooltip label={t("hotlist.open")} {...(shortcut !== undefined ? { shortcut } : {})}>
-      <button
-        type="button"
+      <IconButton
+        label={t("hotlist.open")}
+        size="sm"
         className={styles.button}
-        aria-label={t("hotlist.open")}
-        data-testid="hotlist-button"
+        testId="hotlist-button"
         onClick={(e) => {
           e.stopPropagation();
           onClick();
         }}
       >
         <span aria-hidden="true">★</span>
-      </button>
+      </IconButton>
     </Tooltip>
   );
 }

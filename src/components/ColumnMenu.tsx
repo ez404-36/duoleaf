@@ -4,7 +4,7 @@ import type { ColumnConfig, ColumnKey } from "@/lib/columns";
 import { TOGGLEABLE_COLUMNS } from "@/lib/columns";
 import { useSettings } from "@/settings/useSettings";
 import type { MessageKey } from "@/i18n";
-import { Tooltip } from "./Tooltip";
+import { Tooltip } from "@/ui/Tooltip";
 import styles from "./ColumnMenu.module.css";
 
 export interface ColumnMenuProps {

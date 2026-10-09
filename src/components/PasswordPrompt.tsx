@@ -1,7 +1,9 @@
 import type { JSX } from "react";
 import { useEffect, useRef, useState } from "react";
 import { useSettings } from "@/settings/useSettings";
-import styles from "./PasswordPrompt.module.css";
+import { Button } from "@/ui/Button";
+import { Dialog } from "@/ui/Dialog";
+import { TextField } from "@/ui/TextField";
 
 export interface PasswordPromptProps {
   /** Alias хоста, для которого запрашивается пароль. */
@@ -43,16 +45,6 @@ export function PasswordPrompt({
     inputRef.current?.focus();
   }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") {
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
-
   const canSubmit = value !== "" && !busy;
 
   const submit = (): void => {
@@ -62,62 +54,51 @@ export function PasswordPrompt({
   };
 
   return (
-    <div className={styles.overlay} role="presentation" onClick={onCancel}>
-      <div
-        className={styles.dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("passwordPrompt.title", { host })}
-        data-testid="password-prompt"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className={styles.title}>{t("passwordPrompt.title", { host })}</h2>
-        <p className={styles.hint}>{t("passwordPrompt.hint")}</p>
-
-        {error !== null && (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        )}
-
-        <input
-          ref={inputRef}
-          className={styles.input}
-          type="password"
-          value={value}
-          autoComplete="off"
-          aria-label={t("passwordPrompt.inputLabel")}
-          data-testid="password-prompt-input"
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              submit();
-            }
-          }}
-        />
-
-        <div className={styles.actions}>
-          <button
-            type="button"
-            className={styles.button}
-            data-testid="password-prompt-cancel"
+    <Dialog
+      title={t("passwordPrompt.title", { host })}
+      ariaLabel={t("passwordPrompt.title", { host })}
+      onClose={onCancel}
+      testId="password-prompt"
+      initialFocusRef={inputRef}
+      footer={
+        <>
+          <Button
             disabled={busy}
+            testId="password-prompt-cancel"
             onClick={onCancel}
           >
             {t("dialog.cancel")}
-          </button>
-          <button
-            type="button"
-            className={styles.primary}
+          </Button>
+          <Button
+            variant="primary"
             disabled={!canSubmit}
-            data-testid="password-prompt-submit"
+            testId="password-prompt-submit"
             onClick={submit}
           >
             {busy ? t("passwordPrompt.connecting") : t("passwordPrompt.connect")}
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </>
+      }
+    >
+      <p>{t("passwordPrompt.hint")}</p>
+      <TextField
+            inputRef={inputRef}
+        label={t("passwordPrompt.inputLabel")}
+        testId="password-prompt-field"
+        inputTestId="password-prompt-input"
+        type="password"
+        value={value}
+        autoComplete="off"
+        error={error ?? undefined}
+        disabled={busy}
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            submit();
+          }
+        }}
+      />
+    </Dialog>
   );
 }

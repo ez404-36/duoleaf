@@ -3,6 +3,7 @@ import { useSettings } from "@/settings/useSettings";
 import type { PanelAction } from "@/lib/panelShortcuts";
 import { ACTION_LABEL_KEY, requiresTarget, requiresWritableParent } from "@/lib/panelShortcuts";
 import { formatCombo } from "@/lib/keymap";
+import { Button } from "@/ui/Button";
 import styles from "./FunctionKeyBar.module.css";
 
 /**
@@ -92,12 +93,13 @@ export function FunctionKeyBar({
         const combos = keymap[action];
         const badge = combos.length > 0 ? formatCombo(combos[0]!) : NO_KEY_BADGE;
         return (
-          <button
+          <Button
             key={action}
-            type="button"
+            variant="ghost"
+            size="sm"
             className={styles.button}
             aria-label={`${badge} — ${text}`}
-            data-testid={`fkey-${action}`}
+            testId={`fkey-${action}`}
             disabled={disabled}
             onClick={(e) => {
               e.stopPropagation();
@@ -108,7 +110,7 @@ export function FunctionKeyBar({
               {badge}
             </span>
             <span className={styles.label}>{text}</span>
-          </button>
+          </Button>
         );
       })}
     </div>

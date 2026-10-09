@@ -7,6 +7,7 @@ import { SettingsDialog } from "./SettingsDialog";
 import { homeDir } from "@/services/fs";
 import { useSettings } from "@/settings/useSettings";
 import { useToast } from "@/toast/useToast";
+import { Button } from "@/ui/Button";
 import logoUrl from "@/assets/logo.svg?url";
 import styles from "./AppShell.module.css";
 
@@ -48,24 +49,26 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
       <header className={styles.header}>
         <img src={logoUrl} alt="" className={styles.logo} data-testid="app-logo" />
         <span className={styles.brand}>{t("app.name")}</span>
-        <button
-          type="button"
-          className={styles.settingsButton}
+        <Button
+          variant="secondary"
+          size="sm"
+          className={styles.linkButton}
           aria-label={t("duoleafLink.open")}
-          data-testid="open-duoleaf-link"
+          testId="open-duoleaf-link"
           onClick={() => setDuoleafLinkOpen(true)}
         >
           {t("duoleafLink.open")}
-        </button>
-        <button
-          type="button"
-          className={styles.settingsButton}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className={styles.headerButton}
           aria-label={t("settings.open")}
-          data-testid="open-settings"
+          testId="open-settings"
           onClick={() => setSettingsOpen(true)}
         >
           {t("settings.open")}
-        </button>
+        </Button>
       </header>
       <main className={styles.panels}>
         {initialPath !== null ? (

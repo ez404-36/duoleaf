@@ -10,6 +10,8 @@ import {
 import { FsError, toFsError } from "@/types/fsError";
 import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
+import { Button } from "@/ui/Button";
+import { TextField } from "@/ui/TextField";
 import styles from "./ArchiveDialog.module.css";
 
 /** Режим диалога: упаковка выбранных записей или распаковка архива. */
@@ -128,17 +130,13 @@ export function ArchiveDialog({
             <h2 className={styles.title}>
               {t("archive.createTitle", { count: mode.sources.length })}
             </h2>
-            <label className={styles.field}>
-              <span className={styles.label}>{t("archive.name")}</span>
-              <input
-                className={styles.input}
-                type="text"
-                value={archiveName}
-                aria-label={t("archive.name")}
-                data-testid="archive-name"
-                onChange={(e) => setArchiveName(e.target.value)}
-              />
-            </label>
+            <TextField
+              label={t("archive.name")}
+              testId="archive-name-field"
+              inputTestId="archive-name"
+              value={archiveName}
+              onChange={(event) => setArchiveName(event.target.value)}
+            />
             <p className={styles.hint}>{t("archive.formats")}</p>
           </>
         ) : (
@@ -163,24 +161,21 @@ export function ArchiveDialog({
         )}
 
         <div className={styles.actions}>
-          <button
-            type="button"
-            className={styles.primary}
+          <Button
+            variant="primary"
             disabled={busy}
             onClick={() => void run()}
-            data-testid="archive-run"
+            testId="archive-run"
           >
             {mode.kind === "create" ? t("archive.create") : t("archive.extract")}
-          </button>
-          <button
-            type="button"
-            className={styles.button}
+          </Button>
+          <Button
             disabled={busy}
             onClick={onClose}
-            data-testid="archive-close"
+            testId="archive-close"
           >
             {t("action.cancel")}
-          </button>
+          </Button>
         </div>
       </div>
     </div>
