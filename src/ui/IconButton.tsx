@@ -17,12 +17,14 @@ export function IconButton({
   label,
   children,
   active = false,
+  variant = "ghost",
   className,
   ...rest
 }: IconButtonProps): JSX.Element {
   return (
     <Button
       {...rest}
+      variant={variant}
       aria-label={label}
       aria-pressed={active}
       className={`${styles.iconButton} ${active ? styles.active : ""} ${

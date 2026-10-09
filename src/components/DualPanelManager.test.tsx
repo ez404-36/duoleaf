@@ -1164,9 +1164,7 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     expect(menu).toBeInTheDocument();
     expect(screen.getByTestId("context-menu-rename")).toHaveTextContent("Переименовать");
     expect(screen.getByTestId("context-menu-trash")).toHaveTextContent("В корзину");
-    expect(screen.getByTestId("context-menu-delete")).toHaveTextContent(
-      "Удалить безвозвратно",
-    );
+    expect(screen.getByTestId("context-menu-delete")).toHaveTextContent("Удалить");
     expect(screen.getByTestId("context-menu-properties")).toHaveTextContent("Свойства");
     expect(screen.getByTestId("context-menu-multiRename")).toHaveTextContent(
       "Групповое переименование",
@@ -1226,7 +1224,7 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     );
   });
 
-  it("пункт «Удалить безвозвратно» вызывает deletePath после подтверждения", async () => {
+  it("пункт «Удалить» вызывает deletePath после подтверждения", async () => {
     const user = userEvent.setup();
     const deps = makeDeps();
     await renderReady(deps);
@@ -3073,6 +3071,15 @@ describe("DualPanelManager — общий тулбар режимов отобр
     await renderReady(deps);
     // Единственный общий тулбар (не по одному на панель).
     expect(screen.getAllByTestId("view-mode-toolbar")).toHaveLength(1);
+  });
+
+  it("быстрый доступ и режимы отображения разделены декоративной чертой", async () => {
+    await renderReady(makeDeps());
+    const divider = screen.getByTestId("toolbar-groups-divider");
+    expect(divider).toHaveAttribute("aria-hidden", "true");
+    // HotlistButton оборачивается в Tooltip, поэтому сравниваем его wrapper.
+    expect(screen.getByTestId("hotlist-button").parentElement).toBe(divider.previousElementSibling);
+    expect(divider.nextElementSibling).toHaveAttribute("data-testid", "view-mode-toolbar");
   });
 
   it("переключение режима меняет обе панели", async () => {

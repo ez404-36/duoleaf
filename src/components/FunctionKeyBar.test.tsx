@@ -126,7 +126,7 @@ describe("FunctionKeyBar", () => {
       { locale: "en" },
     );
     expect(screen.getByTestId("fkey-copy")).toHaveAccessibleName("F5 — Copy");
-    expect(screen.getByTestId("fkey-delete")).toHaveAccessibleName("F8 — Delete permanently");
+    expect(screen.getByTestId("fkey-delete")).toHaveAccessibleName("F8 — Delete");
     expect(screen.getByTestId("fkey-view")).toHaveTextContent("F3");
   });
 

@@ -2386,7 +2386,7 @@ export function DualPanelManager({
   );
 
   // Пункты контекстного меню (ПКМ) для записи панели `side`: Переименовать /
-  // В корзину / Удалить безвозвратно / Свойства. Клик ПКМ уже выделил ровно
+  // В корзину / Удалить / Свойства. Клик ПКМ уже выделил ровно
   // эту запись (см. `FilePanel.onRowContextMenu`), поэтому направленные
   // операции (renameIn/trashIn/deleteIn) сработают именно над ней.
   const contextMenuItemsFor = useCallback(
@@ -2620,6 +2620,11 @@ export function DualPanelManager({
       )}
       <div className={styles.viewModeBar}>
         <HotlistButton onClick={() => setHotlistOpen(true)} />
+        <span
+          aria-hidden="true"
+          className={styles.toolbarDivider}
+          data-testid="toolbar-groups-divider"
+        />
         <ViewModeToolbar />
       </div>
       <div className={styles.panelColumn}>

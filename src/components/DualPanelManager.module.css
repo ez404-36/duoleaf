@@ -25,6 +25,19 @@
 }
 
 /*
+ * Разделитель двух смысловых групп: точка входа в Directory Hotlist и
+ * переключатель представления. Декоративный и не участвует в обходе
+ * assistive technology — группировку передает порядок кнопок и их подписи.
+ */
+.toolbarDivider {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  background: var(--color-border-strong);
+}
+
+/*
  * Колонка панели: общая верхняя строка (host + user + disk + свободное
  * место, auto) → строка вкладок (auto) → файловая панель (1fr). min-height:0
  * обязателен, чтобы вложенный список FilePanel (overflow:auto) корректно

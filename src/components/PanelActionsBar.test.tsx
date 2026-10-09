@@ -109,7 +109,7 @@ describe("PanelActionsBar", () => {
     expect(screen.getByTestId("action-mkdir")).toHaveAccessibleName("Новая папка");
     expect(screen.getByTestId("action-search")).toHaveAccessibleName("Поиск в этой папке");
     expect(screen.getByTestId("action-rename")).toHaveAccessibleName("Переименовать");
-    expect(screen.getByTestId("action-delete")).toHaveAccessibleName("Удалить безвозвратно");
+    expect(screen.getByTestId("action-delete")).toHaveAccessibleName("Удалить");
   });
 
   it("наведение на кнопку показывает кастомный тултип с пояснением", async () => {

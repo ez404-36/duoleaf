@@ -8,7 +8,7 @@ function items(overrides?: Partial<ContextMenuItem>[]): ContextMenuItem[] {
   const base: ContextMenuItem[] = [
     { key: "rename", label: "Переименовать", onSelect: vi.fn() },
     { key: "trash", label: "В корзину", onSelect: vi.fn() },
-    { key: "delete", label: "Удалить безвозвратно", onSelect: vi.fn(), danger: true },
+    { key: "delete", label: "Удалить", onSelect: vi.fn(), danger: true },
     { key: "properties", label: "Свойства", onSelect: vi.fn() },
   ];
   if (overrides === undefined) {
@@ -25,7 +25,7 @@ describe("ContextMenu", () => {
     expect(Array.from(buttons).map((b) => b.textContent)).toEqual([
       "Переименовать",
       "В корзину",
-      "Удалить безвозвратно",
+      "Удалить",
       "Свойства",
     ]);
   });
