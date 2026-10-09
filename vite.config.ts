@@ -10,6 +10,13 @@ const server: ServerOptions = {
   port: 1540,
   strictPort: true,
   host: host ?? false,
+  // WebKitGTK кэширует dev-ответы Vite с `no-cache`; на повторном запуске он
+  // проходит по сотням записей дискового кэша по ~250 мс, из-за чего окно
+  // остаётся белым 30–60 с. `no-store` сохраняет локальный HTTP-кэш пустым:
+  // Vite на localhost отвечает за миллисекунды, поэтому кэш тут не нужен.
+  headers: {
+    "Cache-Control": "no-store",
+  },
   watch: {
     ignored: ["**/src-tauri/**"],
   },
