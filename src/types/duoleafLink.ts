@@ -19,6 +19,8 @@ export interface DuoleafLinkStatus {
   readonly port: number | null;
   readonly host: string;
   readonly root: string | null;
+  /** Короткий код сопряжения телевизора (при запущенном канале). */
+  readonly tvPairingCode: string | null;
   readonly idleSecs: number;
   readonly endpoints: readonly DuoleafLinkEndpoint[];
   /** SHA-256 fingerprint leaf-сертификата канала (при запущенном канале). */
@@ -101,6 +103,7 @@ export function isDuoleafLinkStatus(value: unknown): value is DuoleafLinkStatus 
     (v.port === null || typeof v.port === "number") &&
     typeof v.host === "string" &&
     (v.root === null || typeof v.root === "string") &&
+    (v.tvPairingCode === null || typeof v.tvPairingCode === "string") &&
     typeof v.idleSecs === "number" &&
     Array.isArray(v.endpoints) &&
     v.endpoints.every(isDuoleafLinkEndpoint)

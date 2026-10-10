@@ -128,4 +128,31 @@ describe("duoleaf_link webui", () => {
     expect(WEBUI).toMatch(/Откройте свежую ссылку из приложения/);
     expect(WEBUI).toMatch(/Open the fresh link from the app/);
   });
+
+  it("TV Mode подключается по /tv через код сопряжения, а не токен в URL", () => {
+    expect(WEBUI).toContain('id="tvPair"');
+    expect(WEBUI).toContain('id="tvCode"');
+    expect(WEBUI).toMatch(/TV_MODE\s*=.*pathname/);
+    expect(WEBUI).toContain('"/tv"');
+    expect(WEBUI).toContain('"/api/tv/pair"');
+    // Pairing обменивает код на токен; сам токен не попадает в адрес страницы.
+    expect(WEBUI).toMatch(/TOKEN\s*=\s*result\.body\.token/);
+    expect(WEBUI).toMatch(/tv-pairing/);
+    expect(WEBUI).toMatch(/body\.tv\s+/);
+    // Директории доступны пульту: фокус + Enter/Space, не только click.
+    expect(WEBUI).toMatch(/nm\.tabIndex\s*=\s*0/);
+    expect(WEBUI).toMatch(/nm\.setAttribute\("role",\s*"button"\)/);
+    expect(WEBUI).toMatch(/e\.key === "Enter" \|\| e\.key === " "/);
+    // На ТВ не показываем «Поделиться папкой»: partial FSA мгновенно падает
+    // и выглядит как мигающее сообщение. Передача из ТВ-хранилища — будущий
+    // companion-клиент, а не браузерный share.
+    expect(WEBUI).toContain('id="shareSection"');
+    expect(WEBUI).toMatch(/shareSection"\)\.hidden\s*=\s*true/);
+    expect(WEBUI).toMatch(/drop"\)\.hidden\s*=\s*true/);
+    // Место сохранения выбирает браузер; страница обязана объяснить это сразу
+    // и повторить в статусе успешной загрузки.
+    expect(WEBUI).toMatch(/менеджер загрузок/);
+    expect(WEBUI).toMatch(/T\.tvSaved/);
+    expect(WEBUI).toMatch(/if\s*\(!TV_MODE\)\s*\{\s*document\.getElementById\("t-upTarget"\)\.textContent\s*=\s*T\.upTarget\(cwd\);/);
+  });
 });

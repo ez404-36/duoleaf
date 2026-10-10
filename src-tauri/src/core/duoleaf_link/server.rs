@@ -14,9 +14,9 @@
 //! Активность авторизованных запросов пишется в `last_activity` — по ней фасад
 //! принимает решение об idle-автостопе.
 
-use std::io;
 use std::collections::{HashMap, VecDeque};
 use std::fs;
+use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -41,7 +41,7 @@ use tokio::sync::{mpsc, RwLock, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 use super::sandbox::{self, SandboxError, TEMP_PREFIX};
-use super::token::SessionToken;
+use super::token::{normalize_tv_code, SessionToken};
 use super::webui;
 
 /// Порог накопления байт между событиями прогресса upload (128 КиБ).
@@ -95,13 +95,26 @@ pub enum DuoleafLinkEvent {
     /// Прогресс загрузки (троттлинг по [`PROGRESS_CHUNK`]).
     UploadProgress { id: String, bytes: u64 },
     /// Файл долетел и зафиксирован в корне.
-    UploadDone { id: String, name: String, final_name: String, bytes: u64 },
+    UploadDone {
+        id: String,
+        name: String,
+        final_name: String,
+        bytes: u64,
+    },
     /// Загрузка сорвалась (сеть/диск/лимит).
-    UploadFailed { id: String, name: String, message: String },
+    UploadFailed {
+        id: String,
+        name: String,
+        message: String,
+    },
     /// Устройство начал скачивать файл/ZIP с ПК.
     DownloadStarted { id: String, name: String, size: u64 },
     /// Скачивание завершено (поток дочитан до конца).
-    DownloadDone { id: String, name: String, bytes: u64 },
+    DownloadDone {
+        id: String,
+        name: String,
+        bytes: u64,
+    },
     /// Корневая директория пропала — цель нужно перепризначить.
     TargetMissing,
     /// Канал остановлен (idle-автостоп или вручную).
@@ -320,7 +333,10 @@ impl ServerState {
             .lock()
             .expect("pending_fetches мьютекс")
             .clear();
-        self.device_jobs.lock().expect("device_jobs мьютекс").clear();
+        self.device_jobs
+            .lock()
+            .expect("device_jobs мьютекс")
+            .clear();
     }
 
     /// Текущий корень песочницы.
@@ -460,6 +476,10 @@ pub fn router(state: Arc<ServerState>) -> Router {
         ));
     Router::new()
         .route("/", get(index))
+        .route("/tv", get(index))
+        // Pairing телевизора — до auth-слоя: он сам проверяет короткий код и
+        // переиспользует rate-limit неудачных попыток.
+        .route("/api/tv/pair", post(tv_pair))
         .merge(api)
         // Host-gate — снаружи auth: чужой Host отсекается до сравнения
         // токена (fail closed при отсутствии Host).
@@ -553,12 +573,11 @@ fn is_host_allowed(host: &str, allowed: &[String]) -> bool {
 /// и `/api/*`; отсутствие authority — fail closed (заимствовано из
 /// proc_mix, дополнено h2-веткой: без неё браузеры, согласовавшие h2 по
 /// ALPN, получали 403 на всё).
-async fn host_gate(
-    State(state): State<Arc<ServerState>>,
-    req: Request,
-    next: Next,
-) -> Response {
-    let header_host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok());
+async fn host_gate(State(state): State<Arc<ServerState>>, req: Request, next: Next) -> Response {
+    let header_host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok());
     let received = header_host
         .map(ToOwned::to_owned)
         .or_else(|| req.uri().host().map(str::to_owned));
@@ -572,7 +591,10 @@ async fn host_gate(
         // устройству. Значение уже провалидировано как ASCII (to_str).
         return err_json(
             StatusCode::FORBIDDEN,
-            &format!("forbidden host: {}", received.as_deref().unwrap_or("<none>")),
+            &format!(
+                "forbidden host: {}",
+                received.as_deref().unwrap_or("<none>")
+            ),
         );
     }
     next.run(req).await
@@ -717,7 +739,10 @@ fn append_log(path: &Path, line: &str) -> io::Result<()> {
         let _ = fs::rename(path, PathBuf::from(rotated));
     }
     use std::io::Write;
-    let mut f = fs::OpenOptions::new().create(true).append(true).open(path)?;
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
     f.write_all(line.as_bytes())
 }
 
@@ -732,6 +757,50 @@ fn query_param(query: Option<&str>, key: &str) -> Option<String> {
 
 async fn index() -> Html<&'static str> {
     Html(webui::PAGE)
+}
+
+/// Тело запроса сопряжения телевизора.
+#[derive(Deserialize)]
+struct TvPairPayload {
+    code: String,
+}
+
+/// Ответ успешного сопряжения: только полный session token (по HTTPS).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TvPairResponse {
+    token: String,
+}
+
+/// Обменивает короткий код сопряжения телевизора на полный session token.
+///
+/// Endpoint находится вне `auth_middleware`, но попадает под Host-gate.
+/// Ошибки кода считаются auth-попытками: тот же IP-лимит закрывает перебор
+/// 40-битного кода за короткое окно. Успех также считается активностью.
+async fn tv_pair(
+    State(state): State<Arc<ServerState>>,
+    peer: ConnectInfo<SocketAddr>,
+    Json(payload): Json<TvPairPayload>,
+) -> Response {
+    let ip = peer.0.ip();
+    if state.auth_fail_exceeded(ip) {
+        return err_json(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many failed attempts, retry later",
+        );
+    }
+    let code = normalize_tv_code(&payload.code);
+    if state.cfg.token.verify_tv_code(&code) {
+        state.touch();
+        state.auth_fail_reset(ip);
+        Json(TvPairResponse {
+            token: state.cfg.token.as_str().to_owned(),
+        })
+        .into_response()
+    } else {
+        state.auth_fail_record(ip);
+        err_json(StatusCode::UNAUTHORIZED, "invalid pairing code")
+    }
 }
 
 #[derive(Serialize)]
@@ -834,7 +903,11 @@ async fn upload(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
-    state.emit(DuoleafLinkEvent::UploadStarted { id: id.clone(), name: name.clone(), size: expected });
+    state.emit(DuoleafLinkEvent::UploadStarted {
+        id: id.clone(),
+        name: name.clone(),
+        size: expected,
+    });
 
     // Temp пишем рядом с целью — иначе параллельные upload-ы в одну папку
     // делят один temp-каталог и порождают «.duoleaf-<id>.part» под именами,
@@ -859,9 +932,10 @@ async fn upload(
             // Лучшее усилие: не оставлять мусорный temp при ошибке.
             let _ = tokio::fs::remove_file(&temp).await;
             let (status, message) = match &failure {
-                UploadFailure::Oversize(max) => {
-                    (StatusCode::PAYLOAD_TOO_LARGE, format!("превышен лимит размера ({max} байт)"))
-                }
+                UploadFailure::Oversize(max) => (
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    format!("превышен лимит размера ({max} байт)"),
+                ),
                 UploadFailure::Other(m) => (StatusCode::INTERNAL_SERVER_ERROR, m.clone()),
             };
             state.emit(DuoleafLinkEvent::UploadFailed {
@@ -915,10 +989,15 @@ async fn stream_to_file(
         since_progress += chunk.len() as u64;
         if since_progress >= PROGRESS_CHUNK {
             since_progress = 0;
-            state.emit(DuoleafLinkEvent::UploadProgress { id: id.to_string(), bytes: written });
+            state.emit(DuoleafLinkEvent::UploadProgress {
+                id: id.to_string(),
+                bytes: written,
+            });
         }
     }
-    file.flush().await.map_err(|e| other(format!("ошибка записи: {e}")))?;
+    file.flush()
+        .await
+        .map_err(|e| other(format!("ошибка записи: {e}")))?;
     drop(file);
     tokio::fs::rename(temp, final_path)
         .await
@@ -1069,7 +1148,11 @@ async fn list(State(state): State<Arc<ServerState>>, Query(q): Query<PathQuery>)
             .unwrap_or(0);
         entries.push(SharedEntry {
             name,
-            kind: if m.is_dir() { SharedKind::Dir } else { SharedKind::File },
+            kind: if m.is_dir() {
+                SharedKind::Dir
+            } else {
+                SharedKind::File
+            },
             size: m.len(),
             mtime,
         });
@@ -1086,16 +1169,21 @@ async fn list(State(state): State<Arc<ServerState>>, Query(q): Query<PathQuery>)
 fn content_disposition(kind: &str, name: &str) -> HeaderValue {
     let ascii: String = name
         .chars()
-        .map(|c| if c.is_ascii() && c != '"' && c != '\\' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii() && c != '"' && c != '\\' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
-    let encoded: String = name
-        .bytes()
-        .map(|b| format!("%{b:02X}"))
-        .collect();
+    let encoded: String = name.bytes().map(|b| format!("%{b:02X}")).collect();
     HeaderValue::from_str(&format!(
         "{kind}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}"
     ))
-    .unwrap_or_else(|_| HeaderValue::from_str(&format!("{kind}; filename=\"file\"")).expect("валидный fallback"))
+    .unwrap_or_else(|_| {
+        HeaderValue::from_str(&format!("{kind}; filename=\"file\"")).expect("валидный fallback")
+    })
 }
 
 /// Тело ответа из канала продюсера.
@@ -1126,7 +1214,11 @@ impl http_body::Body for ChannelBody {
             Poll::Ready(Some(Err(e))) => Poll::Ready(Some(Err(e))),
             Poll::Ready(None) => {
                 if let Some((sink, id, name)) = self.done.take() {
-                    sink(DuoleafLinkEvent::DownloadDone { id, name, bytes: self.sent });
+                    sink(DuoleafLinkEvent::DownloadDone {
+                        id,
+                        name,
+                        bytes: self.sent,
+                    });
                 }
                 Poll::Ready(None)
             }
@@ -1148,7 +1240,11 @@ async fn serve_file_stream(
     };
     let size = file.metadata().await.map(|m| m.len()).unwrap_or(0);
     let id = random_id();
-    state.emit(DuoleafLinkEvent::DownloadStarted { id: id.clone(), name: name.clone(), size });
+    state.emit(DuoleafLinkEvent::DownloadStarted {
+        id: id.clone(),
+        name: name.clone(),
+        size,
+    });
 
     let (tx, rx) = mpsc::channel::<Result<Vec<u8>, io::Error>>(8);
     tokio::spawn(async move {
@@ -1186,16 +1282,14 @@ async fn serve_file_stream(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
     );
-    response
-        .headers_mut()
-        .insert(header::CONTENT_DISPOSITION, content_disposition("attachment", &name));
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        content_disposition("attachment", &name),
+    );
     response
 }
 
-async fn download(
-    State(state): State<Arc<ServerState>>,
-    Query(q): Query<PathQuery>,
-) -> Response {
+async fn download(State(state): State<Arc<ServerState>>, Query(q): Query<PathQuery>) -> Response {
     let root = state.root().await;
     let path = match sandbox::resolve_in_root(&root, &q.path).await {
         Ok(p) => p,
@@ -1204,7 +1298,10 @@ async fn download(
     match tokio::fs::metadata(&path).await {
         Ok(m) if m.is_file() => {}
         Ok(_) => {
-            return err_json(StatusCode::BAD_REQUEST, "скачивание доступно только для файлов")
+            return err_json(
+                StatusCode::BAD_REQUEST,
+                "скачивание доступно только для файлов",
+            )
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return sandbox_err(&state, SandboxError::NotFound(q.path))
@@ -1293,8 +1390,7 @@ mod tests {
     ) -> (Arc<ServerState>, SessionToken, EventLog) {
         let log: EventLog = Arc::new(StdMutex::new(Vec::new()));
         let sink_log = log.clone();
-        let events: EventSink =
-            Arc::new(move |e| sink_log.lock().expect("лог событий").push(e));
+        let events: EventSink = Arc::new(move |e| sink_log.lock().expect("лог событий").push(e));
         let token = SessionToken::generate();
         let state = ServerState::new(
             ServerConfig {
@@ -1314,10 +1410,7 @@ mod tests {
         builder: axum::http::request::Builder,
         token: &SessionToken,
     ) -> axum::http::request::Builder {
-        builder.header(
-            header::AUTHORIZATION,
-            format!("Bearer {}", token.as_str()),
-        )
+        builder.header(header::AUTHORIZATION, format!("Bearer {}", token.as_str()))
     }
 
     async fn body_bytes(resp: Response) -> Vec<u8> {
@@ -1352,7 +1445,12 @@ mod tests {
     /// эмитит `DownloadDone` асинхронно относительно чтения тела ответа).
     async fn wait_for_kind(log: &EventLog, kind: &str) -> bool {
         for _ in 0..100 {
-            if log.lock().expect("лог событий").iter().any(|e| kind_of(e) == kind) {
+            if log
+                .lock()
+                .expect("лог событий")
+                .iter()
+                .any(|e| kind_of(e) == kind)
+            {
                 return true;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1372,6 +1470,96 @@ mod tests {
         assert!(resp.headers().get(header::CONTENT_TYPE).is_some());
         let bytes = body_bytes(resp).await;
         assert!(!bytes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn tv_page_served_without_token() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, _token, _log) = make_state(tmp.path(), None);
+        let resp = router(state)
+            .oneshot(http_get("/tv").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let html = String::from_utf8(body_bytes(resp).await).unwrap();
+        assert!(html.contains(r#"id="tvPair""#));
+    }
+
+    fn peer(ip: [u8; 4]) -> ConnectInfo<SocketAddr> {
+        ConnectInfo(SocketAddr::new(IpAddr::V4(ip.into()), 50000))
+    }
+
+    fn tv_pair_request(ip: [u8; 4], code: &str) -> axum::http::Request<Body> {
+        http_post("/api/tv/pair")
+            .extension(peer(ip))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({ "code": code })).unwrap(),
+            ))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn tv_pair_accepts_normalized_code_and_returns_session_token() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, token, _log) = make_state(tmp.path(), None);
+        let code = token.tv_pairing_code();
+        let compact: String = code.chars().filter(|c| *c != '-').collect();
+
+        let resp = router(state.clone())
+            .oneshot(tv_pair_request([192, 168, 1, 60], &code.to_lowercase()))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: serde_json::Value = serde_json::from_slice(&body_bytes(resp).await).unwrap();
+        assert_eq!(body["token"], token.as_str());
+
+        // Успешное сопряжение должно давать рабочий токен и сбрасывать лимит IP.
+        let resp = router(state)
+            .oneshot(
+                http_get("/api/health")
+                    .extension(peer([192, 168, 1, 60]))
+                    .header(
+                        header::AUTHORIZATION,
+                        format!("Bearer {}", body["token"].as_str().unwrap()),
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(compact.len() == 8);
+    }
+
+    #[tokio::test]
+    async fn tv_pair_rejects_wrong_code_and_is_rate_limited() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, token, _log) = make_state(tmp.path(), None);
+        let app = router(state);
+        let ip = [192, 168, 1, 61];
+
+        for _ in 0..AUTH_FAIL_LIMIT {
+            let resp = app
+                .clone()
+                .oneshot(tv_pair_request(ip, "0000-0000"))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        }
+        let resp = app
+            .clone()
+            .oneshot(tv_pair_request(ip, "0000-0000"))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+
+        // Даже настоящий код не проходит после исчерпания попыток с IP.
+        let resp = app
+            .oneshot(tv_pair_request(ip, &token.tv_pairing_code()))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
     }
 
     // ── Host-gate (защита от DNS-rebinding, паттерн proc_mix http_server) ───
@@ -1398,7 +1586,11 @@ mod tests {
         // Отсутствие Host — fail closed.
         let resp = app
             .clone()
-            .oneshot(axum::http::Request::get("/api/health").body(Body::empty()).unwrap())
+            .oneshot(
+                axum::http::Request::get("/api/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
@@ -1506,7 +1698,11 @@ mod tests {
         let rotated = tmp.path().join("req.log.1");
         assert!(rotated.exists(), "старый файл переехал в .1");
         assert_eq!(fs::read(&rotated).unwrap().len() as u64, LOG_MAX_BYTES + 1);
-        assert_eq!(fs::read(&log).unwrap(), b"line\n", "новый файл начат с нуля");
+        assert_eq!(
+            fs::read(&log).unwrap(),
+            b"line\n",
+            "новый файл начат с нуля"
+        );
     }
 
     // ── Security-заголовки и rate-limit ─────────────────────────────────────
@@ -1519,10 +1715,15 @@ mod tests {
             .oneshot(http_get("/").body(Body::empty()).unwrap())
             .await
             .unwrap();
-        let csp = resp.headers().get(header::CONTENT_SECURITY_POLICY).expect("CSP");
+        let csp = resp
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .expect("CSP");
         assert!(csp.to_str().unwrap().contains("default-src 'none'"));
         assert_eq!(
-            resp.headers().get(header::X_FRAME_OPTIONS).map(|v| v.to_str().unwrap()),
+            resp.headers()
+                .get(header::X_FRAME_OPTIONS)
+                .map(|v| v.to_str().unwrap()),
             Some("DENY")
         );
         assert_eq!(
@@ -1546,8 +1747,10 @@ mod tests {
             None => http_get(path),
         };
         let mut r = builder.body(Body::empty()).unwrap();
-        r.extensions_mut()
-            .insert(ConnectInfo(SocketAddr::new(std::net::IpAddr::V4(ip), 51000)));
+        r.extensions_mut().insert(ConnectInfo(SocketAddr::new(
+            std::net::IpAddr::V4(ip),
+            51000,
+        )));
         r
     }
 
@@ -1651,7 +1854,10 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
 
         let content = fs::read_to_string(&log_path).expect("журнал записан");
-        assert!(content.contains("GET /api/health?tk=…"), "строка: {content}");
+        assert!(
+            content.contains("GET /api/health?tk=…"),
+            "строка: {content}"
+        );
         assert!(
             !content.contains(token.as_str()),
             "токен не должен попасть в журнал: {content}"
@@ -1773,7 +1979,10 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(json["finalName"], "doc (1).txt");
         assert_eq!(std::fs::read(tmp.path().join("doc.txt")).unwrap(), b"old");
-        assert_eq!(std::fs::read(tmp.path().join("doc (1).txt")).unwrap(), b"new");
+        assert_eq!(
+            std::fs::read(tmp.path().join("doc (1).txt")).unwrap(),
+            b"new"
+        );
     }
 
     #[tokio::test]
@@ -1813,10 +2022,8 @@ mod tests {
         let resp = router(state.clone())
             .oneshot(
                 authed(
-                    http_post(
-                        "/api/upload?name=in_sub.bin&path=subdir",
-                    )
-                    .header(header::CONTENT_LENGTH, 5),
+                    http_post("/api/upload?name=in_sub.bin&path=subdir")
+                        .header(header::CONTENT_LENGTH, 5),
                     &token,
                 )
                 .body(Body::from(b"hello".to_vec()))
@@ -1834,7 +2041,10 @@ mod tests {
 
         let in_sub = std::fs::read(tmp.path().join("subdir").join("in_sub.bin")).unwrap();
         assert_eq!(in_sub, b"hello");
-        assert!(!tmp.path().join("in_sub.bin").exists(), "не должен оказаться в корне");
+        assert!(
+            !tmp.path().join("in_sub.bin").exists(),
+            "не должен оказаться в корне"
+        );
     }
 
     #[tokio::test]
@@ -1843,14 +2053,9 @@ mod tests {
         let (state, token, _log) = make_state(tmp.path(), None);
         let resp = router(state.clone())
             .oneshot(
-                authed(
-                    http_post(
-                        "/api/upload?name=x.bin&path=../escape",
-                    ),
-                    &token,
-                )
-                .body(Body::from(b"x".to_vec()))
-                .unwrap(),
+                authed(http_post("/api/upload?name=x.bin&path=../escape"), &token)
+                    .body(Body::from(b"x".to_vec()))
+                    .unwrap(),
             )
             .await
             .unwrap();
@@ -1864,14 +2069,9 @@ mod tests {
         let (state, token, _log) = make_state(tmp.path(), None);
         let resp = router(state.clone())
             .oneshot(
-                authed(
-                    http_post(
-                        "/api/upload?name=x.bin&path=nope",
-                    ),
-                    &token,
-                )
-                .body(Body::from(b"x".to_vec()))
-                .unwrap(),
+                authed(http_post("/api/upload?name=x.bin&path=nope"), &token)
+                    .body(Body::from(b"x".to_vec()))
+                    .unwrap(),
             )
             .await
             .unwrap();
@@ -1936,7 +2136,9 @@ mod tests {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::CONFLICT);
         let log = log.lock().expect("лог событий");
-        assert!(log.iter().any(|e| matches!(e, DuoleafLinkEvent::TargetMissing)));
+        assert!(log
+            .iter()
+            .any(|e| matches!(e, DuoleafLinkEvent::TargetMissing)));
     }
 
     #[tokio::test]
@@ -1949,12 +2151,15 @@ mod tests {
         let (state, token, _log) = make_state(tmp.path(), None);
 
         let resp = router(state)
-            .oneshot(authed(http_get("/api/list"), &token).body(Body::empty()).unwrap())
+            .oneshot(
+                authed(http_get("/api/list"), &token)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let entries: Vec<SharedEntry> =
-            serde_json::from_slice(&body_bytes(resp).await).unwrap();
+        let entries: Vec<SharedEntry> = serde_json::from_slice(&body_bytes(resp).await).unwrap();
         let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["sub", "A.txt", "b.txt"]);
         assert_eq!(entries[0].kind, SharedKind::Dir);
@@ -1995,8 +2200,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let entries: Vec<SharedEntry> =
-            serde_json::from_slice(&body_bytes(resp).await).unwrap();
+        let entries: Vec<SharedEntry> = serde_json::from_slice(&body_bytes(resp).await).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "inner.txt");
 
@@ -2020,9 +2224,12 @@ mod tests {
 
         let resp = router(state)
             .oneshot(
-                authed(http_get("/api/download?path=%D1%84%D0%B0%D0%B9%D0%BB.txt"), &token)
-                    .body(Body::empty())
-                    .unwrap(),
+                authed(
+                    http_get("/api/download?path=%D1%84%D0%B0%D0%B9%D0%BB.txt"),
+                    &token,
+                )
+                .body(Body::empty())
+                .unwrap(),
             )
             .await
             .unwrap();
@@ -2101,8 +2308,7 @@ mod tests {
         let resp = router(state.clone())
             .oneshot(
                 authed(
-                    http_post("/api/device/list")
-                        .header(header::CONTENT_TYPE, "application/json"),
+                    http_post("/api/device/list").header(header::CONTENT_TYPE, "application/json"),
                     &_token,
                 )
                 .body(Body::from(body))
@@ -2128,8 +2334,7 @@ mod tests {
         let resp = router(state.clone())
             .oneshot(
                 authed(
-                    http_post("/api/device/list")
-                        .header(header::CONTENT_TYPE, "application/json"),
+                    http_post("/api/device/list").header(header::CONTENT_TYPE, "application/json"),
                     &_token,
                 )
                 .body(Body::from(bad_dir))
@@ -2148,8 +2353,7 @@ mod tests {
         let resp = router(state.clone())
             .oneshot(
                 authed(
-                    http_post("/api/device/list")
-                        .header(header::CONTENT_TYPE, "application/json"),
+                    http_post("/api/device/list").header(header::CONTENT_TYPE, "application/json"),
                     &_token,
                 )
                 .body(Body::from(bad_name))
@@ -2168,8 +2372,7 @@ mod tests {
         let resp = router(state)
             .oneshot(
                 authed(
-                    http_post("/api/device/list")
-                        .header(header::CONTENT_TYPE, "application/json"),
+                    http_post("/api/device/list").header(header::CONTENT_TYPE, "application/json"),
                     &_token,
                 )
                 .body(Body::from(bad_kind))
@@ -2196,8 +2399,7 @@ mod tests {
         let resp = router(state.clone())
             .oneshot(
                 authed(
-                    http_post("/api/device/list")
-                        .header(header::CONTENT_TYPE, "application/json"),
+                    http_post("/api/device/list").header(header::CONTENT_TYPE, "application/json"),
                     &token,
                 )
                 .body(Body::from(body))
@@ -2260,7 +2462,10 @@ mod tests {
         assert!(state.device_dir().await.is_none());
         // Через сервис: нет снимка — отказ до регистрации запроса.
         let svc = crate::core::duoleaf_link::DuoleafLinkService::new();
-        let err = svc.fetch_device_file("doc.pdf").await.expect_err("нет канала");
+        let err = svc
+            .fetch_device_file("doc.pdf")
+            .await
+            .expect_err("нет канала");
         assert!(err.contains("не запущен"), "фактическое: {err}");
     }
 
@@ -2302,7 +2507,9 @@ mod tests {
         );
 
         let log = log.lock().expect("лог событий");
-        assert!(log.iter().any(|e| matches!(e, DuoleafLinkEvent::DownloadStarted { .. })));
+        assert!(log
+            .iter()
+            .any(|e| matches!(e, DuoleafLinkEvent::DownloadStarted { .. })));
     }
 
     #[tokio::test]
@@ -2370,8 +2577,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let entries: Vec<SharedEntry> =
-            serde_json::from_slice(&body_bytes(resp).await).unwrap();
+        let entries: Vec<SharedEntry> = serde_json::from_slice(&body_bytes(resp).await).unwrap();
         assert_eq!(entries[0].name, "from-a.txt");
 
         state.set_root(tmp_b.path().to_path_buf()).await;
@@ -2383,8 +2589,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let entries: Vec<SharedEntry> =
-            serde_json::from_slice(&body_bytes(resp).await).unwrap();
+        let entries: Vec<SharedEntry> = serde_json::from_slice(&body_bytes(resp).await).unwrap();
         assert_eq!(entries[0].name, "from-b.txt");
     }
 

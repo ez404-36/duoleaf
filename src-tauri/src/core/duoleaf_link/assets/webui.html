@@ -108,6 +108,28 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   .err-box { color: var(--error); font-size: 14px; display: none; }
   .empty { color: var(--muted); text-align: center; padding: 18px 0; }
+  #tvPair { display: none; }
+  body.tv-pairing #tvPair { display: block; }
+  body.tv-pairing main > section:not(#tvPair) { display: none; }
+  section[hidden] { display: none !important; }
+  body.tv main { max-width: 1000px; }
+  body.tv section { padding: 24px; }
+  body.tv h2 { font-size: 20px; }
+  body.tv ul.files li { padding: 14px 8px; }
+  body.tv ul.files .nm { font-size: 22px; }
+  body.tv ul.files .sz { font-size: 18px; }
+  body.tv button { font-size: 20px; padding: 16px 22px; }
+  body.tv #t-upTarget { font-size: 18px; color: var(--text); }
+  body.tv .xfer .row { font-size: 18px; }
+  body.tv .tvInput {
+    width: min(420px, 100%); margin: 16px 0; padding: 18px;
+    border: 2px solid var(--line); border-radius: var(--radius);
+    background: var(--bg); color: var(--text);
+    font: 32px/1.2 var(--font-mono, monospace); text-align: center;
+    letter-spacing: .16em; text-transform: uppercase;
+  }
+  .tvState { min-height: 24px; font-size: 16px; color: var(--muted); }
+  .tvState.err { color: var(--error); }
 </style>
 </head>
 <body>
@@ -117,7 +139,17 @@
   <span class="pill err" id="status">…</span>
 </header>
 <main>
-  <section>
+  <section id="tvPair">
+    <h2 id="t-tvTitle">Duoleaf Link TV</h2>
+    <input class="tvInput" id="tvCode" inputmode="text" autocomplete="one-time-code" autofocus
+           enterkeyhint="go" spellcheck="false" aria-describedby="t-tvState">
+    <div class="btnrow">
+      <button id="tvConnect" type="button"></button>
+    </div>
+    <p class="tvState" id="t-tvState"></p>
+  </section>
+
+  <section id="uploadSection">
     <h2 id="t-upTitle">Отправить на компьютер</h2>
     <div class="drop" id="drop">
       <div class="big">⬆</div>
@@ -131,7 +163,7 @@
     <div class="xfer" id="xfer"></div>
   </section>
 
-  <section>
+  <section id="shareSection">
     <h2 id="t-shareTitle">Папка этого устройства на компьютере</h2>
     <div class="btnrow">
       <button id="pickDir" class="ghost" type="button"></button>
@@ -161,7 +193,8 @@
   // ── токен из URL-фрагмента (не уходит в HTTP-запросы) ──────────────────
   var m = location.hash.match(/(?:^#|&)tk=([A-Za-z0-9_-]+)/);
   var TOKEN = m ? m[1] : "";
-  if (!TOKEN) {
+  var TV_MODE = location.pathname.replace(/\/+$/, "") === "/tv";
+  if (!TOKEN && !TV_MODE) {
     setStatus(false, "no token");
     document.getElementById("err").style.display = "block";
     document.getElementById("err").textContent = "QR-ссылка повреждена: нет токена.";
@@ -214,6 +247,19 @@
       netErr: "network error"
     }
   }[L];
+  T.tvTitle = "Duoleaf Link TV";
+  T.tvConnect = L === "ru" ? "Подключить" : "Connect";
+  T.tvHint = L === "ru"
+    ? "Введите код из диалога Duoleaf на компьютере"
+    : "Enter the code from the Duoleaf dialog on your computer";
+  T.tvWrong = L === "ru" ? "Неверный код сопряжения" : "Invalid pairing code";
+  T.tvLimit = L === "ru" ? "Слишком много попыток — подождите минуту" : "Too many attempts — wait a minute";
+  T.tvNetwork = L === "ru" ? "Нет связи с компьютером" : "Cannot reach the computer";
+  T.tvTransfers = L === "ru" ? "Передачи" : "Transfers";
+  T.tvDownloads = L === "ru"
+    ? "Файл сохраняет браузер: откройте его менеджер загрузок (например, в Chrome — «Загрузки»)."
+    : "The browser saves the file: open its download manager (in Chrome, Downloads).";
+  T.tvSaved = L === "ru" ? "сохранено браузером" : "saved by browser";
   document.getElementById("t-upTitle").textContent = T.upTitle;
   document.getElementById("t-upHint").textContent = T.upHint;
   document.getElementById("t-filesTitle").textContent = T.files;
@@ -223,6 +269,77 @@
   document.getElementById("dlSelected").textContent = T.dlOne;
   document.getElementById("dlZip").textContent = T.dlZip;
   document.getElementById("t-hint").textContent = T.hint;
+
+  if (TV_MODE) {
+    document.body.classList.add("tv");
+    // TV-браузеры обычно не дают ни надёжного выбора файлов, ни доступа к
+    // общей папке устройства. Прячем эти сценарии, но оставляем список
+    // передач: он показывает прогресс и результат скачивания.
+    document.getElementById("shareSection").hidden = true;
+    document.getElementById("drop").hidden = true;
+    document.getElementById("t-upTitle").textContent = T.tvTransfers;
+    document.getElementById("t-upTarget").textContent = T.tvDownloads;
+    document.getElementById("t-tvTitle").textContent = T.tvTitle;
+    document.getElementById("tvConnect").textContent = T.tvConnect;
+    if (!TOKEN) {
+      document.body.classList.add("tv-pairing");
+      setupTvPairing();
+      return;
+    }
+    startConnected();
+    return;
+  }
+
+  startConnected();
+
+  // ── сопряжение телевизора коротким кодом ───────────────────────────────
+  // TV-браузер не умеет сканировать QR. Код выводит ПК; в ответ на успех
+  // сервер отдаёт полный session token только по HTTPS и не пишет его в URL.
+  function setupTvPairing() {
+    var input = document.getElementById("tvCode");
+    var button = document.getElementById("tvConnect");
+    var state = document.getElementById("t-tvState");
+    input.value = "";
+    state.textContent = T.tvHint;
+
+    function pair() {
+      var code = input.value.trim();
+      if (!code) { return; }
+      button.disabled = true;
+      state.classList.remove("err");
+      state.textContent = "…";
+      fetch("/api/tv/pair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: code })
+      }).then(function (r) {
+        return r.json().then(function (body) { return { status: r.status, body: body }; });
+      }).then(function (result) {
+        if (result.status === 200 && typeof result.body.token === "string") {
+          TOKEN = result.body.token;
+          document.body.classList.remove("tv-pairing");
+          startConnected();
+          return;
+        }
+        button.disabled = false;
+        state.classList.add("err");
+        state.textContent = result.status === 401 ? T.tvWrong
+          : result.status === 429 ? T.tvLimit : T.tvNetwork;
+      }).catch(function () {
+        button.disabled = false;
+        state.classList.add("err");
+        state.textContent = T.tvNetwork;
+      });
+    }
+
+    button.addEventListener("click", pair);
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); pair(); }
+    });
+  }
+
+  // ── подключенная страница устройства/телевизора ────────────────────────
+  function startConnected() {
 
   // ── API ─────────────────────────────────────────────────────────────────
   function api(path, opts) {
@@ -528,7 +645,9 @@
         renderCrumbs();
         refreshButtons();
         filesEl.innerHTML = "";
-        document.getElementById("t-upTarget").textContent = T.upTarget(cwd);
+        if (!TV_MODE) {
+          document.getElementById("t-upTarget").textContent = T.upTarget(cwd);
+        }
         document.getElementById("t-empty").style.display =
           entries.length ? "none" : "block";
         entries.forEach(function (e) {
@@ -546,7 +665,16 @@
           nm.className = "nm"; nm.textContent = e.name;
           if (e.kind === "dir") {
             nm.style.cursor = "pointer";
-            nm.addEventListener("click", function () { loadDir(relOf); });
+            nm.tabIndex = 0;
+            nm.setAttribute("role", "button");
+            function openDir() { loadDir(relOf); }
+            nm.addEventListener("click", openDir);
+            nm.addEventListener("keydown", function (e) {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                openDir();
+              }
+            });
           }
           var sz = document.createElement("span");
           sz.className = "sz";
@@ -625,6 +753,9 @@
             bar.value = bar.max;
           }
           row.className = "row done";
+          if (TV_MODE) {
+            sizeEl.textContent = (blob && blob.size ? fmtSize(blob.size) + " · " : "") + T.tvSaved;
+          }
           var a = document.createElement("a");
           a.href = URL.createObjectURL(blob);
           a.download = filename;
@@ -677,6 +808,7 @@
   });
 
   loadDir("");
+  }
 })();
 </script>
 </body>

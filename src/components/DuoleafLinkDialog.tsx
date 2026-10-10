@@ -79,6 +79,15 @@ export interface DuoleafLinkDialogProps {
 /** Верхний предел списка трансферов (старые строки вытесняются). */
 const MAX_ROWS = 50;
 
+/** Строит адрес TV-режима из URL обычного устройства (токен не нужен). */
+function tvEndpointUrl(deviceUrl: string): string {
+  const url = new URL(deviceUrl);
+  url.pathname = "/tv";
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+}
+
 /**
  * Диалог Duoleaf Link: QR-карточка подключения, выбор целевой папки, список
  * трансферов и управление каналом. Кастомный overlay (паттерн ArchiveDialog).
@@ -489,6 +498,25 @@ export function DuoleafLinkDialog({
             </div>
             {copied && <p className={styles.copiedHint}>{t("duoleafLink.copied")}</p>}
           </div>
+        )}
+
+        {running && status !== null && endpoint !== undefined && (
+          <section className={styles.tvCard} data-testid="duoleaf-link-tv">
+            <h3 className={styles.tvTitle}>{t("duoleafLink.tv.title")}</h3>
+            <p className={styles.tvHint}>{t("duoleafLink.tv.hint")}</p>
+            <div className={styles.tvRow}>
+              <span className={styles.tvLabel}>{t("duoleafLink.tv.url")}</span>
+              <code className={styles.tvUrl} data-testid="duoleaf-link-tv-url">
+                {tvEndpointUrl(endpoint.url)}
+              </code>
+            </div>
+            <div className={styles.tvRow}>
+              <span className={styles.tvLabel}>{t("duoleafLink.tv.code")}</span>
+              <code className={styles.tvCode} data-testid="duoleaf-link-tv-code">
+                {status.tvPairingCode}
+              </code>
+            </div>
+          </section>
         )}
 
         <label className={styles.field}>

@@ -13,6 +13,7 @@ const stopped: DuoleafLinkStatus = {
   port: null,
   host: "pc",
   root: null,
+  tvPairingCode: null,
   idleSecs: 0,
   tlsFingerprint: null,
   endpoints: [],
@@ -23,6 +24,7 @@ const running: DuoleafLinkStatus = {
   port: 53123,
   host: "pc",
   root: "/home/user/docs",
+  tvPairingCode: "ABCD-EFGH",
   idleSecs: 2,
   tlsFingerprint: "a".repeat(64),
   endpoints: [
@@ -98,6 +100,17 @@ describe("DuoleafLinkDialog — жизненный цикл", () => {
     expect(screen.getByTestId("duoleaf-link-qr-image").querySelector("svg")).not.toBeNull();
     // Инпут цели синхронизирован с корнем сервера.
     expect(screen.getByTestId("duoleaf-link-target")).toHaveValue("/home/user/docs");
+  });
+
+  it("TV Mode показывает адрес /tv и код сопряжения без токена", async () => {
+    const deps = makeDeps({ status: vi.fn(() => Promise.resolve(running)) });
+    renderDialog(deps);
+
+    expect(await screen.findByTestId("duoleaf-link-tv")).toBeInTheDocument();
+    expect(screen.getByTestId("duoleaf-link-tv-url")).toHaveTextContent(
+      "http://192.168.1.42:53123/tv",
+    );
+    expect(screen.getByTestId("duoleaf-link-tv-code")).toHaveTextContent("ABCD-EFGH");
   });
 
   it("старт запускает канал с целью и сообщает onTargetApplied", async () => {

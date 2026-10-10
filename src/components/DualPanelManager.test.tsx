@@ -3893,6 +3893,7 @@ describe("DualPanelManager — Phone Link", () => {
     port: 53123,
     host: "pc",
     root: "/home",
+    tvPairingCode: "ABCD-EFGH",
     idleSecs: 0,
     endpoints: [],
   };

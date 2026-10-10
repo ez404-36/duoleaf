@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::mdns;
 use super::net;
-use super::server::{self, EventSink, DuoleafLinkEvent, ServerConfig, ServerState, StopReason};
+use super::server::{self, DuoleafLinkEvent, EventSink, ServerConfig, ServerState, StopReason};
 use super::token::SessionToken;
 
 /// Idle-автостоп: 15 минут без авторизованных запросов закрывают канал.
@@ -62,6 +62,8 @@ pub struct DuoleafLinkStatus {
     pub host: String,
     /// Текущий корень песочницы (при запущенном канале).
     pub root: Option<String>,
+    /// Короткий код сопряжения телевизора (при запущенном канале).
+    pub tv_pairing_code: Option<String>,
     /// Секунд с последнего авторизованного запроса устройства.
     pub idle_secs: u64,
     /// Кандидаты подключения (основной первым; QR у каждого свой).
@@ -111,6 +113,8 @@ struct Running {
     endpoints: Vec<DuoleafLinkEndpoint>,
     /// SHA-256 fingerprint leaf-сертификата текущего канала.
     tls_fingerprint: String,
+    /// Код сопряжения телевизора текущего канала.
+    tv_pairing_code: String,
     /// Задача сервера: `stop()` ждёт её завершения — к моменту возврата порт
     /// уже освобождён, и повторный старт на тот же порт не гоняется с
     /// умирающим слушателем (заимствовано из proc_mix `http_server`).
@@ -151,8 +155,15 @@ impl DuoleafLinkService {
         events: EventSink,
         port: Option<u16>,
     ) -> Result<DuoleafLinkStatus, DuoleafLinkStartError> {
-        self.start_with(root, events, port, &net::lan_ipv4_candidates(), IDLE_TIMEOUT, IDLE_CHECK_INTERVAL)
-            .await
+        self.start_with(
+            root,
+            events,
+            port,
+            &net::lan_ipv4_candidates(),
+            IDLE_TIMEOUT,
+            IDLE_CHECK_INTERVAL,
+        )
+        .await
     }
 
     /// Запуск с фиксированными кандидатами и таймаутами (изолированность
@@ -178,15 +189,17 @@ impl DuoleafLinkService {
         }
         // Один слушатель на 0.0.0.0 обслуживает все кандидаты: порт общий,
         // QR различаются только IP-хостом. Порт 0 = ОС выбирает свободный.
-        let listener = TcpListener::bind(("0.0.0.0", port.unwrap_or(0))).await.map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AddrInUse {
-                DuoleafLinkStartError::PortInUse {
-                    port: port.unwrap_or(0),
+        let listener = TcpListener::bind(("0.0.0.0", port.unwrap_or(0)))
+            .await
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AddrInUse {
+                    DuoleafLinkStartError::PortInUse {
+                        port: port.unwrap_or(0),
+                    }
+                } else {
+                    DuoleafLinkStartError::StartFailed(format!("порт {:#?}: {e}", port))
                 }
-            } else {
-                DuoleafLinkStartError::StartFailed(format!("порт {:#?}: {e}", port))
-            }
-        })?;
+            })?;
         let port = listener
             .local_addr()
             .map_err(|e| DuoleafLinkStartError::StartFailed(e.to_string()))?
@@ -195,6 +208,7 @@ impl DuoleafLinkService {
         // Токен ротируется на каждый старт: прошедшая сессия не переживает рестарт.
         let token = SessionToken::generate();
         let endpoints = build_endpoints(candidates, port, &token)?;
+        let tv_pairing_code = token.tv_pairing_code();
 
         let state = ServerState::new(
             ServerConfig {
@@ -220,12 +234,10 @@ impl DuoleafLinkService {
         // TLS-материал: CA на машину + leaf на старт, SAN=локальные LAN-IP.
         let tls = match crate::core::duoleaf_link::tls::load_or_create_ca() {
             Ok(ca) => ca
-                    .issue_leaf(candidates)
-                    .map_err(|e| DuoleafLinkStartError::StartFailed(format!("TLS: {e}")))?,
+                .issue_leaf(candidates)
+                .map_err(|e| DuoleafLinkStartError::StartFailed(format!("TLS: {e}")))?,
             Err(e) => {
-                return Err(DuoleafLinkStartError::StartFailed(format!(
-                    "TLS CA: {e}"
-                )));
+                return Err(DuoleafLinkStartError::StartFailed(format!("TLS CA: {e}")));
             }
         };
         let tls_fingerprint = tls.leaf_fingerprint_sha256.clone();
@@ -249,7 +261,9 @@ impl DuoleafLinkService {
                     _ = idle_shutdown.cancelled() => break,
                 }
                 if idle_state.idle_secs() >= idle_timeout.as_secs() {
-                    idle_state.emit_public(DuoleafLinkEvent::Stopped { reason: StopReason::Idle });
+                    idle_state.emit_public(DuoleafLinkEvent::Stopped {
+                        reason: StopReason::Idle,
+                    });
                     // Как и в `stop()`: goodbye до закрытия сокета, затем ждём
                     // фактического завершения сервера.
                     if let Some(r) = idle_inner.lock().await.take() {
@@ -269,6 +283,7 @@ impl DuoleafLinkService {
             port: Some(port),
             host: net::host_label(),
             root: Some(state.root().await.to_string_lossy().into_owned()),
+            tv_pairing_code: Some(tv_pairing_code.clone()),
             idle_secs: state.idle_secs(),
             endpoints: endpoints.clone(),
             tls_fingerprint: Some(tls_fingerprint.clone()),
@@ -279,6 +294,7 @@ impl DuoleafLinkService {
             port,
             endpoints,
             tls_fingerprint,
+            tv_pairing_code,
             serve: serve_task,
             mdns: mdns_announcer,
         });
@@ -292,8 +308,9 @@ impl DuoleafLinkService {
         match guard.take() {
             Some(r) => {
                 r.state.clear_device_dir().await;
-                r.state
-                    .emit_public(DuoleafLinkEvent::Stopped { reason: StopReason::Manual });
+                r.state.emit_public(DuoleafLinkEvent::Stopped {
+                    reason: StopReason::Manual,
+                });
                 // Goodbye-анонс уходит ДО закрытия сокета — кэши соседей
                 // истекают сразу (порядок proc_mix `http_server`).
                 if let Some(m) = r.mdns {
@@ -381,6 +398,7 @@ impl DuoleafLinkService {
                 port: None,
                 host: net::host_label(),
                 root: None,
+                tv_pairing_code: None,
                 idle_secs: 0,
                 endpoints: Vec::new(),
                 tls_fingerprint: None,
@@ -390,6 +408,7 @@ impl DuoleafLinkService {
                 port: Some(r.port),
                 host: net::host_label(),
                 root: Some(r.state.root().await.to_string_lossy().into_owned()),
+                tv_pairing_code: Some(r.tv_pairing_code.clone()),
                 idle_secs: r.state.idle_secs(),
                 endpoints: r.endpoints.clone(),
                 tls_fingerprint: Some(r.tls_fingerprint.clone()),
@@ -424,8 +443,8 @@ fn build_endpoints(
         .iter()
         .map(|ip| {
             let url = format!("https://{ip}:{port}/#tk={}", token.as_str());
-            let qr_svg = qr_svg(&url)
-                .map_err(|e| DuoleafLinkStartError::StartFailed(format!("QR: {e}")))?;
+            let qr_svg =
+                qr_svg(&url).map_err(|e| DuoleafLinkStartError::StartFailed(format!("QR: {e}")))?;
             Ok(DuoleafLinkEndpoint {
                 ip: ip.to_string(),
                 port,
@@ -434,8 +453,13 @@ fn build_endpoints(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let url = format!("https://{}:{port}/#tk={}", mdns::MDNS_HOST_LABEL, token.as_str());
-    let qr_svg = qr_svg(&url).map_err(|e| DuoleafLinkStartError::StartFailed(format!("QR: {e}")))?;
+    let url = format!(
+        "https://{}:{port}/#tk={}",
+        mdns::MDNS_HOST_LABEL,
+        token.as_str()
+    );
+    let qr_svg =
+        qr_svg(&url).map_err(|e| DuoleafLinkStartError::StartFailed(format!("QR: {e}")))?;
     endpoints.push(DuoleafLinkEndpoint {
         ip: mdns::MDNS_HOST_LABEL.to_string(),
         port,
@@ -477,7 +501,10 @@ mod tests {
     fn log_sink() -> (EventSink, EventLog) {
         let log: EventLog = Arc::new(StdMutex::new(Vec::new()));
         let sink_log = log.clone();
-        (Arc::new(move |e| sink_log.lock().expect("лог событий").push(e)), log)
+        (
+            Arc::new(move |e| sink_log.lock().expect("лог событий").push(e)),
+            log,
+        )
     }
 
     /// Пытается прочитать `GET https://127.0.0.1:{port}/` — страница
@@ -525,7 +552,14 @@ mod tests {
         let (events, _log) = log_sink();
         let svc = DuoleafLinkService::new();
         let status = svc
-            .start_with(tmp.path().to_path_buf(), events, None, TEST_IPS, IDLE_TIMEOUT, IDLE_CHECK_INTERVAL)
+            .start_with(
+                tmp.path().to_path_buf(),
+                events,
+                None,
+                TEST_IPS,
+                IDLE_TIMEOUT,
+                IDLE_CHECK_INTERVAL,
+            )
             .await
             .expect("старт с валидными кандидатами");
         assert!(status.running);
@@ -534,9 +568,12 @@ mod tests {
         let ep = &status.endpoints[0];
         assert_eq!(ep.ip, "192.168.1.42");
         assert_eq!(ep.port, status.port.expect("порт задан"));
-        assert!(ep.url.starts_with(&format!("https://192.168.1.42:{}/#tk=", ep.port)));
+        assert!(ep
+            .url
+            .starts_with(&format!("https://192.168.1.42:{}/#tk=", ep.port)));
         assert!(
-            ep.url.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+            ep.url
+                .ends_with(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
             "токен base64url в фрагменте: {}",
             ep.url
         );
@@ -544,7 +581,9 @@ mod tests {
         // mDNS-endpoint: то же имя, что анонсируется и в SAN leaf.
         let mdns_ep = status.endpoints.last().expect("duoleaf.local endpoint");
         assert_eq!(mdns_ep.ip, "duoleaf.local");
-        assert!(mdns_ep.url.starts_with(&format!("https://duoleaf.local:{}/#tk=", ep.port)));
+        assert!(mdns_ep
+            .url
+            .starts_with(&format!("https://duoleaf.local:{}/#tk=", ep.port)));
         let root = status.root.expect("корень в статусе");
         assert!(
             PathBuf::from(&root).file_name() == tmp.path().file_name(),
@@ -558,11 +597,25 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (events, _log) = log_sink();
         let svc = DuoleafLinkService::new();
-        svc.start_with(tmp.path().to_path_buf(), events.clone(), None, TEST_IPS, IDLE_TIMEOUT, IDLE_CHECK_INTERVAL)
-            .await
-            .expect("первый старт");
+        svc.start_with(
+            tmp.path().to_path_buf(),
+            events.clone(),
+            None,
+            TEST_IPS,
+            IDLE_TIMEOUT,
+            IDLE_CHECK_INTERVAL,
+        )
+        .await
+        .expect("первый старт");
         let err = svc
-            .start_with(tmp.path().to_path_buf(), events, None, TEST_IPS, IDLE_TIMEOUT, IDLE_CHECK_INTERVAL)
+            .start_with(
+                tmp.path().to_path_buf(),
+                events,
+                None,
+                TEST_IPS,
+                IDLE_TIMEOUT,
+                IDLE_CHECK_INTERVAL,
+            )
             .await
             .expect_err("повторный старт отклонён");
         assert_eq!(err, DuoleafLinkStartError::AlreadyRunning);
@@ -575,7 +628,14 @@ mod tests {
         let (events, _log) = log_sink();
         let svc = DuoleafLinkService::new();
         let err = svc
-            .start_with(tmp.path().to_path_buf(), events, None, &[], IDLE_TIMEOUT, IDLE_CHECK_INTERVAL)
+            .start_with(
+                tmp.path().to_path_buf(),
+                events,
+                None,
+                &[],
+                IDLE_TIMEOUT,
+                IDLE_CHECK_INTERVAL,
+            )
             .await
             .expect_err("пустые кандидаты");
         assert_eq!(err, DuoleafLinkStartError::NoNetwork);
@@ -588,7 +648,14 @@ mod tests {
         let (events, log) = log_sink();
         let svc = DuoleafLinkService::new();
         let status = svc
-            .start_with(tmp.path().to_path_buf(), events, None, TEST_IPS, IDLE_TIMEOUT, IDLE_CHECK_INTERVAL)
+            .start_with(
+                tmp.path().to_path_buf(),
+                events,
+                None,
+                TEST_IPS,
+                IDLE_TIMEOUT,
+                IDLE_CHECK_INTERVAL,
+            )
             .await
             .expect("старт");
         let port = status.port.expect("порт");
@@ -608,8 +675,12 @@ mod tests {
 
         let log = log.lock().expect("лог событий");
         assert!(
-            log.iter()
-                .any(|e| matches!(e, DuoleafLinkEvent::Stopped { reason: StopReason::Manual })),
+            log.iter().any(|e| matches!(
+                e,
+                DuoleafLinkEvent::Stopped {
+                    reason: StopReason::Manual
+                }
+            )),
             "событие stopped(manual): {log:?}"
         );
     }
@@ -620,15 +691,32 @@ mod tests {
         let (events, _log) = log_sink();
         let svc = DuoleafLinkService::new();
         let first = svc
-            .start_with(tmp.path().to_path_buf(), events.clone(), None, TEST_IPS, IDLE_TIMEOUT, IDLE_CHECK_INTERVAL)
+            .start_with(
+                tmp.path().to_path_buf(),
+                events.clone(),
+                None,
+                TEST_IPS,
+                IDLE_TIMEOUT,
+                IDLE_CHECK_INTERVAL,
+            )
             .await
             .expect("первый старт");
         let _ = svc.stop().await;
         let second = svc
-            .start_with(tmp.path().to_path_buf(), events, None, TEST_IPS, IDLE_TIMEOUT, IDLE_CHECK_INTERVAL)
+            .start_with(
+                tmp.path().to_path_buf(),
+                events,
+                None,
+                TEST_IPS,
+                IDLE_TIMEOUT,
+                IDLE_CHECK_INTERVAL,
+            )
             .await
             .expect("рестарт после стопа");
-        assert_ne!(first.endpoints[0].url, second.endpoints[0].url, "токен ротирован");
+        assert_ne!(
+            first.endpoints[0].url, second.endpoints[0].url,
+            "токен ротирован"
+        );
         let _ = svc.stop().await;
     }
 
@@ -691,9 +779,16 @@ mod tests {
         let tmp_b = tempfile::tempdir().unwrap();
         let (events, _log) = log_sink();
         let svc = DuoleafLinkService::new();
-        svc.start_with(tmp_a.path().to_path_buf(), events, None, TEST_IPS, IDLE_TIMEOUT, IDLE_CHECK_INTERVAL)
-            .await
-            .expect("старт");
+        svc.start_with(
+            tmp_a.path().to_path_buf(),
+            events,
+            None,
+            TEST_IPS,
+            IDLE_TIMEOUT,
+            IDLE_CHECK_INTERVAL,
+        )
+        .await
+        .expect("старт");
         assert!(svc.set_root(tmp_b.path().to_path_buf()).await);
         let root = svc.status().await.root.expect("корень задан");
         assert!(
@@ -738,10 +833,14 @@ mod tests {
         );
         assert!(
             wait_until(|| async {
-                log.lock()
-                    .expect("лог событий")
-                    .iter()
-                    .any(|e| matches!(e, DuoleafLinkEvent::Stopped { reason: StopReason::Idle }))
+                log.lock().expect("лог событий").iter().any(|e| {
+                    matches!(
+                        e,
+                        DuoleafLinkEvent::Stopped {
+                            reason: StopReason::Idle
+                        }
+                    )
+                })
             })
             .await,
             "событие stopped(idle)"
@@ -755,6 +854,7 @@ mod tests {
             port: Some(8080),
             host: "pc".into(),
             root: Some("/tmp/x".into()),
+            tv_pairing_code: Some("ABCD-EFGH".into()),
             idle_secs: 3,
             endpoints: vec![DuoleafLinkEndpoint {
                 ip: "192.168.0.2".into(),
@@ -769,6 +869,7 @@ mod tests {
             "\"running\":true",
             "\"port\":8080",
             "\"idleSecs\":3",
+            "\"tvPairingCode\":\"ABCD-EFGH\"",
             "\"qrSvg\":\"<svg/>\"",
         ] {
             assert!(json.contains(key), "нет {key} в {json}");

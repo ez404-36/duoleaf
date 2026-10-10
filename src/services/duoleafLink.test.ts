@@ -21,6 +21,7 @@ const runningStatus: DuoleafLinkStatus = {
   port: 53123,
   host: "pc",
   root: "/home/user",
+  tvPairingCode: "ABCD-EFGH",
   idleSecs: 4,
   tlsFingerprint: "a".repeat(64),
   endpoints: [
@@ -77,6 +78,7 @@ describe("stopDuoleafLink / fetchDuoleafLinkStatus / setDuoleafLinkRoot", () => 
       port: null,
       host: "pc",
       root: null,
+      tvPairingCode: null,
       idleSecs: 0,
       tlsFingerprint: null,
       endpoints: [],

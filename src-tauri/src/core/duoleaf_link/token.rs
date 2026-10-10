@@ -6,12 +6,19 @@
 //! совпавшему префиксу.
 
 use rand::RngCore;
+use sha2::{Digest, Sha256};
 
 /// Длина секрета в байтах (128 бит).
 const TOKEN_BYTES: usize = 16;
 
 /// Алфавит base64url (RFC 4648 §5, без паддинга).
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// Алфавит кода сопряжения телевизора: Crockford Base32 без `I`, `L`, `O`, `U`.
+const TV_CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// Разделитель в отображаемом коде (`ABCD-EFGH`): не меняет 40 бит секрета.
+const TV_CODE_GROUP: usize = 4;
 
 /// Секрет сессии Duoleaf Link.
 #[derive(Debug, Clone)]
@@ -41,6 +48,60 @@ impl SessionToken {
     pub fn verify(&self, presented: &str) -> bool {
         constant_time_eq(self.value.as_bytes(), presented.as_bytes())
     }
+
+    /// Короткий код сопряжения для телевизора.
+    ///
+    /// Код — не замена 128-битному токену, а удобная доставка того же секрета
+    /// через интерфейс без камеры/QR. Он выведен доменно-отделённым хешем из
+    /// токена и несёт только 40 бит; сервер обязан дополнять
+    /// его rate-limit-ом (см. `/api/tv/pair`).
+    #[must_use]
+    pub fn tv_pairing_code(&self) -> String {
+        const DOMAIN: &[u8] = b"duoleaf-link-tv-pairing-v1";
+        let mut hasher = Sha256::new();
+        hasher.update(DOMAIN);
+        hasher.update(self.value.as_bytes());
+        // 5 байт = ровно 40 бит = 8 символов Crockford Base32.
+        let digest = hasher.finalize();
+        let mut bits = 0_u32;
+        let mut bit_count = 0_u32;
+        let mut chars: Vec<char> = Vec::with_capacity(8);
+        for byte in digest.iter().take(5) {
+            bits = (bits << 8) | u32::from(*byte);
+            bit_count += 8;
+            while bit_count >= 5 {
+                let index = ((bits >> (bit_count - 5)) & 0x1f) as usize;
+                chars.push(TV_CODE_ALPHABET[index] as char);
+                bit_count -= 5;
+            }
+        }
+        let value: String = chars.into_iter().collect();
+        let (head, tail) = value.split_at(TV_CODE_GROUP);
+        format!("{head}-{tail}")
+    }
+
+    /// Проверяет нормализованный код сопряжения в constant-time.
+    #[must_use]
+    pub fn verify_tv_code(&self, presented: &str) -> bool {
+        constant_time_eq(
+            self.tv_pairing_code().as_bytes(),
+            normalize_tv_code(presented).as_bytes(),
+        )
+    }
+}
+
+/// Нормализует введённый пользователем код: регистр и разделитель не значимы.
+#[must_use]
+pub fn normalize_tv_code(presented: &str) -> String {
+    presented
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect::<Vec<_>>()
+        .chunks(TV_CODE_GROUP)
+        .map(|chunk| chunk.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 impl PartialEq for SessionToken {
@@ -99,8 +160,7 @@ mod tests {
             let s = t.as_str();
             assert_eq!(s.len(), 22, "128 бит → 22 символа base64url: {s}");
             assert!(
-                s.bytes()
-                    .all(|b| ALPHABET.contains(&b)),
+                s.bytes().all(|b| ALPHABET.contains(&b)),
                 "токен вне алфавита base64url: {s}"
             );
         }
@@ -151,5 +211,33 @@ mod tests {
         assert_eq!(encode_base64url(b"fo"), "Zm8");
         assert_eq!(encode_base64url(b"foo"), "Zm9v");
         assert_eq!(encode_base64url(&[0xff, 0xef, 0xff]), "_-__");
+    }
+
+    #[test]
+    fn tv_pairing_code_is_stable_grouped_and_normalized() {
+        let token = SessionToken::generate();
+        let code = token.tv_pairing_code();
+        let compact: String = code.chars().filter(|c| *c != '-').collect();
+
+        assert_eq!(code.len(), 9);
+        assert_eq!(code.chars().nth(4), Some('-'));
+        assert_eq!(compact.len(), 8);
+        assert!(
+            compact.bytes().all(|b| TV_CODE_ALPHABET.contains(&b)),
+            "код вне алфавита Crockford Base32: {code}"
+        );
+        assert!(token.verify_tv_code(&code));
+        assert!(token.verify_tv_code(&code.to_lowercase()));
+        assert!(token.verify_tv_code(&compact));
+        assert!(token.verify_tv_code(&format!(" {} ", compact)));
+        assert!(normalize_tv_code(&code.to_lowercase()) == code);
+        assert!(!token.verify_tv_code("0000-0000"));
+    }
+
+    #[test]
+    fn tv_pairing_code_differs_between_sessions() {
+        let a = SessionToken::generate().tv_pairing_code();
+        let b = SessionToken::generate().tv_pairing_code();
+        assert_ne!(a, b);
     }
 }
