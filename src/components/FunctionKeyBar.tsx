@@ -23,6 +23,17 @@ export interface FunctionKeyBarProps {
   /** Есть ли цель (выделение/курсор) — гейт для действий, требующих цель. */
   readonly hasTarget: boolean;
   /**
+   * Первая файловая цель поддерживается встроенным просмотрщиком. Необязательна
+   * для обратной совместимости рендеров F-bar без файлового контекста: если
+   * prop не задан, действует прежнее поведение «есть цель — действие доступно».
+   */
+  readonly canViewTarget?: boolean;
+  /**
+   * Первая файловая цель поддерживается встроенным редактором. Необязательна
+   * по той же причине, что и `canViewTarget`.
+   */
+  readonly canEditTarget?: boolean;
+  /**
    * Разрешают ли права ФС изменять **все** текущие цели активной панели —
    * гейт для действий, требующих write на родительскую директорию
    * (`delete`/`trash`/`rename`, см. {@link requiresWritableParent}). Для
@@ -59,6 +70,8 @@ export function FunctionKeyBar({
   actions,
   activeActions,
   hasTarget,
+  canViewTarget,
+  canEditTarget,
   canModify,
 }: FunctionKeyBarProps): JSX.Element {
   const { t, keymap } = useSettings();
@@ -86,7 +99,10 @@ export function FunctionKeyBar({
       {activeActions.map((action) => {
         const needsTarget = requiresTarget(action);
         const disabled =
-          (needsTarget && !hasTarget) || (requiresWritableParent(action) && !canModify);
+          (needsTarget && !hasTarget) ||
+          (action === "view" && canViewTarget === false) ||
+          (action === "edit" && canEditTarget === false) ||
+          (requiresWritableParent(action) && !canModify);
         const text = t(ACTION_LABEL_KEY[action]);
         // Badge — из текущей раскладки (первая назначенная комбинация), чтобы
         // строка отражала переназначения хоткеев в настройках.

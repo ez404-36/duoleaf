@@ -163,6 +163,7 @@ export const ru = {
 
   // Контекстное меню (ПКМ по записи)
   "contextMenu.copy": "Копировать",
+  "contextMenu.openWithDefault": "Открыть по умолчанию",
   "contextMenu.cut": "Вырезать",
   "contextMenu.paste": "Вставить",
   "contextMenu.rename": "Переименовать",
@@ -581,6 +582,7 @@ export const en: Record<MessageKey, string> = {
   "actions.rename": "Rename",
 
   "contextMenu.copy": "Copy",
+  "contextMenu.openWithDefault": "Open with default app",
   "contextMenu.cut": "Cut",
   "contextMenu.paste": "Paste",
   "contextMenu.rename": "Rename",

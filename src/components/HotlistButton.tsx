@@ -10,12 +10,11 @@ export interface HotlistButtonProps {
 }
 
 /**
- * Кнопка открытия Directory Hotlist (`Ctrl+D`) в полосе над панелями — слева,
- * перед переключателями режима отображения (`ViewModeToolbar`). Icon-only
- * (★ — «избранное/быстрый доступ»), тултип по UI-конвенциям (см.
- * `docs/ui-conventions.md`: тултип только для icon-кнопок) + бейдж шортката
- * (первая назначенная комбинация из настроек). Дублирует клавиатурный шорткат
- * `hotlist` — та же точка входа, доступная мышью.
+ * Кнопка открытия Directory Hotlist (`Ctrl+D`) в шапке AppShell — справа от
+ * названия приложения. Icon-only (★ — «избранное/быстрый доступ»), тултип по
+ * UI-конвенциям (см. `docs/ui-conventions.md`: тултип только для icon-кнопок)
+ * + бейдж шортката (первая назначенная комбинация из настроек). Дублирует
+ * клавиатурный шорткат `hotlist` — та же точка входа, доступная мышью.
  */
 export function HotlistButton({ onClick }: HotlistButtonProps): JSX.Element {
   const { t, keymap } = useSettings();
@@ -33,7 +32,9 @@ export function HotlistButton({ onClick }: HotlistButtonProps): JSX.Element {
           onClick();
         }}
       >
-        <span aria-hidden="true">★</span>
+        <span aria-hidden="true" className={styles.star} data-testid="hotlist-star">
+          ★
+        </span>
       </IconButton>
     </Tooltip>
   );

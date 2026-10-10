@@ -92,6 +92,30 @@ describe("AppShell", () => {
     expect(screen.getByTestId("settings-dialog")).toBeInTheDocument();
   });
 
+  it("кнопка настроек — icon-кнопка с шестерёнкой и доступным именем", () => {
+    renderWithProviders(
+      <AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />,
+    );
+    const button = screen.getByTestId("open-settings");
+    expect(button).toHaveAccessibleName("Настройки");
+    expect(button.querySelector("svg")).toBeInTheDocument();
+    expect(button).not.toHaveTextContent("Настройки");
+  });
+
+  it("звезда избранного стоит справа от названия и открывает HotlistDialog", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />,
+    );
+    const brand = screen.getByText("Duoleaf");
+    const star = screen.getByTestId("hotlist-button");
+    expect(brand.compareDocumentPosition(star)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(star).toBeInTheDocument();
+    await screen.findByTestId("dual-panel");
+    await user.click(star);
+    expect(await screen.findByTestId("hotlist-dialog")).toBeInTheDocument();
+  });
+
   it("кнопка «Устройство» открывает диалог Duoleaf Link", async () => {
     const user = userEvent.setup();
     renderWithProviders(

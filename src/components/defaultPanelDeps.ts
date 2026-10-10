@@ -10,6 +10,7 @@ import type { CopyTransferHandlers, DualPanelDeps } from "./DualPanelManager";
 import * as fs from "@/services/fs";
 import * as sshInventory from "@/services/sshInventory";
 import { fetchDeviceDir, fetchDeviceFile, listenDuoleafLinkEvents } from "@/services/duoleafLink";
+import { openFileWithDefaultApp } from "@/services/opener";
 import type { DeviceDirSnapshot } from "@/types/duoleafLink";
 import { copyTextToClipboard } from "@/services/clipboard";
 import { joinPath } from "@/lib/fsPath";
@@ -264,6 +265,14 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
         return fs.viewMtpFile(source, path);
       }
       return Promise.reject(new Error("Просмотр remote-файлов подключается позже"));
+    },
+    openFileWithDefault: (source, path) => {
+      if (source.kind !== "local") {
+        return Promise.reject(
+          new Error("Системное приложение доступно только для локальных файлов"),
+        );
+      }
+      return openFileWithDefaultApp(path);
     },
     writeFile: (source, path, contents) => {
       if (source.kind === "local") {

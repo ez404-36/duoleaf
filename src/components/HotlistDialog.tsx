@@ -24,7 +24,9 @@ import type { HotlistDiskFilter, HotlistHostFilter } from "@/lib/hotlist";
 import { parentPath } from "@/lib/fsPath";
 import { useLocalDisks } from "@/hooks/useLocalDisks";
 import { useSettings } from "@/settings/useSettings";
-import { Button } from "@/ui/Button";
+import { IconButton } from "@/ui/IconButton";
+import { Tooltip } from "@/ui/Tooltip";
+import CloseIcon from "@/assets/icons/close.svg?react";
 import { Select } from "@/ui/Select";
 import type { SelectOption } from "@/ui/Select";
 import styles from "./HotlistDialog.module.css";
@@ -273,7 +275,19 @@ export function HotlistDialog({
         data-testid="hotlist-dialog"
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 className={styles.title}>{t("hotlist.title")}</h2>
+        <div className={styles.header}>
+          <h2 className={styles.title}>{t("hotlist.title")}</h2>
+          <Tooltip label={t("hotlist.close")}>
+            <IconButton
+              label={t("hotlist.close")}
+              size="sm"
+              testId="hotlist-close"
+              onClick={onClose}
+            >
+              <CloseIcon aria-hidden="true" />
+            </IconButton>
+          </Tooltip>
+        </div>
 
         <input
           className={styles.input}
@@ -412,15 +426,6 @@ export function HotlistDialog({
                 ))}
               </ul>
             ))}
-        </div>
-
-        <div className={styles.footer}>
-          <Button
-            onClick={onClose}
-            testId="hotlist-close"
-          >
-            {t("hotlist.close")}
-          </Button>
         </div>
       </div>
     </div>

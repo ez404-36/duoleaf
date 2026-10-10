@@ -93,6 +93,22 @@ describe("FunctionKeyBar", () => {
     expect(screen.getByTestId("fkey-delete")).toBeEnabled();
   });
 
+  it("неподдерживаемая цель отключает «Просмотр» и «Редактировать», остальные доступны", () => {
+    renderWithProviders(
+      <FunctionKeyBar
+        actions={makeActions()}
+        activeActions={DEFAULT_FBAR_ACTIONS}
+        hasTarget
+        canViewTarget={false}
+        canEditTarget={false}
+        canModify
+      />,
+    );
+    expect(screen.getByTestId("fkey-view")).toBeDisabled();
+    expect(screen.getByTestId("fkey-edit")).toBeDisabled();
+    expect(screen.getByTestId("fkey-copy")).toBeEnabled();
+  });
+
   it("клик по disabled-кнопке (без цели) не зовёт действие", async () => {
     const user = userEvent.setup();
     const actions = makeActions();

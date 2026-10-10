@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { openPath } from "@tauri-apps/plugin-opener";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import { makeDefaultPanelDeps } from "./defaultPanelDeps";
@@ -8,9 +9,13 @@ import { makeDefaultPanelDeps } from "./defaultPanelDeps";
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
   writeText: vi.fn(() => Promise.resolve()),
 }));
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  openPath: vi.fn(() => Promise.resolve()),
+}));
 
 const invokeMock = vi.mocked(invoke);
 const writeTextMock = vi.mocked(writeText);
+const openPathMock = vi.mocked(openPath);
 const local: PanelSource = { kind: "local" };
 
 function expectCopyCall(
@@ -41,6 +46,8 @@ function file(name: string, kind: FileEntry["kind"] = "file"): FileEntry {
 beforeEach(() => {
   invokeMock.mockReset();
   writeTextMock.mockReset();
+  openPathMock.mockReset();
+  openPathMock.mockReturnValue(Promise.resolve());
 });
 
 describe("makeDefaultPanelDeps", () => {
@@ -104,6 +111,21 @@ describe("makeDefaultPanelDeps", () => {
       storageId: 1,
       path: "/note.txt",
     });
+  });
+
+  it("openFileWithDefault для local вызывает системный opener", async () => {
+    const deps = makeDefaultPanelDeps();
+    await expect(deps.openFileWithDefault!(local, "/f.txt")).resolves.toBeUndefined();
+    expect(openPathMock).toHaveBeenCalledWith("/f.txt");
+  });
+
+  it("openFileWithDefault для MTP отклоняется без доступа к opener", async () => {
+    const deps = makeDefaultPanelDeps();
+    const source: PanelSource = { kind: "mtp", deviceId: "phone", storageId: 1 };
+    await expect(deps.openFileWithDefault!(source, "/f.txt")).rejects.toThrow(
+      "локальных файлов",
+    );
+    expect(openPathMock).not.toHaveBeenCalled();
   });
 
   it("writeFile для local вызывает fs_local_write_text", async () => {

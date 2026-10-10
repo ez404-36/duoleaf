@@ -61,7 +61,7 @@ export interface FilePanelProps {
   readonly active: boolean;
   /** Панель получила фокус (клик по любой её части). */
   readonly onActivate: () => void;
-  /** Двойной клик/Enter по файлу (не директории) — напр. открыть F3. */
+  /** Активация файла (обычно двойной клик): системное приложение или F3. */
   readonly onOpenFile?: (entry: FileEntry) => void;
   /**
    * Клик колесом/средней кнопкой мыши по директории — открывает её в новой

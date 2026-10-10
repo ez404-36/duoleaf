@@ -35,6 +35,8 @@
   --color-warning-soft: #f6e8cf;
   --color-success: #5c7d0f;
   --color-success-soft: #e4edd2;
+  /* Избранное — отдельный “тёплый” токен, чтобы не перегружать warning. */
+  --color-favorite: #d97706;
 
   /* Отступы */
   --space-1: 2px;
@@ -116,6 +118,7 @@
   --color-warning-soft: #3f3220;
   --color-success: #9ccc3f;
   --color-success-soft: #2b3620;
+  --color-favorite: #fbbf24;
   --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.45);
   --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.5);
   /* Тултип инвертируется в тёмной теме — светлый фон, тёмный текст. */

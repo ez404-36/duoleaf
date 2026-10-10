@@ -1,10 +1,14 @@
 /*
- * Та же геометрия/стиль, что `.button` из `ViewModeToolbar.module.css` — обе
- * кнопки сидят в общей полосе (`.viewModeBar` в `DualPanelManager`) и должны
- * выглядеть единообразно (размер, ховер, фокус).
+ * Та же геометрия/стиль, что кнопки `ViewModeToolbar`, — обе группы icon-only
+ * кнопок должны выглядеть единообразно (размер, ховер, фокус).
  */
 .button {
   width: 28px;
   height: 28px;
   min-height: 28px;
+}
+
+/* Отдельный токен вместо warning: звезда — навигационный акцент, не ошибка. */
+.star {
+  color: var(--color-favorite);
 }

@@ -8,12 +8,8 @@
   background: var(--color-border);
 }
 
-/*
- * Общая полоса над обеими панелями: слева — кнопка Directory Hotlist
- * (`HotlistButton`, ★), правее — переключатели режима отображения
- * (`ViewModeToolbar`). Фон/border/padding перенесены сюда из ViewModeToolbar,
- * чтобы обе группы кнопок сидели в единой полосе без шва.
- */
+/* Общая полоса над обеими панелями с переключателями режима отображения
+   (`ViewModeToolbar`). Фон/border/padding перенесены сюда из ViewModeToolbar. */
 .viewModeBar {
   grid-column: 1 / -1;
   display: flex;
@@ -22,19 +18,6 @@
   padding: var(--space-1) var(--space-4);
   background: var(--color-bg-panel);
   border-bottom: 1px solid var(--color-border);
-}
-
-/*
- * Разделитель двух смысловых групп: точка входа в Directory Hotlist и
- * переключатель представления. Декоративный и не участвует в обходе
- * assistive technology — группировку передает порядок кнопок и их подписи.
- */
-.toolbarDivider {
-  flex: none;
-  width: 1px;
-  height: 20px;
-  border-radius: var(--radius-pill);
-  background: var(--color-border-strong);
 }
 
 /*

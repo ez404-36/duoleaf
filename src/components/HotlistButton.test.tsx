@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { HotlistButton } from "./HotlistButton";
+import styles from "./HotlistButton.module.css";
 
 describe("HotlistButton", () => {
   it("рендерит icon-only кнопку ★", () => {
@@ -10,6 +11,7 @@ describe("HotlistButton", () => {
     const btn = screen.getByTestId("hotlist-button");
     expect(btn).toBeInTheDocument();
     expect(btn).toHaveTextContent("★");
+    expect(screen.getByTestId("hotlist-star")).toHaveClass(styles.star!);
   });
 
   it("вызывает onClick по клику", () => {

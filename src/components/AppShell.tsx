@@ -8,7 +8,11 @@ import { homeDir } from "@/services/fs";
 import { useSettings } from "@/settings/useSettings";
 import { useToast } from "@/toast/useToast";
 import { Button } from "@/ui/Button";
+import { IconButton } from "@/ui/IconButton";
+import { Tooltip } from "@/ui/Tooltip";
 import logoUrl from "@/assets/logo.svg?url";
+import SettingsIcon from "@/assets/icons/settings.svg?react";
+import { HotlistButton } from "./HotlistButton";
 import styles from "./AppShell.module.css";
 
 export interface AppShellProps {
@@ -31,6 +35,7 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
   const [initialPath, setInitialPath] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [duoleafLinkOpen, setDuoleafLinkOpen] = useState(false);
+  const [hotlistOpen, setHotlistOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,6 +54,7 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
       <header className={styles.header}>
         <img src={logoUrl} alt="" className={styles.logo} data-testid="app-logo" />
         <span className={styles.brand}>{t("app.name")}</span>
+        <HotlistButton onClick={() => setHotlistOpen(true)} />
         <Button
           variant="secondary"
           size="sm"
@@ -59,16 +65,17 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
         >
           {t("duoleafLink.open")}
         </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className={styles.headerButton}
-          aria-label={t("settings.open")}
-          testId="open-settings"
-          onClick={() => setSettingsOpen(true)}
-        >
-          {t("settings.open")}
-        </Button>
+        <Tooltip label={t("settings.open")}>
+          <IconButton
+            label={t("settings.open")}
+            size="sm"
+            className={styles.headerButton}
+            testId="open-settings"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <SettingsIcon />
+          </IconButton>
+        </Tooltip>
       </header>
       <main className={styles.panels}>
         {initialPath !== null ? (
@@ -79,6 +86,9 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
             notify={(message, variant) => show(message, { variant })}
             duoleafLinkOpen={duoleafLinkOpen}
             onDuoleafLinkClose={() => setDuoleafLinkOpen(false)}
+            hotlistOpen={hotlistOpen}
+            onHotlistOpen={() => setHotlistOpen(true)}
+            onHotlistClose={() => setHotlistOpen(false)}
           />
         ) : (
           <div className={styles.panelBody}>{t("app.status.initializing")}</div>

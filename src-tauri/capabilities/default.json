@@ -3,5 +3,12 @@
   "identifier": "default",
   "description": "Базовые разрешения окна приложения",
   "windows": ["main"],
-  "permissions": ["core:default", "clipboard-manager:allow-write-text"]
+  "permissions": [
+    "core:default",
+    "clipboard-manager:allow-write-text",
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [{ "path": "**/*" }]
+    }
+  ]
 }

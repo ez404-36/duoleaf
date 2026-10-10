@@ -219,11 +219,15 @@ describe("HotlistDialog", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("кнопка «Закрыть» закрывает диалог", async () => {
+  it("icon-кнопка с крестиком закрывает диалог", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={onClose} deps={makeDeps()} />);
-    await user.click(await screen.findByTestId("hotlist-close"));
+    const button = await screen.findByTestId("hotlist-close");
+    expect(button).toHaveAccessibleName("Закрыть");
+    expect(button.querySelector("svg")).toBeInTheDocument();
+    expect(button).not.toHaveTextContent("Закрыть");
+    await user.click(button);
     expect(onClose).toHaveBeenCalled();
   });
 

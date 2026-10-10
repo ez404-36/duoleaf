@@ -155,6 +155,59 @@ describe("DualPanelManager", () => {
     expect(await screen.findByTestId("viewer-text")).toHaveTextContent("содержимое");
   });
 
+  it("двойной клик по local-файлу открывает системное приложение по умолчанию", async () => {
+    const user = userEvent.setup();
+    const openFileWithDefault = vi.fn(() => Promise.resolve());
+    const deps = makeDeps({ openFileWithDefault });
+    await renderReady(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    await user.dblClick(rows[0]!);
+    await waitFor(() => expect(openFileWithDefault).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt"));
+    expect(deps.viewFile).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("file-viewer")).not.toBeInTheDocument();
+  });
+
+  it("ошибка системного открытия репортится, встроенный просмотрщик не открывается", async () => {
+    const user = userEvent.setup();
+    const onError = vi.fn();
+    const deps = makeDeps({
+      openFileWithDefault: vi.fn(() => Promise.reject(new Error("нет ассоциации"))),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" onError={onError} />);
+    const rows = await screen.findAllByTestId("panel-row-a.txt");
+    await user.dblClick(rows[0]!);
+    await waitFor(() => expect(onError).toHaveBeenCalledWith("нет ассоциации"));
+    expect(deps.viewFile).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("file-viewer")).not.toBeInTheDocument();
+  });
+
+  it("контекстное меню содержит «Открыть по умолчанию» для local-файла", async () => {
+    const user = userEvent.setup();
+    const openFileWithDefault = vi.fn(() => Promise.resolve());
+    const deps = makeDeps({ openFileWithDefault });
+    await renderReady(deps);
+    const rows = screen.getAllByTestId("panel-row-a.txt");
+    fireEvent.contextMenu(rows[0]!);
+    await user.click(await screen.findByTestId("context-menu-openWithDefault"));
+    await waitFor(() => expect(openFileWithDefault).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt"));
+  });
+
+  it("специальная local-запись не открывается приложением по умолчанию", async () => {
+    const user = userEvent.setup();
+    const openFileWithDefault = vi.fn(() => Promise.resolve());
+    const deps = makeDeps({
+      openFileWithDefault,
+      loadDir: vi.fn(() => Promise.resolve([file("pipe", "other")])),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    const row = (await screen.findAllByTestId("panel-row-pipe"))[0]!;
+    fireEvent.contextMenu(row);
+    expect(screen.queryByTestId("context-menu-openWithDefault")).not.toBeInTheDocument();
+    await user.dblClick(row);
+    await screen.findByTestId("file-viewer");
+    expect(openFileWithDefault).not.toHaveBeenCalled();
+  });
+
   it("F3 открывает просмотрщик для выделенного файла", async () => {
     const user = userEvent.setup();
     await renderReady(makeDeps());
@@ -162,6 +215,23 @@ describe("DualPanelManager", () => {
     await user.click(rows[0]!); // выделяем
     await user.keyboard("{F3}");
     expect(await screen.findByTestId("file-viewer")).toBeInTheDocument();
+  });
+
+  it("«Просмотр», «Редактировать», F3 и F4 отключены для неподдерживаемого формата", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      loadDir: vi.fn(() => Promise.resolve([file("document.pdf")])),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    const row = (await screen.findAllByTestId("panel-row-document.pdf"))[0]!;
+    await user.click(row);
+    expect(screen.getByTestId("fkey-view")).toBeDisabled();
+    expect(screen.getByTestId("fkey-edit")).toBeDisabled();
+    await user.keyboard("{F3}");
+    expect(deps.viewFile).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("file-viewer")).not.toBeInTheDocument();
+    await user.keyboard("{F4}");
+    expect(screen.queryByTestId("file-editor")).not.toBeInTheDocument();
   });
 
   it("F3 для local текстового файла показывает кнопку «Редактировать»", async () => {
@@ -3073,13 +3143,10 @@ describe("DualPanelManager — общий тулбар режимов отобр
     expect(screen.getAllByTestId("view-mode-toolbar")).toHaveLength(1);
   });
 
-  it("быстрый доступ и режимы отображения разделены декоративной чертой", async () => {
+  it("кнопка быстрого доступа больше не рендерится в тулбаре менеджера", async () => {
     await renderReady(makeDeps());
-    const divider = screen.getByTestId("toolbar-groups-divider");
-    expect(divider).toHaveAttribute("aria-hidden", "true");
-    // HotlistButton оборачивается в Tooltip, поэтому сравниваем его wrapper.
-    expect(screen.getByTestId("hotlist-button").parentElement).toBe(divider.previousElementSibling);
-    expect(divider.nextElementSibling).toHaveAttribute("data-testid", "view-mode-toolbar");
+    expect(screen.getByTestId("view-mode-toolbar")).toBeInTheDocument();
+    expect(screen.queryByTestId("hotlist-button")).not.toBeInTheDocument();
   });
 
   it("переключение режима меняет обе панели", async () => {
@@ -3177,21 +3244,13 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
     expect(await screen.findByTestId("hotlist-dialog")).toBeInTheDocument();
   });
 
-  it("кнопка ★ в полосе над панелями открывает HotlistDialog", async () => {
-    const user = userEvent.setup();
-    const deps = makeDeps();
-    await renderReady(deps);
-    await user.click(screen.getByTestId("hotlist-button"));
-    expect(await screen.findByTestId("hotlist-dialog")).toBeInTheDocument();
-  });
-
   it("запоминает активную вкладку между открытиями диалога", async () => {
     const user = userEvent.setup();
     const deps = makeDeps();
     await renderReady(deps);
 
     // Первое открытие — переключаем на «Недавние файлы».
-    await user.click(screen.getByTestId("hotlist-button"));
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
     await screen.findByTestId("hotlist-dialog");
     await user.click(screen.getByTestId("hotlist-tab-recentFiles"));
     expect(screen.getByTestId("hotlist-tab-recentFiles")).toHaveAttribute(
@@ -3205,7 +3264,7 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
     );
 
     // Второе открытие — должна открыться та же вкладка «Недавние файлы».
-    await user.click(screen.getByTestId("hotlist-button"));
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
     expect(await screen.findByTestId("hotlist-tab-recentFiles")).toHaveAttribute(
       "aria-selected",
       "true",

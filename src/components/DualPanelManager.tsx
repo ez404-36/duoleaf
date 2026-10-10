@@ -26,6 +26,7 @@ import { columnsForTileGrid } from "@/lib/gridColumns";
 import { baseName, joinPath, parentPath } from "@/lib/fsPath";
 import { fsErrorText } from "@/lib/fsErrorText";
 import { formatSize } from "@/lib/fileSort";
+import { canEditInApp, canViewInApp, type EditableFileRef } from "@/lib/viewableFile";
 import type { DragPayload } from "@/lib/dragPayload";
 import { isSameLocation } from "@/lib/dragPayload";
 import { useSettings } from "@/settings/useSettings";
@@ -66,7 +67,6 @@ import { ViewModeToolbar } from "./ViewModeToolbar";
 import { StatusBar } from "./StatusBar";
 import { HotlistDialog } from "./HotlistDialog";
 import type { HotlistTab } from "./HotlistDialog";
-import { HotlistButton } from "./HotlistButton";
 import { Button } from "@/ui/Button";
 import { computePanelStats } from "@/lib/panelStats";
 import type { PanelActions } from "./PanelActionsBar";
@@ -111,10 +111,22 @@ interface Clipboard {
 /** Стабильная пустая ссылка для панелей без cut-записей (не меняется между рендерами). */
 const EMPTY_CUT_NAMES: ReadonlySet<string> = new Set();
 
+/** По симлинку ОС сама может открыть целевой файл; специальные записи — нет. */
+function canOpenWithDefaultApp(entry: FileEntry): boolean {
+  return entry.kind === "file" || entry.kind === "symlink";
+}
+
 /** Инъекция зависимостей менеджера (для тестируемости без Tauri). */
 export interface DualPanelDeps {
   readonly loadDir: LoadDir;
   readonly viewFile: (source: PanelSource, path: string) => Promise<ViewContent>;
+  /**
+   * Открывает файл системным приложением по умолчанию (двойной клик и пункт
+   * контекстного меню). Поддерживается только local: ОС открывает путь,
+   * находящийся на машине приложения. Необязателен: если не задан, файл
+   * открывается встроенным просмотрщиком (старое поведение/тесты).
+   */
+  readonly openFileWithDefault?: (source: PanelSource, path: string) => Promise<void>;
   /**
    * Записывает текстовое содержимое в файл (сохранение из редактора F4). Только
    * local — для remote-источника реализация должна отклонять промис с понятным
@@ -282,12 +294,23 @@ export interface DualPanelManagerProps {
   readonly duoleafLinkOpen?: boolean;
   /** Закрытие диалога Duoleaf Link (сервер продолжает работать до idle-автостопа). */
   readonly onDuoleafLinkClose?: () => void;
+  /**
+   * Диалог Directory Hotlist открыт (состоянием владеет AppShell, потому что
+   * кнопка ★ вынесена в его шапку). Необязателен для DI-тестов: без пропов
+   * менеджер сохраняет прежнее внутреннее состояние и Ctrl+D работает.
+   */
+  readonly hotlistOpen?: boolean;
+  /** Открытие Hotlist из шортката Ctrl+D (кнопка живёт в AppShell). */
+  readonly onHotlistOpen?: () => void;
+  /** Закрытие диалога Hotlist. */
+  readonly onHotlistClose?: () => void;
 }
 
 interface ViewerState {
   readonly name: string;
   readonly path: string;
   readonly source: PanelSource;
+  readonly file: EditableFileRef;
   readonly content: ViewContent | null;
   readonly error: string | null;
 }
@@ -414,6 +437,9 @@ export function DualPanelManager({
   notify: notifyProp,
   duoleafLinkOpen = false,
   onDuoleafLinkClose,
+  hotlistOpen: hotlistOpenProp,
+  onHotlistOpen,
+  onHotlistClose,
 }: DualPanelManagerProps): JSX.Element {
   const {
     t,
@@ -630,7 +656,24 @@ export function DualPanelManager({
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [propsState, setPropsState] = useState<PropsState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [hotlistOpen, setHotlistOpen] = useState(false);
+  // Hotlist управляется шапкой AppShell. Внутренний fallback нужен тестам и
+  // прямому использованию менеджера: Ctrl+D остаётся его зоной ответственности.
+  const [internalHotlistOpen, setInternalHotlistOpen] = useState(false);
+  const hotlistOpen = hotlistOpenProp ?? internalHotlistOpen;
+  const openHotlist = useCallback(() => {
+    if (onHotlistOpen === undefined) {
+      setInternalHotlistOpen(true);
+    } else {
+      onHotlistOpen();
+    }
+  }, [onHotlistOpen]);
+  const closeHotlist = useCallback(() => {
+    if (onHotlistClose === undefined) {
+      setInternalHotlistOpen(false);
+    } else {
+      onHotlistClose();
+    }
+  }, [onHotlistClose]);
   // Последняя активная вкладка Directory Hotlist — запоминается между
   // открытиями диалога (сессия), чтобы повторный `Ctrl+D`/★ открывал ту же
   // вкладку. Не персистится в localStorage — это UI-преференс сессии.
@@ -854,16 +897,17 @@ export function DualPanelManager({
       }
       const path = joinPath(activePanel.path, entry.name);
       const source = activePanel.source;
-      setViewer({ name: entry.name, path, source, content: null, error: null });
+      setViewer({ name: entry.name, path, source, file: entry, content: null, error: null });
       try {
         const content = await deps.viewFile(source, path);
-        setViewer({ name: entry.name, path, source, content, error: null });
+        setViewer({ name: entry.name, path, source, file: entry, content, error: null });
         recordRecentFile(source, path, "opened");
       } catch (e) {
         setViewer({
           name: entry.name,
           path,
           source,
+          file: entry,
           content: null,
           error: fsErrorText(e, t),
         });
@@ -939,6 +983,43 @@ export function DualPanelManager({
       }
     },
     [notifyProp, onError],
+  );
+
+  // Пытается открыть файл системным приложением по умолчанию. Возвращает
+  // `true`, если вызов был сделан (включая случай, когда ассоциированное
+  // приложение/открытие упало — ошибка уже показана), иначе `false`.
+  const openWithDefaultFrom = useCallback(
+    async (panel: PanelController, entry: FileEntry): Promise<boolean> => {
+      const openFileWithDefault = deps.openFileWithDefault;
+      if (
+        openFileWithDefault === undefined ||
+        panel.source.kind !== "local" ||
+        !canOpenWithDefaultApp(entry)
+      ) {
+        return false;
+      }
+      const path = joinPath(panel.path, entry.name);
+      try {
+        await openFileWithDefault(panel.source, path);
+        recordRecentFile(panel.source, path, "opened");
+      } catch (e) {
+        reportError(e);
+      }
+      return true;
+    },
+    [deps.openFileWithDefault, recordRecentFile, reportError],
+  );
+
+  // Общий обработчик активации файла: системное приложение — для local, если
+  // провайдер открыт; встроенный просмотрщик — для remote/MTP и тестового DI.
+  const openFileFrom = useCallback(
+    async (panel: PanelController, entry: FileEntry): Promise<void> => {
+      if (await openWithDefaultFrom(panel, entry)) {
+        return;
+      }
+      await openViewer(entry);
+    },
+    [openWithDefaultFrom, openViewer],
   );
 
   // Передачи публикуют backend-событие `transfer://progress`; индикатор живёт
@@ -1086,7 +1167,7 @@ export function DualPanelManager({
         // Не редактируемый (бинарный/большой/изображение) или не-local: показываем
         // предупреждение и открываем read-only просмотр вместо редактора.
         notify(t("editor.notEditable", { name: entry.name }), "warning");
-        setViewer({ name: entry.name, path, source, content, error: null });
+        setViewer({ name: entry.name, path, source, file: entry, content, error: null });
         return;
       }
       setEditor({ name: entry.name, path, source, initialText: content.text });
@@ -1126,7 +1207,7 @@ export function DualPanelManager({
     if (viewer === null || viewer.content === null || viewer.content.kind !== "text") {
       return;
     }
-    if (viewer.source.kind !== "local") {
+    if (!canEditInApp(viewer.file, viewer.source)) {
       return;
     }
     setEditor({
@@ -1592,11 +1673,12 @@ export function DualPanelManager({
     (target: BookmarkTarget): void => {
       const source = sourceOfTarget(target);
       const name = baseName(target.path);
-      setViewer({ name, path: target.path, source, content: null, error: null });
+      const file: EditableFileRef = { name, kind: "file", size: null };
+      setViewer({ name, path: target.path, source, file, content: null, error: null });
       void deps
         .viewFile(source, target.path)
         .then((content) => {
-          setViewer({ name, path: target.path, source, content, error: null });
+          setViewer({ name, path: target.path, source, file, content, error: null });
           recordRecentFile(source, target.path, "opened");
         })
         .catch((e: unknown) => {
@@ -1604,6 +1686,7 @@ export function DualPanelManager({
             name,
             path: target.path,
             source,
+            file,
             content: null,
             error: e instanceof Error ? e.message : String(e),
           });
@@ -2086,6 +2169,22 @@ export function DualPanelManager({
       if (requiresTarget(action) && targetsOf().length === 0) {
         return;
       }
+      // F3 повторяет доступность кнопки «Просмотр»: заведомо неподдерживаемый
+      // формат остаётся для системного приложения, а не уходит в hex-превью.
+      if (action === "view") {
+        const file = targetsOf().find((entry) => entry.kind !== "directory");
+        if (file === undefined || !canViewInApp(file)) {
+          return;
+        }
+      }
+      // F4 повторяет доступность кнопки «Редактировать»: редактор работает
+      // только с локальным текстом.
+      if (action === "edit") {
+        const file = targetsOf().find((entry) => entry.kind !== "directory");
+        if (file === undefined || !canEditInApp(file, activePanel.source)) {
+          return;
+        }
+      }
       // Тот же гейт по правам, что у кнопок тулбара/F-bar/контекстного меню:
       // клавиша и кнопка — одно действие (`runDelete`/`runTrash`/`runRename`),
       // поэтому F8 не должен выполнять то, что кнопка показывает недоступным.
@@ -2179,7 +2278,7 @@ export function DualPanelManager({
           break;
         case "hotlist":
           // Ctrl+D — Directory Hotlist (быстрый доступ к закладкам/истории).
-          setHotlistOpen(true);
+          openHotlist();
           break;
       }
     };
@@ -2191,6 +2290,7 @@ export function DualPanelManager({
     propsState,
     searchOpen,
     hotlistOpen,
+    openHotlist,
     archiveMode,
     multiRenameState,
     pendingPrompt,
@@ -2303,9 +2403,15 @@ export function DualPanelManager({
     clipCopy: () => runClipCopy(),
     clipCut: () => runClipCut(),
     clipPaste: () => void runClipPaste(),
-    hotlist: () => setHotlistOpen(true),
+    hotlist: openHotlist,
   };
   const functionKeyBarHasTarget = targetsOf().length > 0;
+  const functionKeyBarViewTarget = targetsOf().find((entry) => entry.kind !== "directory");
+  const functionKeyBarCanView =
+    functionKeyBarViewTarget !== undefined && canViewInApp(functionKeyBarViewTarget);
+  const functionKeyBarCanEdit =
+    functionKeyBarViewTarget !== undefined &&
+    canEditInApp(functionKeyBarViewTarget, activePanel.source);
   // Гейт delete/trash/rename в F-bar — по правам активной панели.
   const functionKeyBarCanModify = canModifyIn(activeId);
 
@@ -2396,6 +2502,19 @@ export function DualPanelManager({
         // один раз на построение меню, а не на каждый пункт.
         const canModify = canModifyIn(side);
         return [
+          // Системное приложение по умолчанию имеет смысл только для
+          // локального пути: remote/MTP нельзя передать ОС как путь.
+          ...(deps.openFileWithDefault !== undefined &&
+          panelOf(side).source.kind === "local" &&
+          canOpenWithDefaultApp(entry)
+            ? [
+                {
+                  key: "openWithDefault",
+                  label: t("contextMenu.openWithDefault"),
+                  onSelect: () => void openWithDefaultFrom(panelOf(side), entry),
+                },
+              ]
+            : []),
           {
             key: "clipCopy",
             label: t("contextMenu.copy"),
@@ -2496,6 +2615,7 @@ export function DualPanelManager({
     [
       t,
       deps,
+      openWithDefaultFrom,
       clipboard,
       clipboardCopyFrom,
       pasteInto,
@@ -2619,12 +2739,6 @@ export function DualPanelManager({
         </div>
       )}
       <div className={styles.viewModeBar}>
-        <HotlistButton onClick={() => setHotlistOpen(true)} />
-        <span
-          aria-hidden="true"
-          className={styles.toolbarDivider}
-          data-testid="toolbar-groups-divider"
-        />
         <ViewModeToolbar />
       </div>
       <div className={styles.panelColumn}>
@@ -2690,7 +2804,7 @@ export function DualPanelManager({
           panel={left}
           active={activeId === "left"}
           onActivate={() => setActiveId("left")}
-          onOpenFile={(entry) => void openViewer(entry)}
+          onOpenFile={(entry) => void openFileFrom(left, entry)}
           onOpenInNewTab={openInNewTabFor("left")}
           listDir={(dir) => deps.loadDir(left.source, dir)}
           loadChildren={(dir) => deps.loadDir(left.source, dir)}
@@ -2767,7 +2881,7 @@ export function DualPanelManager({
           panel={right}
           active={activeId === "right"}
           onActivate={() => setActiveId("right")}
-          onOpenFile={(entry) => void openViewer(entry)}
+          onOpenFile={(entry) => void openFileFrom(right, entry)}
           onOpenInNewTab={openInNewTabFor("right")}
           listDir={(dir) => deps.loadDir(right.source, dir)}
           loadChildren={(dir) => deps.loadDir(right.source, dir)}
@@ -2787,6 +2901,8 @@ export function DualPanelManager({
             actions={functionKeyActions}
             activeActions={functionKeyBarActions}
             hasTarget={functionKeyBarHasTarget}
+            canViewTarget={functionKeyBarCanView}
+            canEditTarget={functionKeyBarCanEdit}
             canModify={functionKeyBarCanModify}
           />
         )}
@@ -2817,7 +2933,7 @@ export function DualPanelManager({
           content={viewer.content}
           error={viewer.error}
           onClose={() => setViewer(null)}
-          {...(viewer.content?.kind === "text" && viewer.source.kind === "local"
+          {...(viewer.content?.kind === "text" && canEditInApp(viewer.file, viewer.source)
             ? { onEdit: editFromViewer }
             : {})}
         />
@@ -2876,7 +2992,7 @@ export function DualPanelManager({
         <HotlistDialog
           onOpen={openBookmarkTarget}
           onOpenFile={openFileByTarget}
-          onClose={() => setHotlistOpen(false)}
+          onClose={closeHotlist}
           initialTab={hotlistTab}
           onTabChange={setHotlistTab}
           deps={{
