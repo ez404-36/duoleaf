@@ -23,7 +23,14 @@ function expectCopyCall(
   to: unknown,
   moveEntry: boolean,
 ): void {
-  const [command, payload] = invokeMock.mock.calls.at(-1)!;
+  const call = invokeMock.mock.calls.find(
+    ([command, payload]) =>
+      command === "fs_copy_entry" &&
+      (payload as { from?: { path?: string } }).from?.path ===
+        (from as { path?: string }).path,
+  );
+  expect(call, `нет fs_copy_entry для ${(from as { path?: string }).path}`).toBeDefined();
+  const [command, payload] = call!;
   expect(command).toBe("fs_copy_entry");
   expect(payload).toMatchObject({ from, to, moveEntry });
   expect(typeof (payload as { operationId?: unknown }).operationId).toBe("string");
@@ -185,23 +192,87 @@ describe("makeDefaultPanelDeps", () => {
     );
   });
 
-  it("copyEntries директории создаёт приёмник и копирует файлы верхнего уровня", async () => {
-    // mkdir приёмника → list содержимого → copy каждого файла
+  it("copyEntries директории копирует всё поддерево на любую глубину", async () => {
+    // mkdir приёмника → list содержимого → mkdir вложенных → copy каждого файла
     invokeMock
-      .mockResolvedValueOnce(undefined) // fs_local_mkdir
-      .mockResolvedValueOnce([file("inner.txt"), file("subdir", "directory")]) // fs_local_list
-      .mockResolvedValueOnce(undefined); // fs_copy_entry для inner.txt
+      .mockResolvedValueOnce(undefined) // fs_local_mkdir /to/d
+      .mockResolvedValueOnce([file("inner.txt"), file("sub", "directory")]) // fs_local_list /from/d
+      .mockResolvedValueOnce(undefined) // fs_local_mkdir /to/d/sub
+      .mockResolvedValueOnce([file("deep.txt")]) // fs_local_list /from/d/sub
+      .mockResolvedValue(undefined); // fs_copy_entry × 2
     const deps = makeDefaultPanelDeps();
     await deps.copyEntries(local, local, "/from", "/to", [file("d", "directory")], false);
 
     expect(invokeMock).toHaveBeenCalledWith("fs_local_mkdir", { path: "/to/d" });
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_mkdir", { path: "/to/d/sub" });
     expect(invokeMock).toHaveBeenCalledWith("fs_local_list", { path: "/from/d" });
-    // Копируется только файл верхнего уровня (не поддиректория).
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_list", { path: "/from/d/sub" });
+    // Файлы верхнего уровня и из вложенной поддиректории — оба скопированы.
     expectCopyCall(
       { kind: "local", path: "/from/d/inner.txt" },
       { kind: "local", path: "/to/d/inner.txt" },
       false,
     );
+    expectCopyCall(
+      { kind: "local", path: "/from/d/sub/deep.txt" },
+      { kind: "local", path: "/to/d/sub/deep.txt" },
+      false,
+    );
+    // Копирование источник не удаляет.
+    expect(invokeMock).not.toHaveBeenCalledWith("fs_local_delete", expect.anything());
+  });
+
+  it("copyEntries move директории переносит файлы (move=true) и удаляет исходные папки", async () => {
+    invokeMock
+      .mockResolvedValueOnce(undefined) // fs_local_mkdir /to/d
+      .mockResolvedValueOnce([file("a.txt"), file("sub", "directory")]) // fs_local_list /from/d
+      .mockResolvedValueOnce(undefined) // fs_local_mkdir /to/d/sub
+      .mockResolvedValueOnce([file("deep.txt")]) // fs_local_list /from/d/sub
+      .mockResolvedValue(undefined); // fs_copy_entry × 2
+    const deps = makeDefaultPanelDeps();
+    await deps.copyEntries(local, local, "/from", "/to", [file("d", "directory")], true);
+
+    // Файлы передаются с move=true (backend делает rename или copy+remove).
+    expectCopyCall(
+      { kind: "local", path: "/from/d/a.txt" },
+      { kind: "local", path: "/to/d/a.txt" },
+      true,
+    );
+    expectCopyCall(
+      { kind: "local", path: "/from/d/sub/deep.txt" },
+      { kind: "local", path: "/to/d/sub/deep.txt" },
+      true,
+    );
+    // После полного успеха пакета удаляется исходная директория (один вызов
+    // на верхний уровень: вложенные удалит рекурсивный fs_local_delete).
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_delete", { path: "/from/d" });
+    expect(invokeMock).toHaveBeenCalledTimes(7);
+  });
+
+  it("copyEntries move директории при сбое передачи не удаляет источники", async () => {
+    invokeMock
+      .mockResolvedValueOnce(undefined) // fs_local_mkdir /to/d
+      .mockResolvedValueOnce([file("a.txt")]) // fs_local_list /from/d
+      .mockRejectedValueOnce(new Error("диск переполнен")); // fs_copy_entry
+    const deps = makeDefaultPanelDeps();
+    await expect(
+      deps.copyEntries(local, local, "/from", "/to", [file("d", "directory")], true),
+    ).rejects.toThrow("диск переполнен");
+
+    // Источник сохранён: скелет директории не удалён при неудаче пакета.
+    expect(invokeMock).not.toHaveBeenCalledWith("fs_local_delete", expect.anything());
+  });
+
+  it("copyEntries move пустой директории удаляет источник без файловых задач", async () => {
+    invokeMock
+      .mockResolvedValueOnce(undefined) // fs_local_mkdir /to/empty
+      .mockResolvedValueOnce([]); // fs_local_list /from/empty
+    const deps = makeDefaultPanelDeps();
+    await deps.copyEntries(local, local, "/from", "/to", [file("empty", "directory")], true);
+
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_mkdir", { path: "/to/empty" });
+    expect(invokeMock).not.toHaveBeenCalledWith("fs_copy_entry", expect.anything());
+    expect(invokeMock).toHaveBeenCalledWith("fs_local_delete", { path: "/from/empty" });
   });
 
   it("setAttrs делегирует", async () => {

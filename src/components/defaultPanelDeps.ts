@@ -103,8 +103,8 @@ async function copyFromDevice(
 /**
  * Копирует/перемещает записи между источниками через backend-команду
  * `fs_copy_entry` (все 4 направления). Директории: создаётся приёмник +
- * рекурсивный обход содержимого (рекурсия ограничена одним уровнем вложенности
- * на UI-стороне в MVP; глубокую рекурсию берёт на себя пост-MVP).
+ * полный обход содержимого на любую глубину (итеративная очередь — глубокие
+ * деревья не упираются в стек вызовов).
  */
 type CopyTask = {
   readonly from: PanelSource;
@@ -116,9 +116,23 @@ type CopyTask = {
 };
 
 /**
- * Разворачивает выделение в линейный список файловых задач (директории —
- * только верхний уровень, как и раньше в MVP). mkdir выполняется во время
- * планирования, поэтому общее число файлов в пакете известно до начала.
+ * План пакетной передачи: файловые задачи и исходные директории для очистки.
+ */
+type CopyPlan = {
+  readonly tasks: readonly CopyTask[];
+  /**
+   * Пути исходных директорий верхнего уровня. При `move` после полного успеха
+   * пакета их нужно удалить: файлы из них backend удаляет сам (rename или
+   * copy+remove на каждую задачу), остаются скелеты папок.
+   */
+  readonly sourceDirsToCleanup: readonly string[];
+};
+
+/**
+ * Разворачивает выделение в линейный список файловых задач, обходя директории
+ * на любую глубину. mkdir выполняется во время планирования, поэтому общее
+ * число файлов в пакете известно до начала. Символические ссылки на каталоги
+ * не разворачиваются (kind `symlink`, а не `directory`) — циклы невозможны.
  */
 async function planCopyTasks(
   from: PanelSource,
@@ -127,34 +141,55 @@ async function planCopyTasks(
   toDir: string,
   entries: readonly FileEntry[],
   move: boolean,
-): Promise<readonly CopyTask[]> {
+): Promise<CopyPlan> {
   const tasks: CopyTask[] = [];
+  const sourceDirsToCleanup: string[] = [];
+  const pendingDirs: { readonly srcPath: string; readonly dstPath: string }[] = [];
 
   for (const entry of entries) {
     const srcPath = joinPath(fromDir, entry.name);
     const dstPath = joinPath(toDir, entry.name);
     if (entry.kind === "directory") {
-      await fs.makeDir(to, dstPath);
-      const children = await fs.listDir(from, srcPath);
-      for (const child of children) {
-        if (child.kind === "directory") {
-          continue;
-        }
-        tasks.push({
-          from,
-          to,
-          srcPath: joinPath(srcPath, child.name),
-          dstPath: joinPath(dstPath, child.name),
-          move: false,
-          name: child.name,
-        });
-      }
+      sourceDirsToCleanup.push(srcPath);
+      pendingDirs.push({ srcPath, dstPath });
     } else {
       tasks.push({ from, to, srcPath, dstPath, move, name: entry.name });
     }
   }
 
-  return tasks;
+  while (pendingDirs.length > 0) {
+    const dir = pendingDirs.shift()!;
+    await fs.makeDir(to, dir.dstPath);
+    const children = await fs.listDir(from, dir.srcPath);
+    for (const child of children) {
+      const childSrc = joinPath(dir.srcPath, child.name);
+      const childDst = joinPath(dir.dstPath, child.name);
+      if (child.kind === "directory") {
+        pendingDirs.push({ srcPath: childSrc, dstPath: childDst });
+      } else {
+        tasks.push({
+          from,
+          to,
+          srcPath: childSrc,
+          dstPath: childDst,
+          move,
+          name: child.name,
+        });
+      }
+    }
+  }
+
+  return { tasks, sourceDirsToCleanup };
+}
+
+/** Удаляет скелеты исходных директорий после успешного перемещения. */
+async function cleanupSourceDirs(
+  from: PanelSource,
+  dirs: readonly string[],
+): Promise<void> {
+  for (const dir of dirs) {
+    await fs.deletePath(from, dir, true);
+  }
 }
 
 /** Копирует один файл и публикует агрегированный байтовый прогресс. */
@@ -224,25 +259,38 @@ async function copyEntries(
     throw deviceReadOnly();
   }
 
-  const tasks = await planCopyTasks(from, to, fromDir, toDir, entries, move);
-  if (tasks.length === 0) {
+  const plan = await planCopyTasks(from, to, fromDir, toDir, entries, move);
+  if (plan.tasks.length === 0) {
+    // Файлов в пакете нет (например, перемещают пустую директорию): при move
+    // источники всё равно удаляются; при copy приёмник уже создан
+    // планированием — делать больше нечего.
+    if (move) {
+      await cleanupSourceDirs(from, plan.sourceDirsToCleanup);
+    }
     return;
   }
 
-  transfer?.onStartBatch(tasks.length, move);
+  transfer?.onStartBatch(plan.tasks.length, move);
   let completedBytes = 0;
   try {
-    for (const [index, task] of tasks.entries()) {
+    for (const [index, task] of plan.tasks.entries()) {
       completedBytes += await copyTask(
         task,
         completedBytes,
         index + 1,
-        tasks.length,
+        plan.tasks.length,
         transfer,
       );
     }
   } finally {
     transfer?.onEnd();
+  }
+
+  // Перемещение: каждый файл backend удаляет сам; остаётся убрать скелеты
+  // исходных директорий. Только после полного успеха пакета — при сбое
+  // источники сохраняются целиком (приёмник может остаться частичным).
+  if (move) {
+    await cleanupSourceDirs(from, plan.sourceDirsToCleanup);
   }
 }
 
