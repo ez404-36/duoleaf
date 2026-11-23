@@ -218,6 +218,44 @@ impl SftpClient {
         Ok(())
     }
 
+    /// Рекурсивно удаляет директорию: файлы и симлинки — `remove_file`,
+    /// поддеревья — обходом, затем `remove_dir` снизу вверх (rmdir-семантика
+    /// SSH_FXP_RMDIR требует пустого каталога).
+    ///
+    /// `kind` из readdir перепроверяется `lstat` перед входом в подкаталог:
+    /// часть серверов (например, OpenSSH `sftp-server` в readdir) отдаёт
+    /// атрибуты цели симлинка, и слепая рекурсия по такому `Directory`
+    /// снесла бы содержимое объекта, на который ссылается симлинк. После
+    /// перепроверки симлинк удаляется как файл — цель не затрагивается.
+    ///
+    /// Вызывающий обязан гарантировать безопасность цели (не `/`, не домашний
+    /// каталог) — см. guard в `fs_remote_delete`.
+    ///
+    /// # Errors
+    /// [`SftpError::Protocol`] при сбое любой операции.
+    pub async fn remove_dir_all(&self, path: &str) -> Result<(), SftpError> {
+        // Порядок обнаружения BFS: родитель всегда раньше своих детей, поэтому
+        // обратный обход удаляет детей раньше родителей, корень — последним.
+        let mut dirs: Vec<String> = vec![path.to_owned()];
+        let mut queue: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+        queue.push_back(path.to_owned());
+        while let Some(dir) = queue.pop_front() {
+            for entry in self.list_dir(&dir).await? {
+                let child = format!("{dir}/{}", entry.name);
+                if entry.is_dir() && !self.lstat(&child).await?.is_symlink() {
+                    dirs.push(child.clone());
+                    queue.push_back(child);
+                } else {
+                    self.remove_file(&child).await?;
+                }
+            }
+        }
+        for dir in dirs.into_iter().rev() {
+            self.remove_dir(&dir).await?;
+        }
+        Ok(())
+    }
+
     /// Читает цель симлинка.
     ///
     /// # Errors

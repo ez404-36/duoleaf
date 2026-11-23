@@ -475,9 +475,16 @@ pub async fn fs_remote_delete(
         .await
         .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
     if is_dir {
+        // Рекурсивное удаление необратимо: корень сервера и пути с
+        // псевдо-компонентами (`.`/`..`/`~`) запрещены явно.
+        if is_unsafe_remote_delete_target(&path) {
+            return Err(CommandError::other(
+                "удаление корня или небезопасного пути на remote запрещено",
+            ));
+        }
         session
             .sftp()
-            .remove_dir(&path)
+            .remove_dir_all(&path)
             .await
             .map_err(CommandError::from_err)
     } else {
@@ -487,6 +494,21 @@ pub async fn fs_remote_delete(
             .await
             .map_err(CommandError::from_err)
     }
+}
+
+/// Пути, которые запрещено удалять рекурсивно на remote: корень ФС сервера
+/// (`/`), пустой путь и пути с опасными последними компонентами. Вызывается
+/// только для директорий; обычные файлы удаляются через `remove_file`, где
+/// несуществующая цель даёт честную ошибку сервера без риска снести дерево.
+fn is_unsafe_remote_delete_target(path: &str) -> bool {
+    let trimmed = path.trim_end_matches('/');
+    let last = trimmed.rsplit('/').next().unwrap_or("");
+    trimmed.is_empty()
+        || trimmed == "~"
+        || trimmed == "."
+        || trimmed == ".."
+        || last == "."
+        || last == ".."
 }
 
 /// Применяет изменение атрибутов к remote-файлу (setstat).
@@ -1315,5 +1337,39 @@ mod tests {
         assert_eq!(ev.total, Some(100));
         let json = serde_json::to_string(&ev).unwrap();
         assert!(json.contains(r#""transferred":10"#));
+    }
+
+    #[test]
+    fn unsafe_remote_delete_targets_are_rejected() {
+        // Корень, пустой путь, `~` и пути с псевдо-компонентами в хвосте.
+        for unsafe_path in [
+            "",
+            "/",
+            "//",
+            "~",
+            ".",
+            "..",
+            "/etc/..",
+            "/home/user/.",
+            "/srv/data///..",
+        ] {
+            assert!(
+                is_unsafe_remote_delete_target(unsafe_path),
+                "{unsafe_path:?} должен считаться небезопасной целью"
+            );
+        }
+        // Обычные пути (в т.ч. с хвостовыми слэшами и `~` внутри) безопасны.
+        for safe_path in [
+            "/home/user/project",
+            "/srv/data/",
+            "/tmp/~user",
+            "/a/.config",
+            "relative/dir",
+        ] {
+            assert!(
+                !is_unsafe_remote_delete_target(safe_path),
+                "{safe_path:?} должен считаться безопасной целью"
+            );
+        }
     }
 }

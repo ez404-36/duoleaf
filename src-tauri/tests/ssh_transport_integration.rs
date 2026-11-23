@@ -159,6 +159,53 @@ async fn sftp_list_mkdir_rename_remove_symlink() {
 }
 
 #[tokio::test]
+async fn remove_dir_all_deletes_tree_but_not_symlink_target() {
+    // Регрессия рекурсивного удаления: симлинк внутри дерева указывает на
+    // внешний каталог — снести нужно ссылку, но не содержимое цели. Заодно
+    // проверяет rmdir-цепочку снизу вверх и удаление пустого каталога.
+    let Some(sshd) = TestSshd::try_start() else {
+        eprintln!("SKIP: sshd недоступен");
+        return;
+    };
+    let conn = connect(&sshd, HostKeyVerifier::default()).await;
+    let sftp = SftpClient::open(&conn).await.expect("SFTP open");
+
+    let base = sshd.dir.to_string_lossy().into_owned();
+
+    // Внешняя цель симлинка — вне удаляемого дерева.
+    let external = format!("{base}/external_target");
+    sftp.mkdir(&external).await.expect("mkdir external");
+    std::fs::write(format!("{external}/keep.txt"), b"keep").unwrap();
+
+    // Дерево: файл верхнего уровня, вложенный каталог с файлом, симлинк.
+    let tree = format!("{base}/tree_to_remove");
+    sftp.mkdir(&tree).await.expect("mkdir tree");
+    std::fs::write(format!("{tree}/top.txt"), b"top").unwrap();
+    sftp.mkdir(&format!("{tree}/nested")).await.expect("mkdir nested");
+    std::fs::write(format!("{tree}/nested/deep.txt"), b"deep").unwrap();
+    sftp
+        .symlink(&external, &format!("{tree}/link_to_external"))
+        .await
+        .expect("symlink inside tree");
+
+    sftp.remove_dir_all(&tree).await.expect("remove_dir_all");
+
+    // Дерево исчезло целиком, включая ссылку.
+    assert!(!std::path::Path::new(&tree).exists());
+    // Цель симлинка уцелела вместе с содержимым.
+    let kept = std::fs::read(format!("{external}/keep.txt")).expect("target survived");
+    assert_eq!(kept, b"keep");
+
+    // Пустой каталог тоже удаляется.
+    let empty = format!("{base}/empty_dir");
+    sftp.mkdir(&empty).await.expect("mkdir empty");
+    sftp.remove_dir_all(&empty).await.expect("remove empty");
+    assert!(!std::path::Path::new(&empty).exists());
+
+    conn.disconnect().await.ok();
+}
+
+#[tokio::test]
 async fn count_entries_counts_children_over_sftp() {
     let Some(sshd) = TestSshd::try_start() else {
         eprintln!("SKIP: sshd недоступен");
