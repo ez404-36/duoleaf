@@ -12,6 +12,15 @@
   "plugins": {
     "opener": {
       "requireLiteralLeadingDot": false
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI0MTMwRUZENkM2MDE0NTMKUldSVEZHQnMvUTRUSkJJU0JuUW5VZHU3REg0a2E5cDZkZkdjTXZkdXJRNzdPZzlNa0QyS2lXbDMK",
+      "endpoints": [
+        "https://github.com/ez404-36/duoleaf/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   },
   "app": {
@@ -32,6 +41,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "category": "Utility",
     "shortDescription": "Dual-pane local & SFTP file manager",
     "longDescription": "Duoleaf is a cross-platform dual-pane file manager (Total Commander style). Each pane shows the local filesystem or a remote server over native in-process SSH/SFTP. Full file operations, permissions/metadata, recursive SFTP search, archives, bookmarks, RU/EN localization and light/dark themes.",

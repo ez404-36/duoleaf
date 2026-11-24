@@ -1,10 +1,14 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SettingsDialog } from "./SettingsDialog";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { DEFAULT_FBAR_ACTIONS, MAX_FBAR_ACTIONS } from "@/lib/functionKeyBar";
 import { PANEL_ACTIONS } from "@/lib/panelShortcuts";
+import { resetUpdateStore } from "@/update/updateStore";
+import { check } from "@tauri-apps/plugin-updater";
+
+const checkMock = vi.mocked(check);
 
 /** Диспатчит keydown на документе внутри act (захват идёт через глобальный keydown). */
 function pressKey(init: KeyboardEventInit): void {
@@ -39,6 +43,12 @@ afterEach(() => {
 });
 
 describe("SettingsDialog", () => {
+  beforeEach(() => {
+    resetUpdateStore();
+    checkMock.mockReset();
+    checkMock.mockResolvedValue(null);
+  });
+
   it("рендерит заголовок, вкладки и селектор языка (RU) на вкладке General", async () => {
     const user = userEvent.setup();
     renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
@@ -404,5 +414,30 @@ describe("SettingsDialog — вкладка панели хоткеев (F-bar)"
     await user.click(screen.getByTestId("settings-fbar-reset-all"));
     expect(activeOrder()).toEqual([...DEFAULT_FBAR_ACTIONS]);
     expect(inactiveOrder()).toEqual(PANEL_ACTIONS.filter((a) => !DEFAULT_FBAR_ACTIONS.includes(a)));
+  });
+});
+
+
+describe("SettingsDialog update check", () => {
+  beforeEach(() => {
+    resetUpdateStore();
+    checkMock.mockReset();
+    checkMock.mockResolvedValue(null);
+  });
+
+  it("выполняет ручную проверку и показывает актуальную версию", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
+    await user.click(screen.getByTestId("settings-check-updates"));
+    expect(checkMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Установлена актуальная версия")).toBeInTheDocument();
+  });
+
+  it("ошибка проверки показывается как alert, а не как сбой диалога", async () => {
+    const user = userEvent.setup();
+    checkMock.mockRejectedValueOnce(new Error("offline"));
+    renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
+    await user.click(screen.getByTestId("settings-check-updates"));
+    expect(screen.getByRole("alert")).toHaveTextContent("Ошибка обновления: offline");
   });
 });

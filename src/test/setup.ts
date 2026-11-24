@@ -24,3 +24,19 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
+
+// Плагины автообновления не должны обращаться к Tauri IPC в jsdom. Тесты
+// фичи переопределяют эти модули локально; UI-тесты получают безопасные no-op.
+vi.mock(import("@tauri-apps/plugin-updater"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    check: vi.fn(() => Promise.resolve(null)),
+  };
+});
+vi.mock("@tauri-apps/plugin-process", () => ({
+  relaunch: vi.fn(() => Promise.resolve()),
+}));
+vi.mock("@tauri-apps/api/app", () => ({
+  getVersion: vi.fn(() => Promise.resolve("0.1.0")),
+}));

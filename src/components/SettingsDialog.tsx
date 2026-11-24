@@ -9,6 +9,11 @@ import { comboEquals, findComboConflict, formatCombo } from "@/lib/keymap";
 import type { PanelAction } from "@/lib/panelShortcuts";
 import { ACTION_LABEL_KEY, PANEL_ACTIONS } from "@/lib/panelShortcuts";
 import { MAX_FBAR_ACTIONS, MIN_FBAR_ACTIONS } from "@/lib/functionKeyBar";
+import {
+  checkForUpdate,
+  openUpdateDialog,
+  type UpdateCheckResult,
+} from "@/update/updateStore";
 import { ToggleSwitch } from "@/ui/ToggleSwitch";
 import { Button } from "@/ui/Button";
 import { ShortcutCapture } from "./ShortcutCapture";
@@ -96,6 +101,8 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
   // Сообщение о конфликте назначения (одна комбинация — два действия). Живёт до
   // следующего действия пользователя; успешное назначение его очищает.
   const [conflict, setConflict] = useState<string | null>(null);
+  const [updateCheck, setUpdateCheck] = useState<UpdateCheckResult | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
 
   // Назначение захваченной комбинации действию. Дубликат в том же действии —
   // no-op (не плодим одинаковые чипы). Конфликт с другим действием —
@@ -134,6 +141,23 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
     },
     [keymap, setActionCombos],
   );
+
+  // Нижний список таба F-bar: действия, не попавшие в панель. Порядок —
+  // канонический (PANEL_ACTIONS), в отличие от верхнего списка: нижний это
+  // «каталог доступного», и он не должен перетасовываться при каждом
+  // добавлении/удалении, иначе строки прыгают под курсором.
+  const handleCheckForUpdate = useCallback(async () => {
+    setUpdateBusy(true);
+    try {
+      const result = await checkForUpdate();
+      setUpdateCheck(result);
+      if (result.status === "available") {
+        openUpdateDialog();
+      }
+    } finally {
+      setUpdateBusy(false);
+    }
+  }, []);
 
   // Нижний список таба F-bar: действия, не попавшие в панель. Порядок —
   // канонический (PANEL_ACTIONS), в отличие от верхнего списка: нижний это
@@ -346,6 +370,29 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
                       label={t("settings.restoreTabsOnStartup")}
                       testId="settings-restore-tabs"
                     />
+                  </div>
+                </section>
+
+                <section className={styles.section}>
+                  <h3 className={styles.sectionTitle}>{t("settings.updates.title")}</h3>
+                  <div className={styles.updateControls}>
+                    <Button
+                      disabled={updateBusy}
+                      onClick={() => void handleCheckForUpdate()}
+                      testId="settings-check-updates"
+                    >
+                      {updateBusy ? t("update.checking") : t("settings.updates.check")}
+                    </Button>
+                    {updateCheck?.status === "up-to-date" && (
+                      <p className={styles.updateStatusSuccess} role="status">
+                        {t("settings.updates.upToDate")}
+                      </p>
+                    )}
+                    {updateCheck?.status === "error" && (
+                      <p className={styles.updateStatusError} role="alert">
+                        {t("update.error")}: {updateCheck.message}
+                      </p>
+                    )}
                   </div>
                 </section>
               </>

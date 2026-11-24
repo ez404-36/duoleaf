@@ -13,6 +13,12 @@ import { Tooltip } from "@/ui/Tooltip";
 import logoUrl from "@/assets/logo.svg?url";
 import SettingsIcon from "@/assets/icons/settings.svg?react";
 import { HotlistButton } from "./HotlistButton";
+import { UpdateDialog } from "@/update/UpdateDialog";
+import {
+  checkForUpdate,
+  openUpdateDialog,
+  useUpdateStore,
+} from "@/update/updateStore";
 import styles from "./AppShell.module.css";
 
 export interface AppShellProps {
@@ -36,6 +42,7 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [duoleafLinkOpen, setDuoleafLinkOpen] = useState(false);
   const [hotlistOpen, setHotlistOpen] = useState(false);
+  const { info: updateInfo } = useUpdateStore();
 
   useEffect(() => {
     let cancelled = false;
@@ -48,6 +55,13 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
       cancelled = true;
     };
   }, [getInitialPath]);
+
+  // Авто-проверка обновлений — ненавязчивая: результат либо кнопка в шапке,
+  // либо ничего. Ошибка сети не превращается в toast и не мешает запуску.
+  useEffect(() => {
+    const timer = setTimeout(() => void checkForUpdate(), 5_000);
+    return () => clearTimeout(timer);
+  }, []);
 
   return (
     <div className={styles.shell} data-testid="app-shell">
@@ -65,6 +79,18 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
         >
           {t("duoleafLink.open")}
         </Button>
+        {updateInfo !== null && (
+          <Button
+            variant="primary"
+            size="sm"
+            className={styles.updateButton}
+            aria-label={t("update.available")}
+            testId="open-update"
+            onClick={openUpdateDialog}
+          >
+            {t("update.available")}
+          </Button>
+        )}
         <Tooltip label={t("settings.open")}>
           <IconButton
             label={t("settings.open")}
@@ -95,6 +121,7 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
         )}
       </main>
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      <UpdateDialog />
     </div>
   );
 }

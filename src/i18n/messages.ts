@@ -46,6 +46,24 @@ export const ru = {
   "settings.restoreTabsOnStartup": "Сохранять открытые вкладки после перезапуска",
   "settings.close": "Закрыть",
 
+  // Настройки — обновления
+  "settings.updates.title": "Обновления",
+  "settings.updates.check": "Проверить обновления",
+  "settings.updates.upToDate": "Установлена актуальная версия",
+
+  // Обновление приложения
+  "update.available": "Доступно обновление",
+  "update.title": "Обновление Duoleaf",
+  "update.releaseNotes": "Что нового",
+  "update.allReleases": "Все релизы",
+  "update.checking": "Проверка…",
+  "update.downloading": "Загрузка {percent}%",
+  "update.installing": "Установка…",
+  "update.install": "Обновить",
+  "update.retry": "Повторить",
+  "update.later": "Позже",
+  "update.error": "Ошибка обновления",
+
   // Настройки — горячие клавиши (таб «Shortcuts»)
   "settings.shortcuts.action": "Действие",
   "settings.shortcuts.keys": "Комбинации",
@@ -479,6 +497,24 @@ export const en: Record<MessageKey, string> = {
   "settings.foldersFirst": "Always show folders first",
   "settings.restoreTabsOnStartup": "Restore open tabs on restart",
   "settings.close": "Close",
+
+  // Settings — updates
+  "settings.updates.title": "Updates",
+  "settings.updates.check": "Check for updates",
+  "settings.updates.upToDate": "You are using the latest version",
+
+  // App update
+  "update.available": "Update available",
+  "update.title": "Duoleaf update",
+  "update.releaseNotes": "What’s new",
+  "update.allReleases": "All releases",
+  "update.checking": "Checking…",
+  "update.downloading": "Downloading {percent}%",
+  "update.installing": "Installing…",
+  "update.install": "Update",
+  "update.retry": "Retry",
+  "update.later": "Later",
+  "update.error": "Update error",
 
   // Settings — keyboard shortcuts (Shortcuts tab)
   "settings.shortcuts.action": "Action",

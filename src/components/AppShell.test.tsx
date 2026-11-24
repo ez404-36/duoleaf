@@ -1,10 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { DualPanelDeps } from "./DualPanelManager";
 import { AppShell } from "./AppShell";
 import type { FileEntry } from "@/types/sftp";
 import { renderWithProviders } from "@/test/renderWithProviders";
+import { checkForUpdate, resetUpdateStore } from "@/update/updateStore";
+import { check, Update } from "@tauri-apps/plugin-updater";
+
+const checkMock = vi.mocked(check);
 
 function makeDeps(): DualPanelDeps {
   const empty: FileEntry[] = [];
@@ -37,6 +41,12 @@ function makeDeps(): DualPanelDeps {
 }
 
 describe("AppShell", () => {
+  beforeEach(() => {
+    resetUpdateStore();
+    checkMock.mockReset();
+    checkMock.mockResolvedValue(null);
+  });
+
   it("рендерит каркас приложения", () => {
     renderWithProviders(<AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />);
     expect(screen.getByTestId("app-shell")).toBeInTheDocument();
@@ -150,5 +160,34 @@ describe("AppShell", () => {
     expect(screen.getByTestId("status-bar")).toHaveTextContent(
       "files: 0 of 0, folders: 0 of 0",
     );
+  });
+});
+
+
+describe("AppShell update integration", () => {
+  beforeEach(() => {
+    resetUpdateStore();
+    checkMock.mockReset();
+    checkMock.mockResolvedValue(null);
+  });
+
+  it("показывает кнопку обновления и открывает диалог установки", async () => {
+    const user = userEvent.setup();
+    const update = new Update({
+      rid: 1,
+      currentVersion: "0.1.0",
+      version: "0.2.0",
+      body: "",
+      rawJson: {},
+    });
+    update.downloadAndInstall = vi.fn(() => Promise.resolve());
+    checkMock.mockResolvedValueOnce(update);
+    await checkForUpdate();
+    renderWithProviders(
+      <AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />,
+    );
+    expect(screen.getByTestId("open-update")).toHaveAccessibleName("Доступно обновление");
+    await user.click(screen.getByTestId("open-update"));
+    expect(screen.getByTestId("update-dialog")).toBeInTheDocument();
   });
 });

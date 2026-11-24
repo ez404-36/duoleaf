@@ -59,3 +59,11 @@
   padding: var(--space-4);
   color: var(--color-text-muted);
 }
+
+/*
+ * Кнопка обновления находится справа от кнопки Duoleaf Link; primary-вариант
+ * выделяет доступное действие, но не вытесняет основную двухпанельную работу.
+ */
+.updateButton {
+  margin-left: var(--space-3);
+}

@@ -1,0 +1,336 @@
+name: Release
+
+# Тег вида v0.1.0 собирает подписанные для updater пакеты:
+#   Windows — NSIS, Linux — AppImage + DEB, macOS — universal DMG/APP.
+# Все сборки попадают в один draft-release, который публикуется только после
+# успешного завершения всех платформ; latest.json подключается updater-ом.
+# Ручной запуск собирает артефакты workflow, но не создаёт публичный релиз.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Check release version
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          expected="${GITHUB_REF_NAME#v}"
+          npm_version="$(jq -r .version package.json)"
+          tauri_version="$(jq -r .version src-tauri/tauri.conf.json)"
+          cargo_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -1)"
+          test "$expected" = "$npm_version"
+          test "$expected" = "$tauri_version"
+          test "$expected" = "$cargo_version"
+
+      - name: Check changelog section
+        run: node --experimental-strip-types scripts/generate-changelog.ts extract \
+          --version "v$expected" --body-only > /dev/null
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test frontend
+        run: npm test
+
+      - name: Clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test Rust
+        working-directory: src-tauri
+        run: cargo test
+
+  create-release:
+    needs: check
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    outputs:
+      release-id: ${{ steps.create.outputs.release-id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Create or reuse draft release
+        id: create
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          repo="${GITHUB_REPOSITORY}"
+          release_notes="$(node --experimental-strip-types scripts/generate-changelog.ts extract \
+            --version "$tag" --body-only)"
+
+          is_numeric_id() {
+            case "$1" in
+              '' | *[!0-9]*) return 1 ;;
+              *) return 0 ;;
+            esac
+          }
+
+          release_id="$(gh api --paginate "repos/$repo/releases" \
+            -q ".[] | select(.tag_name == \"$tag\") | .id" 2>/dev/null | head -1 || true)"
+          if [ -z "$release_id" ]; then
+            # Draft создаём заранее, чтобы параллельные платформенные задачи
+            # не соревновались за создание release/latest.json. API возвращает
+            # id в ответе, поэтому повторный поиск не нужен.
+            release_id="$(gh api --method POST "repos/$repo/releases" \
+              -f tag_name="$tag" \
+              -f name="Duoleaf $tag" \
+              -f body="$release_notes" \
+              -F draft=true \
+              --jq .id)"
+          else
+            # Повторный запуск и update-tagging должны привести body к той же
+            # секции CHANGELOG.md, которая попадёт в релиз.
+            gh api --method PATCH "repos/$repo/releases/$release_id" \
+              -f body="$release_notes" >/dev/null
+          fi
+
+          if ! is_numeric_id "$release_id"; then
+            echo "::error::Could not resolve release id for $tag" >&2
+            exit 1
+          fi
+          echo "release-id=$release_id" >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    needs: [check, create-release]
+    # Ручной запуск оставляет create-release skipped, поэтому явно разрешаем
+    # сборку workflow-артефактов. При теге требуется успешный draft release.
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.check.result == 'success' &&
+        (needs.create-release.result == 'success' ||
+         needs.create-release.result == 'skipped')
+      }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build Windows NSIS installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          args: --bundles nsis
+          releaseId: ${{ needs.create-release.outputs.release-id || '' }}
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          includeUpdaterJson: true
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: duoleaf-windows-nsis
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+  build-linux:
+    needs: [check, create-release]
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.check.result == 'success' &&
+        (needs.create-release.result == 'success' ||
+         needs.create-release.result == 'skipped')
+      }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build Linux AppImage and DEB
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        with:
+          args: --bundles appimage,deb
+          releaseId: ${{ needs.create-release.outputs.release-id || '' }}
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          includeUpdaterJson: true
+
+      - name: Upload DEB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: duoleaf-linux-deb
+          path: src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: duoleaf-linux-appimage
+          path: src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+
+  build-macos:
+    needs: [check, create-release]
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.check.result == 'success' &&
+        (needs.create-release.result == 'success' ||
+         needs.create-release.result == 'skipped')
+      }}
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Setup Rust universal targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build universal macOS APP and DMG
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          args: --bundles app,dmg --target universal-apple-darwin
+          releaseId: ${{ needs.create-release.outputs.release-id || '' }}
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          includeUpdaterJson: true
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: duoleaf-macos-universal
+          path: |
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+          if-no-files-found: error
+
+  publish-release:
+    needs: [build-windows, build-linux, build-macos]
+    if: >-
+      ${{
+        github.ref_type == 'tag' &&
+        !cancelled() &&
+        needs.build-windows.result == 'success' &&
+        needs.build-linux.result == 'success' &&
+        needs.build-macos.result == 'success'
+      }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Publish release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft=false

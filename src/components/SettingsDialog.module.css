@@ -488,3 +488,27 @@
 .button:hover {
   background: var(--color-bg-hover);
 }
+
+/*
+ * Ручная проверка обновлений: кнопка и компактный статус не должны занимать
+ * больше места, чем соседние настройки General.
+ */
+.updateControls {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+
+.updateStatusSuccess,
+.updateStatusError {
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.updateStatusSuccess {
+  color: var(--color-success, var(--color-text-muted));
+}
+
+.updateStatusError {
+  color: var(--color-danger, var(--color-text));
+}
