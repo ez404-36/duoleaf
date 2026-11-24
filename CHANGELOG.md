@@ -12,5 +12,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial public release of the dual-pane file manager.
 - Local and SSH/SFTP filesystems with native in-process SSH transport and a reusable session pool.
 - File operations, permissions and metadata, recursive SFTP search, archives, bookmarks and Duoleaf Link.
-- GitHub Actions CI, version-bump auto-tagging and multi-platform installers for Linux, macOS and Windows.
-- In-app updater with signed packages, release notes, download progress and automatic restart.
+- Manual DEB package distribution for Linux on amd64.
+- Built-in updater UI with release notes and download progress.
