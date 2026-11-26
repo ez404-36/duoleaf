@@ -1,9 +1,9 @@
 import type { JSX, KeyboardEvent as ReactKeyboardEvent } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ListDir } from "@/hooks/usePathSuggestions";
 import { usePathSuggestions } from "@/hooks/usePathSuggestions";
 import { stripTrailingSep, withTrailingSep } from "@/lib/fsPath";
-import { completePath } from "@/lib/pathSuggest";
+import { completePath, commonNamePrefix, completePathPrefix } from "@/lib/pathSuggest";
 import { useSettings } from "@/settings/useSettings";
 import styles from "./PathInput.module.css";
 
@@ -24,7 +24,9 @@ export interface PathInputProps {
  * Черновик (`draft`) держится локально, чтобы пользователь мог свободно
  * набирать назначение; он ре-синхронизируется с `path` при внешней навигации,
  * но НЕ пока поле в фокусе (фоновой рефреш не затирает набор). Навигация
- * коммитится по Enter. Кастомный combobox + listbox (не нативные примитивы).
+ * коммитится по Enter; Tab листает подсказки по кругу (Shift+Tab — назад),
+ * Enter на подсвеченной дополняет путь её полным именем. Кастомный combobox
+ * + listbox (не нативные примитивы).
  */
 export function PathInput({ path, listDir, onNavigate, idSuffix }: PathInputProps): JSX.Element {
   const { t } = useSettings();
@@ -34,6 +36,8 @@ export function PathInput({ path, listDir, onNavigate, idSuffix }: PathInputProp
   const [dismissed, setDismissed] = useState(false);
   /** Индекс подсвеченной подсказки (-1 = нет). */
   const [active, setActive] = useState(-1);
+  /** Прошлый список подсказок — чтобы переносить подсветку при пересчёте. */
+  const prevSuggestionsRef = useRef<string[]>([]);
 
   // Ре-синхронизация черновика с каноническим путём при внешней навигации —
   // но не пока поле в фокусе (иначе фоновой рефреш затрёт набор пользователя).
@@ -50,21 +54,79 @@ export function PathInput({ path, listDir, onNavigate, idSuffix }: PathInputProp
   const suggestions = usePathSuggestions(listDir, draft, focused && !dismissed);
   const showSuggestions = focused && !dismissed && suggestions.length > 0;
 
-  // Новый набор подсказок сбрасывает подсветку.
-  /* eslint-disable react-hooks/set-state-in-effect */
+  // Пересчёт подсказок не сбрасывает подсветку, если подсвеченное имя всё ещё
+  // в списке (напр., после Tab-достройки общего префикса список тот же).
+  // Иначе — новый набор, подсветка сбрасывается.
   useEffect(() => {
-    setActive(-1);
+    const prev = prevSuggestionsRef.current;
+    prevSuggestionsRef.current = suggestions;
+    setActive((cur) => {
+      if (cur < 0) {
+        return -1;
+      }
+      const prevName = prev[cur];
+      if (prevName === undefined) {
+        return -1;
+      }
+      const idx = suggestions.indexOf(prevName);
+      return idx >= 0 ? idx : -1;
+    });
   }, [suggestions]);
-  /* eslint-enable react-hooks/set-state-in-effect */
 
   const completeWith = useCallback((name: string): void => {
     setDraft((cur) => completePath(cur, name));
     setActive(-1);
   }, []);
 
+  /**
+   * Tab листает подсказки циклически (как bash menu-complete): первый Tab
+   * достраивает общий префикс и подсвечивает первую опцию, дальнейшие Tab
+   * переключают подсветку по кругу; Shift+Tab — назад. Черновик при
+   * переключении НЕ меняется (иначе фильтр сузил бы список до одной опции).
+   * Enter коммитит подсвеченную опцию. Единственная подсказка дополняется
+   * сразу полностью.
+   */
+  const handleTab = useCallback(
+    (e: ReactKeyboardEvent<HTMLInputElement>): void => {
+      if (!showSuggestions) {
+        return;
+      }
+      e.preventDefault();
+      const count = suggestions.length;
+      if (count === 1) {
+        const only = suggestions[0];
+        if (only !== undefined) {
+          completeWith(only);
+        }
+        return;
+      }
+      const backward = e.shiftKey;
+      if (active < 0) {
+        // Первый Tab: достраиваем общий префикс (если он длиннее набранного)
+        // и включаем подсветку — дальше Tab уже только листает.
+        const prefix = commonNamePrefix(suggestions);
+        if (prefix !== "") {
+          setDraft((cur) => completePathPrefix(cur, prefix));
+        }
+        setActive(backward ? count - 1 : 0);
+        return;
+      }
+      setActive(
+        backward
+          ? active <= 0
+            ? count - 1
+            : active - 1
+          : (active + 1) % count,
+      );
+    },
+    [active, completeWith, showSuggestions, suggestions],
+  );
+
   const handleKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLInputElement>): void => {
-      if (e.key === "ArrowDown" && showSuggestions) {
+      if (e.key === "Tab") {
+        handleTab(e);
+      } else if (e.key === "ArrowDown" && showSuggestions) {
         e.preventDefault();
         setActive((i) => (i + 1) % suggestions.length);
       } else if (e.key === "ArrowUp" && showSuggestions) {
@@ -99,7 +161,7 @@ export function PathInput({ path, listDir, onNavigate, idSuffix }: PathInputProp
         }
       }
     },
-    [active, completeWith, draft, onNavigate, path, showSuggestions, suggestions],
+    [active, completeWith, draft, handleTab, onNavigate, path, showSuggestions, suggestions],
   );
 
   const listboxId = `path-suggest-${idSuffix}`;

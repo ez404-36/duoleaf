@@ -83,3 +83,52 @@ export function completePath(draft: string, name: string): string {
   const sep = /^([A-Za-z]:[\\/]|\\\\)/.test(joined) ? "\\" : "/";
   return `${joined}${sep}`;
 }
+
+/**
+ * Наибольший общий префикс имён (сравнение без учёта регистра, как в фильтре
+ * подсказок). Возвращает символы из первого имени, чтобы сохранить исходный
+ * регистр ФС. Работает по кодпоинтам — не рвёт суррогатные пары.
+ */
+export function commonNamePrefix(names: readonly string[]): string {
+  const iters = names.map((n) => n[Symbol.iterator]());
+  const first = iters[0];
+  if (first === undefined) {
+    return "";
+  }
+  let prefix = "";
+  for (;;) {
+    const next = first.next();
+    if (next.done) {
+      break;
+    }
+    const cp = next.value;
+    let all = true;
+    // Первый итератор уже потребил свой кодпоинт; сверяем остальные.
+    for (let i = 1; i < iters.length; i++) {
+      const it = iters[i];
+      const other = it === undefined ? undefined : it.next();
+      if (other === undefined || other.done || other.value.toLowerCase() !== cp.toLowerCase()) {
+        all = false;
+        break;
+      }
+    }
+    if (!all) {
+      break;
+    }
+    prefix += cp;
+  }
+  return prefix;
+}
+
+/**
+ * Частичное автодополнение по общему префиксу (Tab, как в bash): заменяет
+ * незавершённый leaf набранным префиксом БЕЗ завершающего разделителя —
+ * пользователь может продолжать уточнять. Возвращает новый текст инпута.
+ */
+export function completePathPrefix(draft: string, prefix: string): string {
+  const split = splitTypedPath(draft);
+  if (split === null) {
+    return draft;
+  }
+  return joinPath(split.dir, prefix);
+}

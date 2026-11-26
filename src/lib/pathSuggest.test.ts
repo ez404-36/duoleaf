@@ -3,6 +3,8 @@ import type { FileEntry } from "@/types/sftp";
 import {
   MAX_SUGGESTIONS,
   completePath,
+  commonNamePrefix,
+  completePathPrefix,
   filterDirSuggestions,
   splitTypedPath,
 } from "./pathSuggest";
@@ -99,5 +101,40 @@ describe("completePath", () => {
   });
   it("Windows: после завершающего разделителя дополняет вложенную папку", () => {
     expect(completePath("C:\\Users\\", "docs")).toBe("C:\\Users\\docs\\");
+  });
+});
+
+describe("commonNamePrefix", () => {
+  it("общий префикс без регистра из первого имени (регистр ФС)", () => {
+    expect(commonNamePrefix(["Downloads", "documents"])).toBe("Do");
+    expect(commonNamePrefix(["Documents", "documentation"])).toBe("Document");
+  });
+  it("без совпадений — пустая строка", () => {
+    expect(commonNamePrefix(["abc", "xyz"])).toBe("");
+  });
+  it("пустой список / пустые имена", () => {
+    expect(commonNamePrefix([])).toBe("");
+    expect(commonNamePrefix(["", "a"])).toBe("");
+  });
+  it("не рвёт суррогатную пару при общем префиксе", () => {
+    expect(commonNamePrefix(["📁a", "📁b"])).toBe("📁");
+  });
+});
+
+describe("completePathPrefix", () => {
+  it("заменяет leaf префиксом без завершающего разделителя", () => {
+    expect(completePathPrefix("/var/l", "lo")).toBe("/var/lo");
+  });
+  it("префикс уже равен набранному — текст не меняется по смыслу", () => {
+    expect(completePathPrefix("/var/l", "l")).toBe("/var/l");
+  });
+  it("от корня", () => {
+    expect(completePathPrefix("/ho", "ho")).toBe("/ho");
+  });
+  it("Windows: нативный разделитель", () => {
+    expect(completePathPrefix("C:\\Us", "Use")).toBe("C:\\Use");
+  });
+  it("относительный draft — без изменений", () => {
+    expect(completePathPrefix("garbage", "g")).toBe("garbage");
   });
 });
