@@ -11,6 +11,12 @@ export interface ContextMenuItem {
   readonly key: string;
   /** Текст пункта (уже локализован). */
   readonly label: string;
+  /**
+   * Декоративная иконка действия, если для пункта есть однозначный визуальный
+   * символ. `undefined` — пункт остаётся текстовым: не нужно добавлять
+   * неоднозначную иконку ради «одинаковости».
+   */
+  readonly icon?: JSX.Element;
   /** Действие по клику. Меню закрывается после вызова. */
   readonly onSelect: () => void;
   /** Опасное действие (безвозвратное удаление) — акцент в danger-цвет. */
@@ -114,6 +120,15 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps): JSX.Ele
             onClose();
           }}
         >
+          {item.icon !== undefined && (
+            <span
+              className={styles.itemIcon}
+              aria-hidden="true"
+              data-testid={`context-menu-icon-${item.key}`}
+            >
+              {item.icon}
+            </span>
+          )}
           {item.label}
         </button>
       ))}

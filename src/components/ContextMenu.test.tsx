@@ -30,6 +30,21 @@ describe("ContextMenu", () => {
     ]);
   });
 
+  it("рендерит переданную декоративную иконку пункта", () => {
+    render(
+      <ContextMenu
+        x={0}
+        y={0}
+        items={[{ key: "rename", label: "Переименовать", icon: <span>✏️</span>, onSelect: vi.fn() }]}
+        onClose={vi.fn()}
+      />,
+    );
+    const icon = screen.getByTestId("context-menu-icon-rename");
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(icon).toHaveTextContent("✏️");
+    expect(screen.getByTestId("context-menu-rename")).toHaveTextContent("Переименовать");
+  });
+
   it("позиционируется по переданным координатам", () => {
     render(<ContextMenu x={42} y={99} items={items()} onClose={vi.fn()} />);
     const menu = screen.getByTestId("context-menu");

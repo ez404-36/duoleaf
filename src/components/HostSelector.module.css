@@ -59,6 +59,7 @@
 .item {
   display: flex;
   align-items: center;
+  gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   /* Прозрачная рамка в базовом состоянии — hover меняет только цвет, без
      сдвига layout (см. .item:hover). */
@@ -88,6 +89,23 @@
    бледным `--color-bg-hover`, и текущий источник переставал быть заметен. */
 .itemActive:hover {
   background: var(--color-bg-selected);
+}
+
+/* Быстрое подключение — отдельное действие после списка инвентаря. Граница
+   сверху не «навешивает» ещё одну рамку вокруг кнопки, а визуально отделяет
+   действие от источников. */
+.actionItem {
+  margin-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-3);
+}
+
+/* Иконка быстрого подключения внутри пункта меню: декоративная, наследует
+   текущий цвет текста и не меняет вертикальный ритм списка. */
+.itemIcon {
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
 
 .empty,

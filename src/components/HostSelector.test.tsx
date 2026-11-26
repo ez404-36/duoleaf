@@ -205,4 +205,122 @@ describe("HostSelector", () => {
     await waitFor(() => screen.getByTestId("host-selector-web"));
     expect(deps.listHosts).toHaveBeenCalledTimes(1);
   });
+
+  it("пункт внизу открывает диалог быстрого SSH-подключения", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<HostSelector source={{ kind: "local" }} onSelect={vi.fn()} deps={makeDeps()} />);
+    await user.click(screen.getByTestId("host-selector-trigger"));
+    expect(screen.getByTestId("host-selector-connect-ssh-icon")).toBeInTheDocument();
+    await user.click(screen.getByTestId("host-selector-connect-ssh"));
+
+    expect(screen.queryByTestId("host-selector-menu")).not.toBeInTheDocument();
+    expect(screen.getByTestId("ssh-connect-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("ssh-connect-user")).toHaveFocus();
+  });
+
+  it("создаёт хост, сохраняет пароль и подключается по созданному alias", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const createHost = vi.fn(() => Promise.resolve());
+    const setPassword = vi.fn(() => Promise.resolve());
+    renderWithProviders(
+      <HostSelector
+        source={{ kind: "local" }}
+        onSelect={onSelect}
+        deps={makeDeps({ createHost, setPassword })}
+      />,
+    );
+    await user.click(screen.getByTestId("host-selector-trigger"));
+    await user.click(screen.getByTestId("host-selector-connect-ssh"));
+    await user.type(screen.getByTestId("ssh-connect-user"), "root");
+    await user.type(screen.getByTestId("ssh-connect-host"), "192.168.1.10");
+    await user.type(screen.getByTestId("ssh-connect-password"), "s3cret");
+    await user.click(screen.getByTestId("ssh-connect-submit"));
+
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith({ kind: "remote", alias: "root@192.168.1.10" }));
+    expect(createHost).toHaveBeenCalledWith("root@192.168.1.10", {
+      hostname: "192.168.1.10",
+      user: "root",
+    });
+    expect(setPassword).toHaveBeenCalledWith("root@192.168.1.10", "s3cret");
+    expect(screen.queryByTestId("ssh-connect-dialog")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("host-selector-trigger"));
+    expect(screen.getByTestId("host-selector-root@192.168.1.10")).toBeInTheDocument();
+  });
+
+  it("передаёт нестандартный порт в черновик хоста", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const createHost = vi.fn(() => Promise.resolve());
+    renderWithProviders(
+      <HostSelector
+        source={{ kind: "local" }}
+        onSelect={onSelect}
+        deps={makeDeps({ createHost })}
+      />,
+    );
+    await user.click(screen.getByTestId("host-selector-trigger"));
+    await user.click(screen.getByTestId("host-selector-connect-ssh"));
+    await user.type(screen.getByTestId("ssh-connect-user"), "root");
+    await user.type(screen.getByTestId("ssh-connect-host"), "192.168.1.10");
+    await user.type(screen.getByTestId("ssh-connect-port"), "2222");
+    await user.click(screen.getByTestId("ssh-connect-submit"));
+
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith({ kind: "remote", alias: "root@192.168.1.10" }));
+    expect(createHost).toHaveBeenCalledWith("root@192.168.1.10", {
+      hostname: "192.168.1.10",
+      user: "root",
+      port: 2222,
+    });
+  });
+
+  it("переиспользует существующий хост с теми же адресом, пользователем и портом", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const createHost = vi.fn(() => Promise.resolve());
+    const setPassword = vi.fn(() => Promise.resolve());
+    renderWithProviders(
+      <HostSelector
+        source={{ kind: "local" }}
+        onSelect={onSelect}
+        deps={makeDeps({ createHost, setPassword })}
+      />,
+    );
+    await user.click(screen.getByTestId("host-selector-trigger"));
+    await user.click(screen.getByTestId("host-selector-connect-ssh"));
+    await user.type(screen.getByTestId("ssh-connect-user"), "deploy");
+    await user.type(screen.getByTestId("ssh-connect-host"), "10.0.0.1");
+    await user.type(screen.getByTestId("ssh-connect-password"), "s3cret");
+    await user.click(screen.getByTestId("ssh-connect-submit"));
+
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith({ kind: "remote", alias: "web" }));
+    expect(createHost).not.toHaveBeenCalled();
+    expect(setPassword).toHaveBeenCalledWith("web", "s3cret");
+  });
+
+  it("генерирует уникальный alias при совпадении с существующим", async () => {
+    const user = userEvent.setup();
+    const createHost = vi.fn(() => Promise.resolve());
+    const collidingHosts: SshHost[] = [
+      { alias: "root@10.0.0.5", hostname: "10.9.9.9", user: "other", port: 22, identityFile: null },
+    ];
+    renderWithProviders(
+      <HostSelector
+        source={{ kind: "local" }}
+        onSelect={vi.fn()}
+        deps={makeDeps({ listHosts: vi.fn(() => Promise.resolve(collidingHosts)), createHost })}
+      />,
+    );
+    await user.click(screen.getByTestId("host-selector-trigger"));
+    await user.click(screen.getByTestId("host-selector-connect-ssh"));
+    await user.type(screen.getByTestId("ssh-connect-user"), "root");
+    await user.type(screen.getByTestId("ssh-connect-host"), "10.0.0.5");
+    await user.click(screen.getByTestId("ssh-connect-submit"));
+
+    await waitFor(() => expect(createHost).toHaveBeenCalledWith("root@10.0.0.5-2", {
+      hostname: "10.0.0.5",
+      user: "root",
+    }));
+  });
 });

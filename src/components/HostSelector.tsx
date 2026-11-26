@@ -2,18 +2,28 @@ import type { JSX } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { PanelSource } from "@/types/panel";
 import { LOCAL_SOURCE, DEVICE_SOURCE } from "@/types/panel";
-import type { SshHost } from "@/types/sshHost";
+import type { HostDraft, SshHost } from "@/types/sshHost";
 import * as sshInventory from "@/services/sshInventory";
+import {
+  SshConnectDialog,
+  type SshConnectFormData,
+} from "./SshConnectDialog";
 import type { FsError } from "@/types/fsError";
 import { toFsError } from "@/types/fsError";
 import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
 import ComputerIcon from "@/assets/icons/computer.svg?react";
+import PlusIcon from "@/assets/icons/plus.svg?react";
 import styles from "./HostSelector.module.css";
 
 /** Инъекция зависимостей — для тестируемости без Tauri. */
 export interface HostSelectorDeps {
   readonly listHosts: () => Promise<SshHost[]>;
+  readonly createHost?: (
+    alias: string,
+    draft: HostDraft,
+  ) => Promise<void>;
+  readonly setPassword?: (alias: string, password: string) => Promise<void>;
 }
 
 const defaultDeps: HostSelectorDeps = {
@@ -43,7 +53,11 @@ function cx(...classes: Array<string | undefined | false>): string {
  * один из SSH-хостов инвентаря `~/.ssh/config`). Рендерится над тулбаром
  * панели. Список хостов подгружается лениво при первом открытии.
  */
-export function HostSelector({ source, onSelect, deps = defaultDeps }: HostSelectorProps): JSX.Element {
+export function HostSelector({
+  source,
+  onSelect,
+  deps = defaultDeps,
+}: HostSelectorProps): JSX.Element {
   const { t } = useSettings();
   const [open, setOpen] = useState(false);
   const [hosts, setHosts] = useState<SshHost[] | null>(null);
@@ -51,7 +65,12 @@ export function HostSelector({ source, onSelect, deps = defaultDeps }: HostSelec
   // готовая строка: перевод следует смене локали, а не фиксируется на момент
   // сбоя (та же схема, что у `usePanel.error`).
   const [error, setError] = useState<FsError | null>(null);
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
+  const [connectBusy, setConnectBusy] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const createHost = deps.createHost ?? sshInventory.createHost;
+  const setPassword = deps.setPassword ?? sshInventory.setPassword;
 
   // Ленивая загрузка списка хостов при первом открытии — синхронизация с
   // внешним хранилищем (~/.ssh/config), допустимое использование эффекта.
@@ -115,6 +134,76 @@ export function HostSelector({ source, onSelect, deps = defaultDeps }: HostSelec
   const select = (target: PanelSource): void => {
     onSelect(target);
     setOpen(false);
+  };
+
+  const selectNewHost = (host: SshHost): void => {
+    setHosts((current) => {
+      if (current === null || current.some((item) => item.alias === host.alias)) {
+        return current;
+      }
+      return [...current, host];
+    });
+    setConnectOpen(false);
+    setConnectError(null);
+    select({ kind: "remote", alias: host.alias });
+  };
+
+  const submitConnect = async (data: SshConnectFormData): Promise<void> => {
+    setConnectError(null);
+    setConnectBusy(true);
+    try {
+      // Кэш инвентаря может быть пуст после ошибки загрузки, но диалог
+      // быстрого подключения должен работать и в этом случае.
+      const inventoryHosts = hosts ?? await deps.listHosts();
+      const exactHost = inventoryHosts.find(
+        (host) =>
+          host.hostname === data.hostname &&
+          host.user === data.user &&
+          host.port === (data.port ?? 22),
+      );
+      if (exactHost !== undefined) {
+        if (data.password !== undefined && setPassword !== undefined) {
+          await setPassword(exactHost.alias, data.password);
+        }
+        setHosts(inventoryHosts);
+        selectNewHost(exactHost);
+        return;
+      }
+
+      const baseAlias = `${data.user}@${data.hostname}`;
+      let alias = baseAlias;
+      let attempt = 2;
+      while (inventoryHosts.some((host) => host.alias === alias)) {
+        alias = `${baseAlias}-${attempt}`;
+        attempt += 1;
+      }
+
+      const draft: HostDraft = {
+        hostname: data.hostname,
+        user: data.user,
+        ...(data.port !== undefined && data.port !== 22 ? { port: data.port } : {}),
+      };
+      await createHost(alias, draft);
+      // Хост уже создан: сразу синхронизируем кэш, чтобы повторная отправка
+      // после ошибки сохранения пароля переиспользовала его, а не создала
+      // новый alias с суффиксом.
+      const createdHost: SshHost = {
+        alias,
+        hostname: data.hostname,
+        user: data.user,
+        port: data.port ?? 22,
+        identityFile: null,
+      };
+      setHosts([...inventoryHosts, createdHost]);
+      if (data.password !== undefined && setPassword !== undefined) {
+        await setPassword(alias, data.password);
+      }
+      selectNewHost(createdHost);
+    } catch (e) {
+      setConnectError(fsErrorText(toFsError(e), t));
+    } finally {
+      setConnectBusy(false);
+    }
   };
 
   return (
@@ -188,7 +277,33 @@ export function HostSelector({ source, onSelect, deps = defaultDeps }: HostSelec
                 </button>
               ))
             ))}
+          <button
+            type="button"
+            role="menuitem"
+            className={cx(styles.item, styles.actionItem)}
+            data-testid="host-selector-connect-ssh"
+            onClick={(e) => {
+              e.stopPropagation();
+              setConnectError(null);
+              setOpen(false);
+              setConnectOpen(true);
+            }}
+          >
+            <PlusIcon className={styles.itemIcon} aria-hidden="true" data-testid="host-selector-connect-ssh-icon" />
+            {t("hostSelector.connectSsh")}
+          </button>
         </div>
+      )}
+      {connectOpen && (
+        <SshConnectDialog
+          onSubmit={(data) => void submitConnect(data)}
+          onCancel={() => {
+            setConnectOpen(false);
+            setConnectError(null);
+          }}
+          error={connectError}
+          busy={connectBusy}
+        />
       )}
     </div>
   );

@@ -71,6 +71,14 @@ import { Button } from "@/ui/Button";
 import { computePanelStats } from "@/lib/panelStats";
 import type { PanelActions } from "./PanelActionsBar";
 import type { ContextMenuItem } from "./ContextMenu";
+import OtherIcon from "@/assets/icons/other.svg?react";
+import CopyIcon from "@/assets/icons/copy.svg?react";
+import CutIcon from "@/assets/icons/cut.svg?react";
+import PasteIcon from "@/assets/icons/paste.svg?react";
+import RenameIcon from "@/assets/icons/rename.svg?react";
+import TrashIcon from "@/assets/icons/trash.svg?react";
+import PropertiesIcon from "@/assets/icons/properties.svg?react";
+import BookmarkAddIcon from "@/assets/icons/bookmark-add.svg?react";
 import styles from "./DualPanelManager.module.css";
 
 /** Ожидающий ответа prompt-запрос (Promise-мост к {@link PromptDialog}). */
@@ -110,6 +118,24 @@ interface Clipboard {
 
 /** Стабильная пустая ссылка для панелей без cut-записей (не меняется между рендерами). */
 const EMPTY_CUT_NAMES: ReadonlySet<string> = new Set();
+
+/**
+ * Иконки типовых действий контекстного меню. Отсутствие иконки — тоже
+ * осознанное состояние: не рисуем неоднозначный символ там, где он не
+ * помогает распознать действие быстрее текста.
+ */
+const MENU_ICONS = {
+  open: <OtherIcon aria-hidden="true" />,
+  copy: <CopyIcon aria-hidden="true" />,
+  cut: <CutIcon aria-hidden="true" />,
+  paste: <PasteIcon aria-hidden="true" />,
+  rename: <RenameIcon aria-hidden="true" />,
+  trash: <TrashIcon aria-hidden="true" />,
+  delete: <TrashIcon aria-hidden="true" />,
+  properties: <PropertiesIcon aria-hidden="true" />,
+  bookmarkAdd: <BookmarkAddIcon aria-hidden="true" />,
+  bookmarkRemove: <TrashIcon aria-hidden="true" />,
+};
 
 /** По симлинку ОС сама может открыть целевой файл; специальные записи — нет. */
 function canOpenWithDefaultApp(entry: FileEntry): boolean {
@@ -2511,6 +2537,7 @@ export function DualPanelManager({
                 {
                   key: "openWithDefault",
                   label: t("contextMenu.openWithDefault"),
+                  icon: MENU_ICONS.open,
                   onSelect: () => void openWithDefaultFrom(panelOf(side), entry),
                 },
               ]
@@ -2518,11 +2545,13 @@ export function DualPanelManager({
           {
             key: "clipCopy",
             label: t("contextMenu.copy"),
+            icon: MENU_ICONS.copy,
             onSelect: () => clipboardCopyFrom(side, "copy"),
           },
           {
             key: "clipCut",
             label: t("contextMenu.cut"),
+            icon: MENU_ICONS.cut,
             onSelect: () => clipboardCopyFrom(side, "cut"),
           },
           // «Вставить» доступна только при непустом буфере (в директорию панели).
@@ -2531,6 +2560,7 @@ export function DualPanelManager({
                 {
                   key: "clipPaste",
                   label: t("contextMenu.paste"),
+                  icon: MENU_ICONS.paste,
                   onSelect: () => void pasteInto(side),
                 },
               ]
@@ -2540,6 +2570,7 @@ export function DualPanelManager({
           {
             key: "rename",
             label: t("contextMenu.rename"),
+            icon: MENU_ICONS.rename,
             disabled: !canModify,
             onSelect: () => void renameIn(side),
           },
@@ -2551,6 +2582,7 @@ export function DualPanelManager({
                 {
                   key: "trash",
                   label: t("contextMenu.trash"),
+                  icon: MENU_ICONS.trash,
                   disabled: !canModify,
                   onSelect: () => void trashIn(side),
                 },
@@ -2559,6 +2591,7 @@ export function DualPanelManager({
           {
             key: "delete",
             label: t("contextMenu.deletePermanently"),
+            icon: MENU_ICONS.delete,
             danger: true,
             disabled: !canModify,
             onSelect: () => void deleteIn(side),
@@ -2566,6 +2599,7 @@ export function DualPanelManager({
           {
             key: "properties",
             label: t("contextMenu.properties"),
+            icon: MENU_ICONS.properties,
             onSelect: () => void openPropertiesFor(panelOf(side), entry),
           },
           // Доступна только если DI предоставляет доступ к системному буферу
@@ -2575,6 +2609,7 @@ export function DualPanelManager({
                 {
                   key: "copyPath",
                   label: t("contextMenu.copyPath"),
+                  icon: MENU_ICONS.copy,
                   onSelect: () => void copyPathFor(panelOf(side), entry),
                 },
               ]
@@ -2582,6 +2617,7 @@ export function DualPanelManager({
           {
             key: "multiRename",
             label: t("contextMenu.multiRename"),
+            icon: MENU_ICONS.rename,
             // ПКМ уже выставил выделение (см. FilePanel.onRowContextMenu) —
             // targetsOfPanel вернёт его (или саму запись под курсором).
             // Не гейтится правами: диалог открывается всегда, ошибки
@@ -2605,6 +2641,7 @@ export function DualPanelManager({
                         ? "contextMenu.bookmarkRemove"
                         : "contextMenu.bookmarkAdd",
                     ),
+                    icon: existing !== undefined ? MENU_ICONS.bookmarkRemove : MENU_ICONS.bookmarkAdd,
                     onSelect: () => void toggleBookmark(target),
                   },
                 ];
@@ -2644,6 +2681,7 @@ export function DualPanelManager({
             {
               key: "clipPaste",
               label: t("contextMenu.paste"),
+              icon: MENU_ICONS.paste,
               onSelect: () => void pasteInto(side),
             },
           ],
