@@ -1,6 +1,6 @@
 import type { JSX } from "react";
 import { useEffect, useRef, useState } from "react";
-import type { ColumnConfig, ColumnKey } from "@/lib/columns";
+import type { ColumnConfig, ToggleableColumnKey } from "@/lib/columns";
 import { TOGGLEABLE_COLUMNS } from "@/lib/columns";
 import { useSettings } from "@/settings/useSettings";
 import type { MessageKey } from "@/i18n";
@@ -11,10 +11,10 @@ export interface ColumnMenuProps {
   /** Текущая конфигурация колонок (для отметок видимости). */
   readonly config: ColumnConfig;
   /** Переключатель видимости колонки. */
-  readonly onToggle: (col: Exclude<ColumnKey, "name">) => void;
+  readonly onToggle: (col: ToggleableColumnKey) => void;
 }
 
-const LABEL_KEY: Record<Exclude<ColumnKey, "name">, MessageKey> = {
+const LABEL_KEY: Record<ToggleableColumnKey, MessageKey> = {
   size: "column.size",
   perms: "column.perms",
   mtime: "column.mtime",
@@ -74,7 +74,7 @@ export function ColumnMenu({ config, onToggle }: ColumnMenuProps): JSX.Element {
         <div className={styles.menu} role="menu" data-testid="column-menu">
           <span className={styles.menuTitle}>{t("column.menu.title")}</span>
           {TOGGLEABLE_COLUMNS.map((col) => {
-            const key = col as Exclude<ColumnKey, "name">;
+            const key: ToggleableColumnKey = col;
             return (
               <label key={col} className={styles.item}>
                 <input

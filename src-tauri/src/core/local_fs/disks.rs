@@ -439,21 +439,35 @@ fn prop_str(
 
 /// Извлекает булево свойство D-Bus (`b`) по ключу; отсутствие — `false`.
 #[cfg(target_os = "linux")]
-fn prop_bool(props: &std::collections::HashMap<String, zbus::zvariant::OwnedValue>, key: &str) -> bool {
-    props.get(key).and_then(|v| bool::try_from(v).ok()).unwrap_or(false)
+fn prop_bool(
+    props: &std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+    key: &str,
+) -> bool {
+    props
+        .get(key)
+        .and_then(|v| bool::try_from(v).ok())
+        .unwrap_or(false)
 }
 
 /// Извлекает целочисленное свойство D-Bus (`t`/u64) по ключу; отсутствие — `0`.
 #[cfg(target_os = "linux")]
-fn prop_u64(props: &std::collections::HashMap<String, zbus::zvariant::OwnedValue>, key: &str) -> u64 {
-    props.get(key).and_then(|v| u64::try_from(v).ok()).unwrap_or(0)
+fn prop_u64(
+    props: &std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+    key: &str,
+) -> u64 {
+    props
+        .get(key)
+        .and_then(|v| u64::try_from(v).ok())
+        .unwrap_or(0)
 }
 
 /// Извлекает путь устройства из свойства `Device` (`ay` — байтовый массив,
 /// null-terminated ASCII-путь вида `/dev/sdb3\0`). `None`, если свойство
 /// отсутствует/не декодируется как UTF-8.
 #[cfg(target_os = "linux")]
-fn prop_device_path(props: &std::collections::HashMap<String, zbus::zvariant::OwnedValue>) -> Option<String> {
+fn prop_device_path(
+    props: &std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+) -> Option<String> {
     let raw: Vec<u8> = props.get("Device")?.clone().try_into().ok()?;
     let trimmed = raw.strip_suffix(&[0u8]).unwrap_or(&raw);
     String::from_utf8(trimmed.to_vec()).ok()
@@ -500,7 +514,9 @@ async fn fetch_udisks_blocks() -> Result<Vec<UdisksBlockInfo>, zbus::Error> {
 /// `/org/freedesktop/UDisks2` — общий для [`fetch_udisks_blocks`] (листинг) и
 /// [`find_block_object_path`] (поиск объекта для монтирования) запрос.
 #[cfg(target_os = "linux")]
-async fn get_managed_objects(conn: &zbus::Connection) -> Result<zbus::fdo::ManagedObjects, zbus::Error> {
+async fn get_managed_objects(
+    conn: &zbus::Connection,
+) -> Result<zbus::fdo::ManagedObjects, zbus::Error> {
     let proxy = zbus::Proxy::new(
         conn,
         "org.freedesktop.UDisks2",
@@ -570,7 +586,8 @@ pub async fn mount_disk(device: &str) -> Result<String, LocalFsError> {
     .await
     .map_err(|e| LocalFsError::Dbus(e.to_string()))?;
 
-    let options: std::collections::HashMap<&str, zbus::zvariant::Value> = std::collections::HashMap::new();
+    let options: std::collections::HashMap<&str, zbus::zvariant::Value> =
+        std::collections::HashMap::new();
     let mount_path: String = proxy
         .call("Mount", &(options,))
         .await
@@ -608,7 +625,8 @@ pub async fn unmount_disk(device: &str) -> Result<(), LocalFsError> {
     .await
     .map_err(|e| LocalFsError::Dbus(e.to_string()))?;
 
-    let options: std::collections::HashMap<&str, zbus::zvariant::Value> = std::collections::HashMap::new();
+    let options: std::collections::HashMap<&str, zbus::zvariant::Value> =
+        std::collections::HashMap::new();
     proxy
         .call::<_, _, ()>("Unmount", &(options,))
         .await
@@ -875,7 +893,14 @@ mod tests {
     // ── unmounted_candidates_from_blocks (чистая логика, без реального D-Bus) ──
 
     #[cfg(target_os = "linux")]
-    fn block(device: &str, id_usage: &str, id_type: &str, id_label: &str, hint_ignore: bool, size: u64) -> UdisksBlockInfo {
+    fn block(
+        device: &str,
+        id_usage: &str,
+        id_type: &str,
+        id_label: &str,
+        hint_ignore: bool,
+        size: u64,
+    ) -> UdisksBlockInfo {
         UdisksBlockInfo {
             device: device.to_string(),
             id_usage: id_usage.to_string(),
@@ -905,7 +930,14 @@ mod tests {
         // монтирования (path становится /media/egor/Файлопомойка) имя должно
         // остаться "Файлопомойка", а не стать путём монтирования.
         let mut disks = vec![mounted_disk("/dev/sdb3", "/media/egor/Файлопомойка")];
-        let blocks = vec![block("/dev/sdb3", "filesystem", "ntfs", "Файлопомойка", false, 500_000_000_000)];
+        let blocks = vec![block(
+            "/dev/sdb3",
+            "filesystem",
+            "ntfs",
+            "Файлопомойка",
+            false,
+            500_000_000_000,
+        )];
         apply_udisks_labels(&mut disks, &blocks);
         assert_eq!(disks[0].name, "Файлопомойка");
         // Путь навигации не затрагивается — только отображаемое имя.
@@ -919,7 +951,14 @@ mod tests {
         // НЕ синтезированной меткой (иначе точка входа поменяла бы вид на
         // «EXT4 100 ГБ» и перестала бы быть узнаваемой).
         let mut disks = vec![mounted_disk("/dev/nvme0n1p4", "/")];
-        let blocks = vec![block("/dev/nvme0n1p4", "filesystem", "ext4", "", false, 100_000_000_000)];
+        let blocks = vec![block(
+            "/dev/nvme0n1p4",
+            "filesystem",
+            "ext4",
+            "",
+            false,
+            100_000_000_000,
+        )];
         apply_udisks_labels(&mut disks, &blocks);
         assert_eq!(disks[0].name, "/");
     }
@@ -933,11 +972,24 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn apply_udisks_labels_synthesizes_label_for_non_root_disk_without_id_label() {
-        let mut disks = vec![mounted_disk("/dev/nvme0n1p2", "/media/egor/01DC4010B45B29C0")];
-        let blocks = vec![block("/dev/nvme0n1p2", "filesystem", "ntfs", "", false, 580_767_449_088)];
+        let mut disks = vec![mounted_disk(
+            "/dev/nvme0n1p2",
+            "/media/egor/01DC4010B45B29C0",
+        )];
+        let blocks = vec![block(
+            "/dev/nvme0n1p2",
+            "filesystem",
+            "ntfs",
+            "",
+            false,
+            580_767_449_088,
+        )];
         apply_udisks_labels(&mut disks, &blocks);
         assert_eq!(disks[0].name, "NTFS 540.9 ГБ");
-        assert_eq!(disks[0].path, "/media/egor/01DC4010B45B29C0", "путь навигации не затрагивается");
+        assert_eq!(
+            disks[0].path, "/media/egor/01DC4010B45B29C0",
+            "путь навигации не затрагивается"
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -952,9 +1004,19 @@ mod tests {
             device: Some("/dev/sda2".to_string()),
         }];
         let original = disks[0].clone();
-        let blocks = vec![block("/dev/sda2", "filesystem", "ntfs", "Другое имя", false, 1_000_000_000)];
+        let blocks = vec![block(
+            "/dev/sda2",
+            "filesystem",
+            "ntfs",
+            "Другое имя",
+            false,
+            1_000_000_000,
+        )];
         apply_udisks_labels(&mut disks, &blocks);
-        assert_eq!(disks[0], original, "несмонтированная запись не должна изменяться");
+        assert_eq!(
+            disks[0], original,
+            "несмонтированная запись не должна изменяться"
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -968,7 +1030,14 @@ mod tests {
             mounted: true,
             device: None,
         }];
-        let blocks = vec![block("/dev/sda1", "filesystem", "ext4", "AnyLabel", false, 1_000_000_000)];
+        let blocks = vec![block(
+            "/dev/sda1",
+            "filesystem",
+            "ext4",
+            "AnyLabel",
+            false,
+            1_000_000_000,
+        )];
         apply_udisks_labels(&mut disks, &blocks);
         assert_eq!(disks[0].name, "/");
     }
@@ -1060,7 +1129,14 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn unmounted_candidates_includes_unmounted_filesystem_partition() {
-        let blocks = vec![block("/dev/sda2", "filesystem", "ntfs", "Games", false, 1_000_000_000_000)];
+        let blocks = vec![block(
+            "/dev/sda2",
+            "filesystem",
+            "ntfs",
+            "Games",
+            false,
+            1_000_000_000_000,
+        )];
         let mounted = std::collections::HashSet::new();
         let candidates = unmounted_candidates_from_blocks(&blocks, &mounted);
         assert_eq!(candidates.len(), 1);
@@ -1073,11 +1149,21 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn unmounted_candidates_excludes_already_mounted_devices() {
-        let blocks = vec![block("/dev/sda2", "filesystem", "ntfs", "Games", false, 1_000_000_000_000)];
+        let blocks = vec![block(
+            "/dev/sda2",
+            "filesystem",
+            "ntfs",
+            "Games",
+            false,
+            1_000_000_000_000,
+        )];
         let mut mounted = std::collections::HashSet::new();
         mounted.insert("/dev/sda2".to_string());
         let candidates = unmounted_candidates_from_blocks(&blocks, &mounted);
-        assert!(candidates.is_empty(), "уже смонтированное устройство не должно дублироваться");
+        assert!(
+            candidates.is_empty(),
+            "уже смонтированное устройство не должно дублироваться"
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -1095,7 +1181,14 @@ mod tests {
     fn unmounted_candidates_excludes_hint_ignore() {
         // UDisks2 явно просит скрыть этот раздел (напр. служебный vfat на
         // внешнем диске) — HintIgnore=true исключает его, даже с ФС.
-        let blocks = vec![block("/dev/sdb1", "filesystem", "vfat", "", true, 100_000_000)];
+        let blocks = vec![block(
+            "/dev/sdb1",
+            "filesystem",
+            "vfat",
+            "",
+            true,
+            100_000_000,
+        )];
         let mounted = std::collections::HashSet::new();
         let candidates = unmounted_candidates_from_blocks(&blocks, &mounted);
         assert!(candidates.is_empty());
@@ -1104,7 +1197,14 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn unmounted_candidates_synthesizes_label_when_id_label_empty() {
-        let blocks = vec![block("/dev/nvme0n1p2", "filesystem", "ntfs", "", false, 580_767_449_088)];
+        let blocks = vec![block(
+            "/dev/nvme0n1p2",
+            "filesystem",
+            "ntfs",
+            "",
+            false,
+            580_767_449_088,
+        )];
         let mounted = std::collections::HashSet::new();
         let candidates = unmounted_candidates_from_blocks(&blocks, &mounted);
         assert_eq!(candidates.len(), 1);
@@ -1115,8 +1215,22 @@ mod tests {
     #[test]
     fn unmounted_candidates_multiple_partitions_independent_filtering() {
         let blocks = vec![
-            block("/dev/sda2", "filesystem", "ntfs", "Games", false, 1_000_000_000_000),
-            block("/dev/sdb3", "filesystem", "ntfs", "Файлопомойка", false, 500_000_000_000),
+            block(
+                "/dev/sda2",
+                "filesystem",
+                "ntfs",
+                "Games",
+                false,
+                1_000_000_000_000,
+            ),
+            block(
+                "/dev/sdb3",
+                "filesystem",
+                "ntfs",
+                "Файлопомойка",
+                false,
+                500_000_000_000,
+            ),
             block("/dev/sda1", "", "", "", false, 0),
         ];
         let mounted = std::collections::HashSet::new();
@@ -1131,14 +1245,28 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn disk_label_prefers_id_label() {
-        let b = block("/dev/sda2", "filesystem", "ntfs", "Games", false, 1_000_000_000_000);
+        let b = block(
+            "/dev/sda2",
+            "filesystem",
+            "ntfs",
+            "Games",
+            false,
+            1_000_000_000_000,
+        );
         assert_eq!(disk_label(&b), "Games");
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn disk_label_falls_back_to_type_and_size() {
-        let b = block("/dev/nvme0n1p2", "filesystem", "ntfs", "", false, 1_073_741_824);
+        let b = block(
+            "/dev/nvme0n1p2",
+            "filesystem",
+            "ntfs",
+            "",
+            false,
+            1_073_741_824,
+        );
         assert_eq!(disk_label(&b), "NTFS 1.0 ГБ");
     }
 
@@ -1190,7 +1318,9 @@ mod tests {
         device_bytes.push(0);
         props.insert(
             "Device".to_string(),
-            zbus::zvariant::Value::from(device_bytes).try_into().unwrap(),
+            zbus::zvariant::Value::from(device_bytes)
+                .try_into()
+                .unwrap(),
         );
 
         assert_eq!(prop_str(&props, "IdType"), "ntfs");

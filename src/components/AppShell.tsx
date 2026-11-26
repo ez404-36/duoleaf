@@ -13,6 +13,7 @@ import { Tooltip } from "@/ui/Tooltip";
 import logoUrl from "@/assets/logo.svg?url";
 import SettingsIcon from "@/assets/icons/settings.svg?react";
 import { HotlistButton } from "./HotlistButton";
+import { HistoryButton } from "./HistoryButton";
 import { UpdateDialog } from "@/update/UpdateDialog";
 import {
   checkForUpdate,
@@ -41,7 +42,7 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
   const [initialPath, setInitialPath] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [duoleafLinkOpen, setDuoleafLinkOpen] = useState(false);
-  const [hotlistOpen, setHotlistOpen] = useState(false);
+  const [hotlistDialog, setHotlistDialog] = useState<"favorites" | "history" | null>(null);
   const { info: updateInfo } = useUpdateStore();
 
   useEffect(() => {
@@ -68,7 +69,10 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
       <header className={styles.header}>
         <img src={logoUrl} alt="" className={styles.logo} data-testid="app-logo" />
         <span className={styles.brand}>{t("app.name")}</span>
-        <HotlistButton onClick={() => setHotlistOpen(true)} />
+        <div className={styles.quickAccessButtons}>
+          <HotlistButton onClick={() => setHotlistDialog("favorites")} />
+          <HistoryButton onClick={() => setHotlistDialog("history")} />
+        </div>
         <Button
           variant="secondary"
           size="sm"
@@ -112,9 +116,10 @@ export function AppShell({ deps, getInitialPath = homeDir }: AppShellProps): JSX
             notify={(message, variant) => show(message, { variant })}
             duoleafLinkOpen={duoleafLinkOpen}
             onDuoleafLinkClose={() => setDuoleafLinkOpen(false)}
-            hotlistOpen={hotlistOpen}
-            onHotlistOpen={() => setHotlistOpen(true)}
-            onHotlistClose={() => setHotlistOpen(false)}
+            hotlistOpen={hotlistDialog !== null}
+            hotlistKind={hotlistDialog ?? "favorites"}
+            onHotlistOpen={setHotlistDialog}
+            onHotlistClose={() => setHotlistDialog(null)}
           />
         ) : (
           <div className={styles.panelBody}>{t("app.status.initializing")}</div>

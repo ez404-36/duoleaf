@@ -34,6 +34,21 @@
   margin-left: var(--space-3);
 }
 
+/*
+ * Кнопки быстрого доступа — одна компактная группа: собственный gap надежнее
+ * наследования header-gap и не зависит от того, какой тултип-оберткой
+ * обработаны кнопки. Иконки внутри кнопок центрирует QuickAccessButton.
+ */
+.quickAccessButtons {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.quickAccessButtons > * {
+  flex-shrink: 0;
+}
+
 .panels {
   display: grid;
   min-height: 0;

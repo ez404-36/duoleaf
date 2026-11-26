@@ -20,6 +20,36 @@ function makeDeps(overrides?: Partial<UserSelectorDeps>): UserSelectorDeps {
 }
 
 describe("UserSelector", () => {
+  it("disabled блокирует remote-триггер и не открывает меню", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    renderWithProviders(
+      <UserSelector source={{ kind: "remote", alias: "web" }} disabled onSelect={vi.fn()} deps={deps} />,
+    );
+    await user.click(screen.getByTestId("user-selector-trigger"));
+    expect(screen.getByTestId("user-selector-trigger")).toBeDisabled();
+    expect(screen.queryByTestId("user-selector-menu")).not.toBeInTheDocument();
+    expect(deps.listHosts).not.toHaveBeenCalled();
+  });
+
+  it("переход в disabled закрывает уже открытый remote-popover", async () => {
+    const { rerender } = renderWithProviders(
+      <UserSelector source={{ kind: "remote", alias: "web" }} onSelect={vi.fn()} deps={makeDeps()} />,
+    );
+    await userEvent.setup().click(screen.getByTestId("user-selector-trigger"));
+    expect(screen.getByTestId("user-selector-menu")).toBeInTheDocument();
+    rerender(
+      <UserSelector
+        source={{ kind: "remote", alias: "web" }}
+        disabled
+        onSelect={vi.fn()}
+        deps={makeDeps()}
+      />,
+    );
+    expect(screen.getByTestId("user-selector-trigger")).toBeDisabled();
+    expect(screen.queryByTestId("user-selector-menu")).not.toBeInTheDocument();
+  });
+
   describe("local-источник (инфо-индикатор без popover)", () => {
     it("показывает имя текущего ОС-пользователя на задизейбленном триггере", async () => {
       renderWithProviders(

@@ -246,7 +246,9 @@ mod tests {
     fn collect_progress() -> (ProgressSink, impl FnMut(u64, u64)) {
         let calls: ProgressSink = Arc::new(Mutex::new(Vec::new()));
         let cl = Arc::clone(&calls);
-        (calls, move |bytes, entries| cl.lock().unwrap().push((bytes, entries)))
+        (calls, move |bytes, entries| {
+            cl.lock().unwrap().push((bytes, entries))
+        })
     }
 
     #[tokio::test]
@@ -272,7 +274,9 @@ mod tests {
 
     #[tokio::test]
     async fn directories_do_not_add_to_bytes() {
-        let lister = MemLister::new().dir("/", vec![MemLister::dir_entry("empty")]).dir("/empty", vec![]);
+        let lister = MemLister::new()
+            .dir("/", vec![MemLister::dir_entry("empty")])
+            .dir("/empty", vec![]);
         let cancel = CancellationToken::new();
         let (_p, on_progress) = collect_progress();
 
@@ -301,7 +305,10 @@ mod tests {
         let lister = MemLister::new()
             .dir(
                 "/",
-                vec![MemLister::dir_entry("real"), MemLister::symlink_dir_entry("loop")],
+                vec![
+                    MemLister::dir_entry("real"),
+                    MemLister::symlink_dir_entry("loop"),
+                ],
             )
             .dir("/real", vec![MemLister::file("f.txt", 7)])
             .dir("/loop", vec![MemLister::file("should_not_count.txt", 999)]);
@@ -315,7 +322,8 @@ mod tests {
 
     #[tokio::test]
     async fn emits_final_progress_with_totals() {
-        let lister = MemLister::new().dir("/", vec![MemLister::file("a", 3), MemLister::file("b", 4)]);
+        let lister =
+            MemLister::new().dir("/", vec![MemLister::file("a", 3), MemLister::file("b", 4)]);
         let cancel = CancellationToken::new();
         let (progress, on_progress) = collect_progress();
 
@@ -327,7 +335,9 @@ mod tests {
 
     #[tokio::test]
     async fn emits_periodic_progress_above_threshold() {
-        let files: Vec<FileEntry> = (0..250).map(|i| MemLister::file(&format!("f{i}"), 1)).collect();
+        let files: Vec<FileEntry> = (0..250)
+            .map(|i| MemLister::file(&format!("f{i}"), 1))
+            .collect();
         let lister = MemLister::new().dir("/", files);
         let cancel = CancellationToken::new();
         let (progress, on_progress) = collect_progress();
@@ -353,7 +363,9 @@ mod tests {
 
     #[tokio::test]
     async fn cancel_mid_traversal_stops() {
-        let files: Vec<FileEntry> = (0..250).map(|i| MemLister::file(&format!("f{i}"), 1)).collect();
+        let files: Vec<FileEntry> = (0..250)
+            .map(|i| MemLister::file(&format!("f{i}"), 1))
+            .collect();
         let lister = MemLister::new().dir("/", files);
         let cancel = CancellationToken::new();
         let cancel_cl = cancel.clone();

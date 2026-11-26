@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type JSX } from "react";
-import { getVersion } from "@tauri-apps/api/app";
+import { useEffect, useRef, type JSX } from "react";
 import { Dialog } from "@/ui/Dialog";
 import { Button } from "@/ui/Button";
 import { useSettings } from "@/settings/useSettings";
+import { useAppVersion } from "./useAppVersion";
 import {
   closeUpdateDialog,
   installUpdate,
@@ -20,28 +20,7 @@ export function UpdateDialog(): JSX.Element | null {
   const { t } = useSettings();
   const { info, isDialogOpen, phase, downloadProgress, error } = useUpdateStore();
   const laterButtonRef = useRef<HTMLButtonElement | null>(null);
-  const [currentVersion, setCurrentVersion] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isDialogOpen || currentVersion !== null) {
-      return;
-    }
-    let cancelled = false;
-    void getVersion()
-      .then((version) => {
-        if (!cancelled) {
-          setCurrentVersion(version);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setCurrentVersion(null);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentVersion, isDialogOpen]);
+  const currentVersion = useAppVersion(isDialogOpen);
 
   useEffect(() => {
     if (isDialogOpen) {

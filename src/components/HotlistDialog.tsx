@@ -4,6 +4,7 @@ import type { Bookmark, BookmarkTarget } from "@/types/bookmarks";
 import type { HistoryEntry } from "@/types/history";
 import { targetOfHistoryEntry } from "@/types/history";
 import type { RecentFileEntry } from "@/types/recentFiles";
+import type { RecentFileAction } from "@/types/recentFiles";
 import { targetOfRecentFile } from "@/types/recentFiles";
 import type { MountPoint } from "@/services/fs";
 import * as bookmarksService from "@/services/bookmarks";
@@ -17,18 +18,21 @@ import {
   filterBookmarksForHotlist,
   filterHistoryForHotlist,
   filterRecentFilesForHotlist,
-  historyEntryLabel,
-  recentFileLabel,
 } from "@/lib/hotlist";
 import type { HotlistDiskFilter, HotlistHostFilter } from "@/lib/hotlist";
-import { parentPath } from "@/lib/fsPath";
+import { baseName, parentPath } from "@/lib/fsPath";
 import { useLocalDisks } from "@/hooks/useLocalDisks";
 import { useSettings } from "@/settings/useSettings";
 import { IconButton } from "@/ui/IconButton";
 import { Tooltip } from "@/ui/Tooltip";
 import CloseIcon from "@/assets/icons/close.svg?react";
+import EyeIcon from "@/assets/icons/eye.svg?react";
+import PencilIcon from "@/assets/icons/pencil.svg?react";
+import TrashIcon from "@/assets/icons/trash.svg?react";
+import ArrowRightIcon from "@/assets/icons/arrow-right.svg?react";
 import { Select } from "@/ui/Select";
 import type { SelectOption } from "@/ui/Select";
+import { TruncatedText } from "@/ui/TruncatedText";
 import styles from "./HotlistDialog.module.css";
 
 /** Инъекция зависимостей — для тестируемости без Tauri. */
@@ -52,6 +56,33 @@ const defaultDeps: HotlistDialogDeps = {
 
 const HOST_FILTER_ALL_VALUE = "all";
 
+/** Basename для подсветки внутри полного пути; корень подсвечивается целиком. */
+function pathHighlight(path: string): string {
+  const base = baseName(path);
+  return base === "" ? path : base;
+}
+
+const RECENT_ACTION_META: Record<
+  RecentFileAction,
+  {
+    readonly icon: typeof EyeIcon;
+    readonly className: string;
+    readonly labelKey:
+      | "hotlist.recentFiles.opened"
+      | "hotlist.recentFiles.edited"
+      | "hotlist.recentFiles.deleted"
+      | "hotlist.recentFiles.moved";
+  }
+> = {
+  opened: { icon: EyeIcon, className: "actionOpened", labelKey: "hotlist.recentFiles.opened" },
+  edited: { icon: PencilIcon, className: "actionEdited", labelKey: "hotlist.recentFiles.edited" },
+  deleted: { icon: TrashIcon, className: "actionDeleted", labelKey: "hotlist.recentFiles.deleted" },
+  moved: { icon: ArrowRightIcon, className: "actionMoved", labelKey: "hotlist.recentFiles.moved" },
+};
+
+/** Какая из двух отдельных модалок быстрого доступа открыта. */
+export type HotlistDialogKind = "favorites" | "history";
+
 export interface HotlistDialogProps {
   /** Переход к выбранной записи (закладке или истории) — навигация панели в каталог. */
   readonly onOpen: (target: BookmarkTarget) => void;
@@ -74,6 +105,12 @@ export interface HotlistDialogProps {
   readonly initialTab?: HotlistTab;
   /** Уведомление о смене вкладки (для запоминания между открытиями). */
   readonly onTabChange?: (tab: HotlistTab) => void;
+  /**
+   * Режим модалки. Избранное показывает только закладки (папки/файлы),
+   * история — только посещённые папки и недавние файлы. Это два отдельных
+   * диалога с общей презентационной основой, а не одна трёхтабовая модалка.
+   */
+  readonly kind?: HotlistDialogKind;
 }
 
 /** Строит {@link BookmarkTarget} из закладки (для перехода/навигации). */
@@ -83,19 +120,10 @@ function targetOfBookmark(bookmark: Bookmark): BookmarkTarget {
     : { kind: "local", path: bookmark.path };
 }
 
-/** Активная вкладка диалога: закладки, история посещений или недавние файлы. */
-export type HotlistTab = "bookmarks" | "history" | "recentFiles";
+/** Активная вкладка любой из модалок быстрого доступа. */
+export type HotlistTab = "folders" | "files";
 
-const TABS: readonly HotlistTab[] = ["bookmarks", "history", "recentFiles"];
-
-const TAB_LABEL_KEY: Record<
-  HotlistTab,
-  "hotlist.section.bookmarks" | "hotlist.section.history" | "hotlist.section.recentFiles"
-> = {
-  bookmarks: "hotlist.section.bookmarks",
-  history: "hotlist.section.history",
-  recentFiles: "hotlist.section.recentFiles",
-};
+const TABS: readonly HotlistTab[] = ["folders", "files"];
 
 /**
  * Directory Hotlist (`Ctrl+D`): модальный диалог быстрого доступа к путям —
@@ -109,11 +137,12 @@ const TAB_LABEL_KEY: Record<
  * `services/bookmarks`/`services/history`.
  */
 export function HotlistDialog({
+  kind = "favorites",
   onOpen,
   onOpenFile,
   onClose,
   deps = defaultDeps,
-  initialTab = "bookmarks",
+  initialTab = "folders",
   onTabChange,
 }: HotlistDialogProps): JSX.Element {
   const { t } = useSettings();
@@ -144,8 +173,16 @@ export function HotlistDialog({
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    Promise.all([deps.listBookmarks(), deps.listHistory(), deps.listRecentFiles()])
-      .then(([b, h, rf]) => {
+    const load =
+      kind === "favorites"
+        ? deps.listBookmarks().then((b) => ({ b, h: [], rf: [] }))
+        : Promise.all([deps.listHistory(), deps.listRecentFiles()]).then(([h, rf]) => ({
+            b: [],
+            h,
+            rf,
+          }));
+    load
+      .then(({ b, h, rf }) => {
         if (!cancelled) {
           setBookmarks(b);
           setHistory(h);
@@ -160,7 +197,7 @@ export function HotlistDialog({
     return () => {
       cancelled = true;
     };
-  }, [deps]);
+  }, [deps, kind]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   useEffect(() => {
@@ -175,10 +212,17 @@ export function HotlistDialog({
 
   const openBookmark = useCallback(
     (bookmark: Bookmark) => {
-      onOpen(targetOfBookmark(bookmark));
+      const target = targetOfBookmark(bookmark);
+      // Файлы в избранном открываются просмотрщиком; старые закладки и каталоги
+      // сохраняют прежнее поведение навигации.
+      if (bookmark.entryKind === "file") {
+        onOpenFile?.(target);
+      } else {
+        onOpen(target);
+      }
       onClose();
     },
-    [onOpen, onClose],
+    [onOpen, onOpenFile, onClose],
   );
 
   const openHistory = useCallback(
@@ -190,8 +234,10 @@ export function HotlistDialog({
   );
 
   // Открытие недавнего файла: если задан `onOpenFile` — открываем файл в
-  // просмотрщике; иначе деградируем к навигации в родительский каталог (через
-  // `onOpen`), чтобы клик не был no-op в средах без просмотрщика (тесты).
+  // просмотрщике и оставляем историю открытой: закрытие просмотрщика возвращает
+  // пользователя к той же точке выбора. Без просмотрщика деградируем к
+  // навигации в родительский каталог (через `onOpen`) и закрываем модалку,
+  // чтобы клик не был no-op в средах без просмотрщика (тесты).
   const openRecentFile = useCallback(
     (entry: RecentFileEntry) => {
       const target = targetOfRecentFile(entry);
@@ -200,8 +246,8 @@ export function HotlistDialog({
       } else {
         const dir = parentPath(entry.path);
         onOpen(entry.kind === "remote" ? { kind: "remote", alias: entry.alias, path: dir } : { kind: "local", path: dir });
+        onClose();
       }
-      onClose();
     },
     [onOpenFile, onOpen, onClose],
   );
@@ -265,18 +311,33 @@ export function HotlistDialog({
   const filteredHistory = filterHistoryForHotlist(history, filter, cascade);
   const filteredRecentFiles = filterRecentFilesForHotlist(recentFiles, filter, cascade);
 
+  // Разделение избранного по типу записи. Записи без `entryKind` — legacy
+  // закладки, созданные до появления файлов в избранном: это каталоги.
+  const favoriteFolders = useMemo(
+    () => filteredBookmarks.filter((bookmark) => bookmark.entryKind !== "file"),
+    [filteredBookmarks],
+  );
+  const favoriteFiles = useMemo(
+    () => filteredBookmarks.filter((bookmark) => bookmark.entryKind === "file"),
+    [filteredBookmarks],
+  );
+  const visibleFolders = kind === "favorites" ? favoriteFolders : filteredHistory;
+  const visibleFiles = kind === "favorites" ? favoriteFiles : filteredRecentFiles;
+
   return (
     <div className={styles.overlay} role="presentation" onClick={onClose}>
       <div
         className={styles.dialog}
         role="dialog"
         aria-modal="true"
-        aria-label={t("hotlist.title")}
-        data-testid="hotlist-dialog"
+        aria-label={t(kind === "favorites" ? "hotlist.favorites.title" : "hotlist.history.title")}
+        data-testid={kind === "favorites" ? "favorites-dialog" : "history-dialog"}
         onClick={(e) => e.stopPropagation()}
       >
         <div className={styles.header}>
-          <h2 className={styles.title}>{t("hotlist.title")}</h2>
+          <h2 className={styles.title}>
+            {t(kind === "favorites" ? "hotlist.favorites.title" : "hotlist.history.title")}
+          </h2>
           <Tooltip label={t("hotlist.close")}>
             <IconButton
               label={t("hotlist.close")}
@@ -325,7 +386,11 @@ export function HotlistDialog({
           </p>
         )}
 
-        <div className={styles.tabs} role="tablist" aria-label={t("hotlist.title")}>
+        <div
+          className={styles.tabs}
+          role="tablist"
+          aria-label={t(kind === "favorites" ? "hotlist.favorites.title" : "hotlist.history.title")}
+        >
           {TABS.map((tab) => (
             <button
               key={tab}
@@ -336,94 +401,141 @@ export function HotlistDialog({
               data-testid={`hotlist-tab-${tab}`}
               onClick={() => setActiveTab(tab)}
             >
-              {t(TAB_LABEL_KEY[tab])}
+              {t(tab === "folders" ? "hotlist.tab.folders" : "hotlist.tab.files")}
             </button>
           ))}
         </div>
 
         <div className={styles.body} role="tabpanel">
-          {activeTab === "bookmarks" &&
-            (filteredBookmarks.length === 0 ? (
-              <p className={styles.empty}>{t("hotlist.empty.bookmarks")}</p>
+          {activeTab === "folders" &&
+            (visibleFolders.length === 0 ? (
+              <p className={styles.empty}>
+                {t(kind === "favorites" ? "hotlist.favorites.emptyFolders" : "hotlist.history.emptyFolders")}
+              </p>
             ) : (
               <ul className={styles.list}>
-                {filteredBookmarks.map((bookmark) => (
-                  <li key={bookmark.id} className={styles.item}>
-                    <button
-                      type="button"
-                      className={styles.itemButton}
-                      data-testid={`hotlist-bookmark-${bookmark.id}`}
-                      onClick={() => openBookmark(bookmark)}
-                    >
-                      {bookmark.kind === "remote" && bookmark.alias !== undefined && (
-                        <span className={styles.itemAlias}>{bookmark.alias}:</span>
-                      )}
-                      <span className={styles.itemName}>{bookmark.name}</span>
-                      <span className={styles.itemPath}>{bookmark.path}</span>
-                    </button>
-                  </li>
-                ))}
+                {kind === "favorites"
+                  ? favoriteFolders.map((bookmark) => (
+                      <li key={bookmark.id} className={styles.item}>
+                        <button
+                          type="button"
+                          className={styles.itemButton}
+                          data-testid={`hotlist-bookmark-${bookmark.id}`}
+                          onClick={() => openBookmark(bookmark)}
+                        >
+                          {bookmark.kind === "remote" && bookmark.alias !== undefined && (
+                            <span className={styles.itemAlias}>{bookmark.alias}:</span>
+                          )}
+                          <TruncatedText
+                            className={styles.itemPath}
+                            highlight={pathHighlight(bookmark.path)}
+                            testId={`hotlist-path-${bookmark.id}`}
+                          >
+                            {bookmark.path}
+                          </TruncatedText>
+                        </button>
+                      </li>
+                    ))
+                  : filteredHistory.map((entry, idx) => (
+                      <li
+                        key={`${entry.kind}:${entry.kind === "remote" ? entry.alias : ""}:${entry.path}`}
+                        className={styles.item}
+                      >
+                        <button
+                          type="button"
+                          className={styles.itemButton}
+                          data-testid={`hotlist-history-${idx}`}
+                          onClick={() => openHistory(entry)}
+                        >
+                          {entry.kind === "remote" && (
+                            <span className={styles.itemAlias}>{entry.alias}:</span>
+                          )}
+                          <TruncatedText
+                            className={styles.itemPath}
+                            highlight={pathHighlight(entry.path)}
+                            testId={`hotlist-history-path-${idx}`}
+                          >
+                            {entry.path}
+                          </TruncatedText>
+                        </button>
+                      </li>
+                    ))}
               </ul>
             ))}
 
-          {activeTab === "history" &&
-            (filteredHistory.length === 0 ? (
-              <p className={styles.empty}>{t("hotlist.empty.history")}</p>
+          {activeTab === "files" &&
+            (visibleFiles.length === 0 ? (
+              <p className={styles.empty}>
+                {t(kind === "favorites" ? "hotlist.favorites.emptyFiles" : "hotlist.history.emptyFiles")}
+              </p>
             ) : (
               <ul className={styles.list}>
-                {filteredHistory.map((entry, idx) => (
-                  <li
-                    key={`${entry.kind}:${entry.kind === "remote" ? entry.alias : ""}:${entry.path}`}
-                    className={styles.item}
-                  >
-                    <button
-                      type="button"
-                      className={styles.itemButton}
-                      data-testid={`hotlist-history-${idx}`}
-                      onClick={() => openHistory(entry)}
-                    >
-                      {entry.kind === "remote" && (
-                        <span className={styles.itemAlias}>{entry.alias}:</span>
-                      )}
-                      <span className={styles.itemName}>{historyEntryLabel(entry)}</span>
-                      <span className={styles.itemPath}>{entry.path}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ))}
-
-          {activeTab === "recentFiles" &&
-            (filteredRecentFiles.length === 0 ? (
-              <p className={styles.empty}>{t("hotlist.empty.recentFiles")}</p>
-            ) : (
-              <ul className={styles.list}>
-                {filteredRecentFiles.map((entry, idx) => (
-                  <li
-                    key={`rf:${entry.kind}:${entry.kind === "remote" ? entry.alias : ""}:${entry.path}`}
-                    className={styles.item}
-                  >
-                    <button
-                      type="button"
-                      className={styles.itemButton}
-                      data-testid={`hotlist-recent-${idx}`}
-                      onClick={() => openRecentFile(entry)}
-                    >
-                      {entry.kind === "remote" && (
-                        <span className={styles.itemAlias}>{entry.alias}:</span>
-                      )}
-                      <span className={styles.itemName}>{recentFileLabel(entry)}</span>
-                      <span className={styles.itemAction}>
-                        {t(
-                          entry.action === "edited"
-                            ? "hotlist.recentFiles.edited"
-                            : "hotlist.recentFiles.opened",
-                        )}
-                      </span>
-                      <span className={styles.itemPath}>{entry.path}</span>
-                    </button>
-                  </li>
-                ))}
+                {kind === "favorites"
+                  ? favoriteFiles.map((bookmark) => (
+                      <li key={bookmark.id} className={styles.item}>
+                        <button
+                          type="button"
+                          className={styles.itemButton}
+                          data-testid={`hotlist-bookmark-${bookmark.id}`}
+                          onClick={() => openBookmark(bookmark)}
+                        >
+                          {bookmark.kind === "remote" && bookmark.alias !== undefined && (
+                            <span className={styles.itemAlias}>{bookmark.alias}:</span>
+                          )}
+                          <TruncatedText
+                            className={styles.itemPath}
+                            highlight={pathHighlight(bookmark.path)}
+                            testId={`hotlist-file-path-${bookmark.id}`}
+                          >
+                            {bookmark.path}
+                          </TruncatedText>
+                        </button>
+                      </li>
+                    ))
+                  : filteredRecentFiles.map((entry, idx) => (
+                      <li
+                        key={`rf:${entry.kind}:${entry.kind === "remote" ? entry.alias : ""}:${entry.path}`}
+                        className={styles.item}
+                      >
+                        <button
+                          type="button"
+                          className={styles.itemButton}
+                          data-testid={`hotlist-recent-${idx}`}
+                          onClick={() => openRecentFile(entry)}
+                        >
+                          {entry.kind === "remote" && (
+                            <span className={styles.itemAlias}>{entry.alias}:</span>
+                          )}
+                          {(() => {
+                            const meta = RECENT_ACTION_META[entry.action];
+                            if (meta === undefined) {
+                              return null;
+                            }
+                            const Icon = meta.icon;
+                            return (
+                              <span className={styles.itemActionTooltip}>
+                                <Tooltip label={t(meta.labelKey)}>
+                                  <span
+                                    className={`${styles.itemAction} ${styles[meta.className]}`}
+                                    role="img"
+                                    aria-label={t(meta.labelKey)}
+                                  >
+                                    <Icon aria-hidden="true" data-testid={`recent-action-${entry.action}`} />
+                                  </span>
+                                </Tooltip>
+                              </span>
+                            );
+                          })()}
+                          <TruncatedText
+                            className={styles.itemPath}
+                            highlight={pathHighlight(entry.path)}
+                            testId={`hotlist-recent-path-${idx}`}
+                          >
+                            {entry.path}
+                          </TruncatedText>
+                        </button>
+                      </li>
+                    ))}
               </ul>
             ))}
         </div>

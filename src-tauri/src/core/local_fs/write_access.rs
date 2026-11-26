@@ -193,7 +193,10 @@ mod tests {
     fn writable_dir_is_writable() {
         let td = TempDir::new("writable");
         let check = check_write_access(&td.path).unwrap();
-        assert!(check.writable, "свежесозданный каталог должен быть доступен на запись");
+        assert!(
+            check.writable,
+            "свежесозданный каталог должен быть доступен на запись"
+        );
     }
 
     #[test]
@@ -291,17 +294,26 @@ mod tests {
         let td = TempDir::new("dangling");
         let link = td.path.join("link");
         symlink(td.path.join("nope"), &link).unwrap();
-        assert!(matches!(check_write_access(&link), Err(LocalFsError::Io(_))));
+        assert!(matches!(
+            check_write_access(&link),
+            Err(LocalFsError::Io(_))
+        ));
     }
 
     #[cfg(not(unix))]
     #[test]
     fn non_unix_is_always_permissive() {
         let td = TempDir::new("nonunix");
-        assert_eq!(check_write_access(&td.path).unwrap(), PERMISSIVE_WRITE_CHECK);
+        assert_eq!(
+            check_write_access(&td.path).unwrap(),
+            PERMISSIVE_WRITE_CHECK
+        );
         // Даже для несуществующего пути результат детерминирован (ФС не
         // опрашивается) — UI не блокируется на ровном месте.
         let missing = std::env::temp_dir().join("duoleaf-write-access-nonunix-missing");
-        assert_eq!(check_write_access(&missing).unwrap(), PERMISSIVE_WRITE_CHECK);
+        assert_eq!(
+            check_write_access(&missing).unwrap(),
+            PERMISSIVE_WRITE_CHECK
+        );
     }
 }

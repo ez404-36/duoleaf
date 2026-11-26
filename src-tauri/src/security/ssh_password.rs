@@ -86,7 +86,9 @@ impl KeyringStore {
     /// Store с сервисом по умолчанию ([`SERVICE_NAME`], SSH-пароли).
     #[must_use]
     pub fn new() -> Self {
-        Self { service: SERVICE_NAME }
+        Self {
+            service: SERVICE_NAME,
+        }
     }
 
     /// Store под другой сервис (тот же keychain, другое пространство записей).
@@ -96,8 +98,7 @@ impl KeyringStore {
     }
 
     fn entry(&self, alias: &str) -> Result<keyring::Entry, PasswordError> {
-        keyring::Entry::new(self.service, alias)
-            .map_err(|e| PasswordError::Backend(e.to_string()))
+        keyring::Entry::new(self.service, alias).map_err(|e| PasswordError::Backend(e.to_string()))
     }
 }
 
@@ -167,7 +168,10 @@ mod tests {
     #[test]
     fn get_missing_is_not_found() {
         let store = MemoryStore::default();
-        assert_eq!(store.get_password("ghost").unwrap_err(), PasswordError::NotFound);
+        assert_eq!(
+            store.get_password("ghost").unwrap_err(),
+            PasswordError::NotFound
+        );
     }
 
     #[test]
@@ -183,7 +187,10 @@ mod tests {
         let store = MemoryStore::default();
         store.set_password("web", "s3cret").unwrap();
         store.delete_password("web").unwrap();
-        assert_eq!(store.get_password("web").unwrap_err(), PasswordError::NotFound);
+        assert_eq!(
+            store.get_password("web").unwrap_err(),
+            PasswordError::NotFound
+        );
     }
 
     #[test]

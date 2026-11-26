@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { FileEntry, FileKind } from "@/types/sftp";
 import type { RowHandlers } from "@/lib/panelRowHandlers";
@@ -180,6 +180,33 @@ describe("FileTree", () => {
     );
     await user.dblClick(screen.getByTestId("panel-tree-row-a.txt"));
     expect(handlers.onDouble).toHaveBeenCalled();
+  });
+
+  it("ПКМ по фону дерева вызывает фоновое меню", () => {
+    const onBackgroundContextMenu = vi.fn();
+    const tree = makeTree("/home", {
+      nodeState: (p) =>
+        p === "/home" ? { loading: false, error: null, children: [entry("a.txt")] } : undefined,
+    });
+    renderWithProviders(
+      <FileTree
+        currentPath="/home"
+        sort={SORT}
+        tree={tree}
+        cursor={null}
+        selected={new Set()}
+        handlers={makeHandlers()}
+        onNavigate={vi.fn()}
+        onSelectOutside={vi.fn()}
+        onDropAt={vi.fn()}
+        onBackgroundContextMenu={onBackgroundContextMenu}
+        idSuffix="left"
+      />,
+    );
+
+    fireEvent.contextMenu(screen.getByTestId("panel-tree-left"));
+
+    expect(onBackgroundContextMenu).toHaveBeenCalledTimes(1);
   });
 
   it("двойной клик по директории вызывает onNavigate с абсолютным путём", async () => {

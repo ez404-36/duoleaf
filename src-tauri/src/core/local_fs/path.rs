@@ -13,7 +13,11 @@ pub fn posix_join(base: &str, name: &str) -> String {
     if base.is_empty() || base == "/" {
         return format!("/{}", name.trim_start_matches('/'));
     }
-    format!("{}/{}", base.trim_end_matches('/'), name.trim_start_matches('/'))
+    format!(
+        "{}/{}",
+        base.trim_end_matches('/'),
+        name.trim_start_matches('/')
+    )
 }
 
 /// Родитель remote (POSIX) пути. Корень `/` остаётся `/`.
@@ -39,7 +43,8 @@ pub fn local_join(base: &Path, name: &str) -> PathBuf {
 /// Родитель локального пути. Возвращает сам путь, если родителя нет (корень).
 #[must_use]
 pub fn local_parent(path: &Path) -> PathBuf {
-    path.parent().map_or_else(|| path.to_path_buf(), Path::to_path_buf)
+    path.parent()
+        .map_or_else(|| path.to_path_buf(), Path::to_path_buf)
 }
 
 /// Является ли remote-путь корнем.
@@ -99,7 +104,10 @@ mod tests {
     #[test]
     fn local_join_appends() {
         let base = Path::new("/home/user");
-        assert_eq!(local_join(base, "file.txt"), PathBuf::from("/home/user/file.txt"));
+        assert_eq!(
+            local_join(base, "file.txt"),
+            PathBuf::from("/home/user/file.txt")
+        );
     }
 
     #[test]

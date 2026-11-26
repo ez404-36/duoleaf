@@ -270,11 +270,14 @@ mod tests {
         }
 
         fn symlink_dir(mut self, path: &str, name: &str) -> Self {
-            self.dirs.entry(path.to_string()).or_default().push(ListedEntry {
-                name: name.to_string(),
-                is_dir: true,
-                is_symlink: true,
-            });
+            self.dirs
+                .entry(path.to_string())
+                .or_default()
+                .push(ListedEntry {
+                    name: name.to_string(),
+                    is_dir: true,
+                    is_symlink: true,
+                });
             self
         }
 
@@ -326,7 +329,10 @@ mod tests {
     async fn finds_matches_recursively() {
         let lister = MemLister::new()
             .dir("/", &[("src", true), ("readme.md", false)])
-            .dir("/src", &[("main.rs", false), ("lib.rs", false), ("sub", true)])
+            .dir(
+                "/src",
+                &[("main.rs", false), ("lib.rs", false), ("sub", true)],
+            )
             .dir("/src/sub", &[("mod.rs", false)]);
         let (hits, on_batch) = collect();
         let cancel = CancellationToken::new();
@@ -335,7 +341,12 @@ mod tests {
             .await
             .unwrap();
 
-        let mut names: Vec<String> = hits.lock().unwrap().iter().map(|h| h.name.clone()).collect();
+        let mut names: Vec<String> = hits
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|h| h.name.clone())
+            .collect();
         names.sort();
         assert_eq!(names, ["lib.rs", "main.rs", "mod.rs"]);
         assert_eq!(outcome.matched, 3);
@@ -347,7 +358,12 @@ mod tests {
     async fn streams_in_batches() {
         let lister = MemLister::new().dir(
             "/",
-            &[("a.txt", false), ("b.txt", false), ("c.txt", false), ("d.txt", false)],
+            &[
+                ("a.txt", false),
+                ("b.txt", false),
+                ("c.txt", false),
+                ("d.txt", false),
+            ],
         );
         let batches = Arc::new(Mutex::new(Vec::<usize>::new()));
         let cl = Arc::clone(&batches);
@@ -365,8 +381,8 @@ mod tests {
 
     #[tokio::test]
     async fn emits_final_partial_batch() {
-        let lister = MemLister::new()
-            .dir("/", &[("a.txt", false), ("b.txt", false), ("c.txt", false)]);
+        let lister =
+            MemLister::new().dir("/", &[("a.txt", false), ("b.txt", false), ("c.txt", false)]);
         let batches = Arc::new(Mutex::new(Vec::<usize>::new()));
         let cl = Arc::clone(&batches);
         let cancel = CancellationToken::new();
@@ -395,7 +411,12 @@ mod tests {
         q.max_depth = Some(1);
         search(&lister, &q, 10, &cancel, on_batch).await.unwrap();
 
-        let mut names: Vec<String> = hits.lock().unwrap().iter().map(|h| h.name.clone()).collect();
+        let mut names: Vec<String> = hits
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|h| h.name.clone())
+            .collect();
         names.sort();
         assert_eq!(names, ["mid.txt", "top.txt"]);
     }
@@ -412,7 +433,12 @@ mod tests {
         q.max_depth = Some(0);
         search(&lister, &q, 10, &cancel, on_batch).await.unwrap();
 
-        let names: Vec<String> = hits.lock().unwrap().iter().map(|h| h.name.clone()).collect();
+        let names: Vec<String> = hits
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|h| h.name.clone())
+            .collect();
         assert_eq!(names, ["top.txt"]);
     }
 
@@ -420,7 +446,12 @@ mod tests {
     async fn respects_result_limit_and_truncates() {
         let lister = MemLister::new().dir(
             "/",
-            &[("a.txt", false), ("b.txt", false), ("c.txt", false), ("d.txt", false)],
+            &[
+                ("a.txt", false),
+                ("b.txt", false),
+                ("c.txt", false),
+                ("d.txt", false),
+            ],
         );
         let (hits, on_batch) = collect();
         let cancel = CancellationToken::new();
@@ -515,7 +546,12 @@ mod tests {
             .await
             .unwrap();
 
-        let names: Vec<String> = hits.lock().unwrap().iter().map(|h| h.name.clone()).collect();
+        let names: Vec<String> = hits
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|h| h.name.clone())
+            .collect();
         assert_eq!(names, ["f.txt"]);
     }
 
@@ -606,7 +642,10 @@ mod tests {
     async fn regex_mode_finds_matches_recursively() {
         let lister = MemLister::new()
             .dir("/", &[("src", true), ("readme.md", false)])
-            .dir("/src", &[("main.rs", false), ("lib.rs", false), ("sub", true)])
+            .dir(
+                "/src",
+                &[("main.rs", false), ("lib.rs", false), ("sub", true)],
+            )
             .dir("/src/sub", &[("mod.rs", false)]);
         let (hits, on_batch) = collect();
         let cancel = CancellationToken::new();
@@ -615,7 +654,12 @@ mod tests {
         q.mode = MatchMode::Regex;
         search(&lister, &q, 10, &cancel, on_batch).await.unwrap();
 
-        let mut names: Vec<String> = hits.lock().unwrap().iter().map(|h| h.name.clone()).collect();
+        let mut names: Vec<String> = hits
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|h| h.name.clone())
+            .collect();
         names.sort();
         assert_eq!(names, ["lib.rs", "mod.rs"]);
     }

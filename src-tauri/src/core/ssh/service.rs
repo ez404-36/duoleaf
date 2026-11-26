@@ -87,9 +87,7 @@ impl InventoryService {
     fn read_document(&self) -> Result<SshConfigDocument, InventoryError> {
         match std::fs::read_to_string(&self.config_path) {
             Ok(text) => Ok(SshConfigDocument::parse(&text)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                Ok(SshConfigDocument::parse(""))
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SshConfigDocument::parse("")),
             Err(e) => Err(InventoryError::Io(e)),
         }
     }
@@ -233,7 +231,10 @@ mod tests {
         let tc = TempConfig::new("create-dup");
         tc.service.create_host("web", &draft()).unwrap();
         let err = tc.service.create_host("web", &draft()).unwrap_err();
-        assert!(matches!(err, InventoryError::Edit(HostEditError::AliasExists(_))));
+        assert!(matches!(
+            err,
+            InventoryError::Edit(HostEditError::AliasExists(_))
+        ));
     }
 
     #[test]
@@ -257,7 +258,10 @@ mod tests {
     fn edit_missing_errors() {
         let tc = TempConfig::new("edit-missing");
         let err = tc.service.edit_host("ghost", &draft()).unwrap_err();
-        assert!(matches!(err, InventoryError::Edit(HostEditError::AliasNotFound(_))));
+        assert!(matches!(
+            err,
+            InventoryError::Edit(HostEditError::AliasNotFound(_))
+        ));
     }
 
     #[test]
@@ -344,8 +348,7 @@ mod tests {
         assert_eq!(denied.fs_error_code(), FsErrorCode::PermissionDenied);
         assert!(denied.fs_error_params().is_empty());
 
-        let missing: InventoryError =
-            std::io::Error::new(std::io::ErrorKind::NotFound, "x").into();
+        let missing: InventoryError = std::io::Error::new(std::io::ErrorKind::NotFound, "x").into();
         assert_eq!(missing.fs_error_code(), FsErrorCode::NotFound);
     }
 
@@ -364,7 +367,9 @@ mod tests {
     #[test]
     fn create_duplicate_host_surfaces_alias_exists_command_error() {
         let tc = TempConfig::new("dup-code");
-        tc.service.create_host("web", &HostDraft::default()).unwrap();
+        tc.service
+            .create_host("web", &HostDraft::default())
+            .unwrap();
 
         let err = crate::core::fs_error::CommandError::from_err(
             tc.service

@@ -29,12 +29,27 @@ export interface ContextMenuItem {
   readonly disabled?: boolean;
 }
 
+/** Горизонтальный разделитель между смысловыми группами меню. */
+export interface ContextMenuSeparator {
+  /** Уникальный ключ (используется в `data-testid`). */
+  readonly key: string;
+  /** Discriminant: объект не является кликабельным пунктом. */
+  readonly separator: true;
+}
+
+/** Элемент контекстного меню: действие или горизонтальный разделитель. */
+export type ContextMenuEntry = ContextMenuItem | ContextMenuSeparator;
+
+function isSeparator(item: ContextMenuEntry): item is ContextMenuSeparator {
+  return "separator" in item && item.separator === true;
+}
+
 export interface ContextMenuProps {
   /** Экранные координаты открытия (обычно `e.clientX`/`e.clientY` ПКМ-клика). */
   readonly x: number;
   readonly y: number;
   /** Пункты меню сверху вниз. */
-  readonly items: readonly ContextMenuItem[];
+  readonly items: readonly ContextMenuEntry[];
   /** Закрытие меню (Escape, клик вне, клик по пункту). */
   readonly onClose: () => void;
 }
@@ -106,32 +121,41 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps): JSX.Ele
       style={{ left: pos.left, top: pos.top }}
       onClick={(e) => e.stopPropagation()}
     >
-      {items.map((item) => (
-        <button
-          key={item.key}
-          type="button"
-          role="menuitem"
-          className={item.danger === true ? `${styles.item} ${styles.danger}` : styles.item}
-          data-testid={`context-menu-${item.key}`}
-          disabled={item.disabled === true}
-          aria-disabled={item.disabled === true}
-          onClick={() => {
-            item.onSelect();
-            onClose();
-          }}
-        >
-          {item.icon !== undefined && (
-            <span
-              className={styles.itemIcon}
-              aria-hidden="true"
-              data-testid={`context-menu-icon-${item.key}`}
-            >
-              {item.icon}
-            </span>
-          )}
-          {item.label}
-        </button>
-      ))}
+      {items.map((item) =>
+        isSeparator(item) ? (
+          <div
+            key={item.key}
+            role="separator"
+            className={styles.separator}
+            data-testid={`context-menu-separator-${item.key}`}
+          />
+        ) : (
+          <button
+            key={item.key}
+            type="button"
+            role="menuitem"
+            className={item.danger === true ? `${styles.item} ${styles.danger}` : styles.item}
+            data-testid={`context-menu-${item.key}`}
+            disabled={item.disabled === true}
+            aria-disabled={item.disabled === true}
+            onClick={() => {
+              item.onSelect();
+              onClose();
+            }}
+          >
+            {item.icon !== undefined && (
+              <span
+                className={styles.itemIcon}
+                aria-hidden="true"
+                data-testid={`context-menu-icon-${item.key}`}
+              >
+                {item.icon}
+              </span>
+            )}
+            {item.label}
+          </button>
+        ),
+      )}
     </div>
   );
 }

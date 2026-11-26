@@ -164,8 +164,7 @@ pub fn view_local(path: &Path, limit: u64) -> Result<ViewContent, ViewerError> {
 ///
 /// Собственная реализация, чтобы не тянуть зависимость ради одной функции.
 fn base64_encode(input: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let b0 = chunk[0];
@@ -276,7 +275,13 @@ mod tests {
     #[test]
     fn classify_too_large() {
         let c = classify("f.txt", b"", 100, 50);
-        assert_eq!(c, ViewContent::TooLarge { size: 100, limit: 50 });
+        assert_eq!(
+            c,
+            ViewContent::TooLarge {
+                size: 100,
+                limit: 50
+            }
+        );
     }
 
     #[test]
@@ -327,10 +332,7 @@ mod tests {
 
     #[test]
     fn content_serializes_with_kind_tag() {
-        let json = serde_json::to_string(&ViewContent::Text {
-            text: "x".into(),
-        })
-        .unwrap();
+        let json = serde_json::to_string(&ViewContent::Text { text: "x".into() }).unwrap();
         assert!(json.contains(r#""kind":"text""#));
     }
 

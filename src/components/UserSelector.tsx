@@ -29,6 +29,11 @@ export interface UserSelectorProps {
    * `userOverride` — этот компонент только сообщает о намерении.
    */
   readonly onSelect: (user: string) => void;
+  /**
+   * Блокирует remote-триггер и открытый popover (напр. пока идёт
+   * SSH-handshake). Local-триггер остается informational-disabled как раньше.
+   */
+  readonly disabled?: boolean | undefined;
   /** Переопределение зависимостей (тесты). */
   readonly deps?: UserSelectorDeps;
 }
@@ -56,12 +61,20 @@ function cx(...classes: Array<string | undefined | false>): string {
  * процесса (нет pkexec/UAC-подобного механизма) — реальная смена ОС-
  * пользователя вне архитектуры и объёма этой итерации.
  */
-export function UserSelector({ source, onSelect, deps = defaultDeps }: UserSelectorProps): JSX.Element {
+export function UserSelector({
+  source,
+  onSelect,
+  disabled = false,
+  deps = defaultDeps,
+}: UserSelectorProps): JSX.Element {
   const { t } = useSettings();
   const [open, setOpen] = useState(false);
   const [inventoryUser, setInventoryUser] = useState<string | null>(null);
   const [localUser, setLocalUser] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  // Закрытие при внешней блокировке — «производное» состояние во время рендера
+  // (см. комментарий HostSelector): это не подписка на внешнюю систему.
+  const [prevDisabled, setPrevDisabled] = useState(disabled);
 
   // Ленивая загрузка User хоста из инвентаря при первом открытии — та же
   // схема, что у HostSelector (список не запрашивается, пока попап закрыт).
@@ -114,6 +127,13 @@ export function UserSelector({ source, onSelect, deps = defaultDeps }: UserSelec
       cancelled = true;
     };
   }, [source, localUser, deps]);
+
+  if (prevDisabled !== disabled) {
+    setPrevDisabled(disabled);
+    if (disabled) {
+      setOpen(false);
+    }
+  }
 
   useEffect(() => {
     if (!open) {
@@ -172,6 +192,7 @@ export function UserSelector({ source, onSelect, deps = defaultDeps }: UserSelec
         aria-label={t("userSelector.open")}
         aria-haspopup="true"
         aria-expanded={open}
+        disabled={disabled}
         data-testid="user-selector-trigger"
         onClick={(e) => {
           e.stopPropagation();

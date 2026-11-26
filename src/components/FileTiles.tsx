@@ -1,4 +1,4 @@
-import type { JSX } from "react";
+import type { JSX, MouseEvent as ReactMouseEvent } from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { RowHandlers } from "@/lib/panelRowHandlers";
 import { FileTypeIcon } from "./fileIcon";
@@ -22,6 +22,8 @@ export interface FileTilesProps {
   readonly size: "small" | "large";
   /** Общие обработчики взаимодействия (клик/двойной/ПКМ/DnD). */
   readonly handlers: RowHandlers;
+  /** ПКМ по пустому фону сетки (не по плитке): меню директории панели. */
+  readonly onBackgroundContextMenu?: ((event: ReactMouseEvent) => void) | undefined;
   /** Суффикс для `data-testid` контейнера (сторона панели). */
   readonly idSuffix: string;
 }
@@ -38,6 +40,7 @@ export function FileTiles({
   cutNames,
   size,
   handlers,
+  onBackgroundContextMenu,
   idSuffix,
 }: FileTilesProps): JSX.Element {
   const {
@@ -57,6 +60,7 @@ export function FileTiles({
       data-testid={`panel-tiles-${idSuffix}`}
       role="list"
       onClick={onEmptyClick}
+      onContextMenu={onBackgroundContextMenu}
     >
       {entries.map((entry) => {
         const isDir = entry.kind === "directory";

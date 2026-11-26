@@ -231,11 +231,107 @@
   color: var(--color-text-muted);
 }
 
+/* Обязательный крайний правый столбец «Избранное» для строк списка. */
+.favoriteCell {
+  position: relative;
+  min-width: 0;
+  padding-right: var(--space-3);
+}
+
+/*
+ * Кнопка появляется при наведении на строку (и при фокусе с клавиатуры),
+ * а уже избранное остаётся видимым заполненной звездой. Кнопка — не
+ * IconButton: у строки списка своя интерактивная модель и плотная геометрия.
+ */
+.favoriteButton {
+  /* Абсолютное позиционирование не даёт кнопке-хиту 24px увеличить
+     минимальную высоту строки: она остается по высоте текста/иконки. */
+  position: absolute;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  padding: 0;
+  background: none;
+  color: var(--color-text-muted);
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    opacity var(--transition-fast),
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.row:hover .favoriteButton,
+.favoriteButton:focus-visible {
+  opacity: 1;
+}
+
+.favoriteButton:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  color: var(--color-accent);
+}
+
+.favoriteActive,
+.favoriteActive:hover:not(:disabled) {
+  opacity: 1;
+  color: var(--color-favorite);
+}
+
+.favoriteIcon {
+  font-size: 14px;
+  line-height: 1;
+}
+
 .empty,
 .error,
 .loading {
   padding: var(--space-5) var(--space-4);
   color: var(--color-text-muted);
+}
+
+/*
+ * Лоадер подключения к remote-хосту (SSH-handshake ещё в полёте, источник
+ * панели ещё не сменён). Заменяет контент панели, чтобы долгий handshake не
+ * выглядел как зависание приложения. Спиннер — тот же паттерн, что в
+ * DiskSelector/PropertiesDialog (тонкое кольцо, CSS `@keyframes spin`).
+ */
+.connecting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-4);
+  color: var(--color-text-muted);
+}
+
+.connecting .spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border: 1.5px solid var(--color-border-strong);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .connecting .spinner {
+    animation-duration: 1.5s;
+  }
 }
 
 .error {

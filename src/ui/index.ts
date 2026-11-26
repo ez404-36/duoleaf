@@ -31,3 +31,6 @@ export type { SelectOption, SelectProps } from "./Select";
 
 export { Tooltip } from "./Tooltip";
 export type { TooltipProps } from "./Tooltip";
+
+export { TruncatedText } from "./TruncatedText";
+export type { TruncatedTextProps } from "./TruncatedText";

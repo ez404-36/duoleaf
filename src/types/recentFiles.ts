@@ -5,8 +5,8 @@
 import type { BookmarkTarget } from "@/types/bookmarks";
 import type { PanelSource } from "@/types/panel";
 
-/** Действие над файлом, приведшее к записи: просмотр или правка. */
-export type RecentFileAction = "opened" | "edited";
+/** Действие над файлом, приведшее к записи. */
+export type RecentFileAction = "opened" | "edited" | "deleted" | "moved";
 
 /**
  * Одна запись недавнего файла: цель (та же форма, что {@link BookmarkTarget})
@@ -51,7 +51,10 @@ export function isRecentFileEntry(value: unknown): value is RecentFileEntry {
   return (
     kindOk &&
     typeof v.path === "string" &&
-    (v.action === "opened" || v.action === "edited") &&
+    (v.action === "opened" ||
+      v.action === "edited" ||
+      v.action === "deleted" ||
+      v.action === "moved") &&
     typeof v.accessedAt === "number" &&
     aliasOk
   );

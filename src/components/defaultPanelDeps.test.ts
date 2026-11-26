@@ -101,10 +101,24 @@ describe("makeDefaultPanelDeps", () => {
     await expect(deps.viewFile(local, "/f")).resolves.toEqual({ kind: "text", text: "x" });
   });
 
-  it("viewFile для remote отклоняется", async () => {
+  it("viewFile для remote вызывает fs_remote_view", async () => {
+    invokeMock.mockResolvedValueOnce({ kind: "text", text: "remote" });
     const deps = makeDefaultPanelDeps();
-    await expect(deps.viewFile({ kind: "remote", alias: "web" }, "/f")).rejects.toThrow(
-      "подключается позже",
+    await expect(deps.viewFile({ kind: "remote", alias: "web" }, "/f")).resolves.toEqual({
+      kind: "text",
+      text: "remote",
+    });
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_view", {
+      alias: "web",
+      path: "/f",
+      user: null,
+    });
+  });
+
+  it("viewFile для device отклоняется", async () => {
+    const deps = makeDefaultPanelDeps();
+    await expect(deps.viewFile({ kind: "device" }, "/f")).rejects.toThrow(
+      "Просмотр недоступен",
     );
   });
 
@@ -375,6 +389,7 @@ describe("makeDefaultPanelDeps", () => {
       alias: "web",
       trustUnknown: true,
       userOverride: null,
+      connectId: null,
     });
   });
 
@@ -387,6 +402,14 @@ describe("makeDefaultPanelDeps", () => {
       alias: "web",
       password: "s3cret",
     });
+  });
+
+  it("cancelConnect делегирует в ssh_connect_cancel", async () => {
+    invokeMock.mockResolvedValueOnce(true);
+    const deps = makeDefaultPanelDeps();
+    expect(deps.cancelConnect).toBeDefined();
+    await expect(deps.cancelConnect!("connect-7")).resolves.toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith("ssh_connect_cancel", { connectId: "connect-7" });
   });
 
   it("remoteHomeDir делегирует в fs_remote_home_dir", async () => {

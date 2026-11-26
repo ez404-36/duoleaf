@@ -99,7 +99,11 @@ mod tests {
 
     #[test]
     fn unreachable_on_unresolvable_host() {
-        let result = check_reachability("invalid.host.that.does.not.exist.duoleaf", 22, Duration::from_millis(500));
+        let result = check_reachability(
+            "invalid.host.that.does.not.exist.duoleaf",
+            22,
+            Duration::from_millis(500),
+        );
         assert!(!result.is_reachable());
         match result {
             Reachability::Unreachable { reason } => assert!(reason.contains("резолв")),
@@ -110,10 +114,7 @@ mod tests {
     #[test]
     fn is_reachable_helper() {
         assert!(Reachability::Reachable.is_reachable());
-        assert!(!Reachability::Unreachable {
-            reason: "x".into()
-        }
-        .is_reachable());
+        assert!(!Reachability::Unreachable { reason: "x".into() }.is_reachable());
     }
 
     #[test]

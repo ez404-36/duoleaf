@@ -132,6 +132,16 @@ describe("isBookmark", () => {
     ).toBe(true);
   });
 
+  it("принимает старую запись без типа объекта и файловое избранное", () => {
+    expect(isBookmark({ id: "1", name: "n", kind: "local", path: "/p" })).toBe(true);
+    expect(
+      isBookmark({ id: "1", name: "n", kind: "local", path: "/p", entryKind: "file" }),
+    ).toBe(true);
+    expect(
+      isBookmark({ id: "1", name: "n", kind: "local", path: "/p", entryKind: "other" }),
+    ).toBe(false);
+  });
+
   it("отклоняет remote без alias", () => {
     expect(isBookmark({ id: "1", name: "n", kind: "remote", path: "/p" })).toBe(false);
   });

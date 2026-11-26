@@ -170,22 +170,53 @@
   font-size: var(--font-size-sm);
 }
 
-.itemName {
-  font-weight: 500;
-}
-
 /*
- * Бейдж действия для недавних файлов («открыт»/«изменён»): компактная подпись,
- * не конкурирующая по весу с именем файла. Смещён к концу строки перед путём.
+ * Icon-only бейдж действия для недавних файлов: компактная цветная иконка.
+ * Смысл действия задают aria-label и тултип; смещён к концу строки.
  */
 .itemAction {
-  margin-left: auto;
   padding: 0 var(--space-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  align-self: center;
+}
+
+.itemAction svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+}
+
+/*
+ * Обёртка Tooltip — flex-потомок строки: только она держит `margin-left:auto`.
+ * Это позволяет самой иконке оставаться компактным inline-flex-чипом.
+ */
+.itemActionTooltip {
+  display: inline-flex;
+  margin-left: auto;
+  align-self: center;
+}
+
+.actionOpened {
+  color: var(--color-success);
+}
+
+.actionEdited {
+  color: var(--color-info);
+}
+
+.actionDeleted {
+  color: var(--color-danger);
+}
+
+.actionMoved {
+  color: var(--color-warning);
 }
 
 .itemPath {

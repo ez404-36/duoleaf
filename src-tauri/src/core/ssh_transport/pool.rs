@@ -126,7 +126,9 @@ impl<S> SessionPool<S> {
         }
 
         // Открываем новую сессию вне блокировки, чтобы не держать mutex во время I/O.
-        let session = factory().await.map_err(|e| PoolError::Open(e.to_string()))?;
+        let session = factory()
+            .await
+            .map_err(|e| PoolError::Open(e.to_string()))?;
         let session = Arc::new(session);
 
         let mut guard = self.sessions.lock().await;
@@ -267,7 +269,9 @@ mod tests {
     async fn factory_error_is_propagated() {
         let pool: SessionPool<FakeSession> = SessionPool::new(PoolConfig::default());
         let err = pool
-            .get_or_connect("web", || async { Err::<FakeSession, _>("boom".to_string()) })
+            .get_or_connect("web", || async {
+                Err::<FakeSession, _>("boom".to_string())
+            })
             .await
             .unwrap_err();
         assert!(matches!(err, PoolError::Open(_)));

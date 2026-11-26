@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::storage::bookmarks::{Bookmark, BookmarkStore, BookmarkTarget};
+use crate::storage::bookmarks::{Bookmark, BookmarkEntryKind, BookmarkStore, BookmarkTarget};
 
 /// Монотонный счётчик для уникальности id в пределах процесса (на случай
 /// нескольких добавлений в одну секунду).
@@ -42,10 +42,14 @@ pub fn bookmarks_list() -> Result<Vec<Bookmark>, String> {
 
 /// Добавляет закладку. Возвращает id (существующий при дубликате цели).
 #[tauri::command]
-pub fn bookmarks_add(target: BookmarkTarget, name: Option<String>) -> Result<String, String> {
+pub fn bookmarks_add(
+    target: BookmarkTarget,
+    entry_kind: Option<BookmarkEntryKind>,
+    name: Option<String>,
+) -> Result<String, String> {
     let path = bookmarks_path()?;
     let mut store = BookmarkStore::load(&path).map_err(|e| e.to_string())?;
-    let id = store.add(target, name, make_id());
+    let id = store.add(target, entry_kind.unwrap_or_default(), name, make_id());
     store.save(&path).map_err(|e| e.to_string())?;
     Ok(id)
 }
@@ -92,7 +96,10 @@ mod tests {
         // на изолированном store, чтобы не трогать реальный конфиг пользователя.
         let mut store = BookmarkStore::new();
         let id = store.add(
-            BookmarkTarget::Local { path: "/tmp".into() },
+            BookmarkTarget::Local {
+                path: "/tmp".into(),
+            },
+            BookmarkEntryKind::Directory,
             None,
             make_id(),
         );

@@ -77,6 +77,8 @@ export interface ConnectResult {
   readonly connected: boolean;
   readonly hostKeyDecision: HostKeyDecision | null;
   readonly needsPassword: boolean;
+  /** Попытка отменена пользователем (`ssh_connect_cancel`) — результат не читается. */
+  readonly cancelled?: boolean;
 }
 
 function isConnectResult(value: unknown): value is ConnectResult {
@@ -87,10 +89,20 @@ function isConnectResult(value: unknown): value is ConnectResult {
   return (
     typeof v.connected === "boolean" &&
     typeof v.needsPassword === "boolean" &&
+    (v.cancelled === undefined || typeof v.cancelled === "boolean") &&
     (v.hostKeyDecision === undefined ||
       v.hostKeyDecision === null ||
       isHostKeyDecision(v.hostKeyDecision))
   );
+}
+
+/** Счётчик id операций подключения (та же схема, что у transfer в `fs`). */
+let connectCounter = 0;
+
+/** Генерирует уникальный id попытки подключения для backend-реестра отмены. */
+export function newConnectOperationId(): string {
+  connectCounter += 1;
+  return `connect-${Date.now().toString()}-${connectCounter.toString()}`;
 }
 
 /**
@@ -116,16 +128,27 @@ export async function connect(
   alias: string,
   trustUnknown: boolean,
   userOverride?: string,
+  connectId?: string,
 ): Promise<ConnectResult> {
   const result = await invokeCommand("ssh_connect", {
     alias,
     trustUnknown,
     userOverride: userOverride ?? null,
+    connectId: connectId ?? null,
   });
   if (!isConnectResult(result)) {
     throw new Error("ssh_connect вернул данные неожиданного формата");
   }
   return result;
+}
+
+/**
+ * Отменяет активную попытку подключения по id (см. `newConnectOperationId`).
+ * Возвращает `true`, если попытка ещё была в полёте; после завершения — no-op.
+ */
+export async function cancelConnect(connectId: string): Promise<boolean> {
+  const result = await invokeCommand("ssh_connect_cancel", { connectId });
+  return result === true;
 }
 
 /**

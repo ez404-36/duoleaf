@@ -41,6 +41,9 @@ pub struct AppState {
     /// Активные фоновые подсчёты размера директории с их токенами отмены (по
     /// id операции) — диалог свойств, аналогично `searches`.
     pub dir_sizes: Mutex<std::collections::HashMap<String, CancellationToken>>,
+    /// Активные подключения к remote-хостам с их токенами отмены (по id
+    /// операции фронтенда) — кнопка «Отмена» в бейдже «Подключение к {alias}…».
+    pub connects: Mutex<std::collections::HashMap<String, Arc<CancellationToken>>>,
 }
 
 impl AppState {
@@ -58,6 +61,7 @@ impl AppState {
             transfers: Mutex::new(std::collections::HashMap::new()),
             searches: Mutex::new(std::collections::HashMap::new()),
             dir_sizes: Mutex::new(std::collections::HashMap::new()),
+            connects: Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -551,6 +555,30 @@ pub async fn fs_remote_read_link(
     session
         .sftp()
         .read_link(&path)
+        .await
+        .map_err(CommandError::from_err)
+}
+
+/// Читает remote-файл для просмотрщика F3 (аналог `fs_local_view`).
+///
+/// Требует уже открытой сессии (после `fs_remote_list`/`search_start`),
+/// аналогично `fs_remote_lstat`. Лимит размера и классификация — в
+/// `SftpClient::view_file`.
+#[tauri::command]
+pub async fn fs_remote_view(
+    state: tauri::State<'_, AppState>,
+    alias: String,
+    path: String,
+    user: Option<String>,
+) -> Result<ViewContent, CommandError> {
+    let session = state
+        .manager
+        .get(&alias, user.as_deref())
+        .await
+        .ok_or_else(|| CommandError::other(format!("нет активной сессии для {alias}")))?;
+    session
+        .sftp()
+        .view_file(&path, DEFAULT_VIEW_LIMIT)
         .await
         .map_err(CommandError::from_err)
 }

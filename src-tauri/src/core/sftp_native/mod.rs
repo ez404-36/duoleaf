@@ -12,10 +12,12 @@ use std::fmt;
 
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
+use tokio::io::AsyncReadExt;
 
 use crate::core::disk_usage::DiskUsage;
 use crate::core::fs_error::{FsErrorCode, FsErrorKind};
 use crate::core::ssh_transport::SshConnection;
+use crate::core::viewer::{self, ViewContent};
 
 pub use entry::{is_dot_entry, FileEntry, FileKind};
 pub use transfer::{Progress, TransferError};
@@ -285,6 +287,44 @@ impl SftpClient {
         Ok(self.session.canonicalize(path).await?)
     }
 
+    /// Читает remote-файл для просмотрщика F3 с лимитом размера и
+    /// классификацией содержимого (аналог `viewer::view_local`).
+    ///
+    /// Файл больше лимита не скачивается целиком: сначала `stat`, и при
+    /// известном размере свыше `limit` возвращается
+    /// [`ViewContent::TooLarge`] без чтения. Само чтение дополнительно
+    /// ограничено `limit + 1` байтами — это ловит гонку «файл вырос между
+    /// stat и open» и серверы, не отдающие размер в stat.
+    ///
+    /// # Errors
+    /// [`SftpError::Protocol`] при сбое stat/чтения или при попытке
+    /// просмотра директории.
+    pub async fn view_file(&self, path: &str, limit: u64) -> Result<ViewContent, SftpError> {
+        let entry = self.stat(path).await?;
+        if entry.is_dir() {
+            return Err(SftpError::Protocol(
+                "просмотр директории не поддерживается".into(),
+            ));
+        }
+        if let Some(size) = entry.size {
+            if size > limit {
+                return Ok(ViewContent::TooLarge { size, limit });
+            }
+        }
+        let file = self.open_for_read(path).await?;
+        let mut bytes = Vec::new();
+        file.take(limit.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|e| SftpError::Protocol(format!("ошибка чтения файла: {e}")))?;
+        let read = bytes.len() as u64;
+        if read > limit {
+            return Ok(ViewContent::TooLarge { size: read, limit });
+        }
+        let name = basename(path);
+        Ok(viewer::classify(&name, &bytes, read, limit))
+    }
+
     /// Открывает файл на запись с усечением, задавая права (для upload).
     ///
     /// # Errors
@@ -346,9 +386,7 @@ mod tests {
     #[test]
     fn error_display_covers_variants() {
         assert!(SftpError::Protocol("x".into()).to_string().contains("SFTP"));
-        assert!(SftpError::Channel("y".into())
-            .to_string()
-            .contains("канал"));
+        assert!(SftpError::Channel("y".into()).to_string().contains("канал"));
         assert!(SftpError::Status {
             code: StatusCode::Failure,
             message: "z".into(),

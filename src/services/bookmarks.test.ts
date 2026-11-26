@@ -38,6 +38,7 @@ describe("addBookmark", () => {
     expect(invokeMock).toHaveBeenCalledWith("bookmarks_add", {
       target: { kind: "local", path: "/home" },
       name: "Домашняя",
+      entryKind: "directory",
     });
   });
 
@@ -47,6 +48,7 @@ describe("addBookmark", () => {
     expect(invokeMock).toHaveBeenCalledWith("bookmarks_add", {
       target: { kind: "remote", alias: "web", path: "/srv" },
       name: null,
+      entryKind: "directory",
     });
   });
 
@@ -55,6 +57,16 @@ describe("addBookmark", () => {
     await expect(addBookmark({ kind: "local", path: "/x" })).rejects.toThrow(
       "неожиданного формата",
     );
+  });
+
+  it("передаёт тип файла для избранного на файл", async () => {
+    invokeMock.mockResolvedValueOnce("bm-3");
+    await addBookmark({ kind: "local", path: "/home/notes.txt" }, undefined, "file");
+    expect(invokeMock).toHaveBeenCalledWith("bookmarks_add", {
+      target: { kind: "local", path: "/home/notes.txt" },
+      name: null,
+      entryKind: "file",
+    });
   });
 });
 

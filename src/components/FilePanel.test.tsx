@@ -102,6 +102,61 @@ describe("FilePanel", () => {
     expect(screen.getByTestId("panel-row-dir")).toBeInTheDocument();
   });
 
+  it("connectingSource заменяет контент панели лоадером подключения к remote-хосту", () => {
+    renderWithProviders(
+      <FilePanel
+        panel={makeController()}
+        active
+        onActivate={vi.fn()}
+        idSuffix="right"
+        connectingSource={{ kind: "remote", alias: "web" }}
+      />,
+    );
+    // Лоадер: спиннер + текст «Подключение к {alias}…».
+    expect(screen.getByTestId("panel-connecting-right")).toHaveTextContent("Подключение к web…");
+    expect(screen.getByTestId("panel-connecting-spinner-right")).toBeInTheDocument();
+    // Старый листинг скрыт на время подключения.
+    expect(screen.queryByTestId("panel-list-right")).not.toBeInTheDocument();
+  });
+
+  it("без connectingSource лоадер подключения не рендерится", () => {
+    renderWithProviders(
+      <FilePanel panel={makeController()} active onActivate={vi.fn()} idSuffix="right" />,
+    );
+    expect(screen.queryByTestId("panel-connecting-right")).not.toBeInTheDocument();
+    expect(screen.getByTestId("panel-list-right")).toBeInTheDocument();
+  });
+
+  it("без onCancelConnecting бейдж подключения без кнопки отмены", () => {
+    renderWithProviders(
+      <FilePanel
+        panel={makeController()}
+        active
+        onActivate={vi.fn()}
+        idSuffix="right"
+        connectingSource={{ kind: "remote", alias: "web" }}
+      />,
+    );
+    expect(screen.queryByTestId("panel-connecting-cancel-right")).not.toBeInTheDocument();
+  });
+
+  it("кнопка «Отмена» в бейдже подключения вызывает onCancelConnecting", async () => {
+    const user = userEvent.setup();
+    const onCancelConnecting = vi.fn();
+    renderWithProviders(
+      <FilePanel
+        panel={makeController()}
+        active
+        onActivate={vi.fn()}
+        idSuffix="right"
+        connectingSource={{ kind: "remote", alias: "web" }}
+        onCancelConnecting={onCancelConnecting}
+      />,
+    );
+    await user.click(screen.getByTestId("panel-connecting-cancel-right"));
+    expect(onCancelConnecting).toHaveBeenCalledTimes(1);
+  });
+
   it("показывает размер, права, дату", () => {
     renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />);
     expect(screen.getByText("1 Кб")).toBeInTheDocument();
@@ -425,6 +480,82 @@ describe("FilePanel", () => {
     expect(row).toHaveAttribute("aria-selected", "true");
   });
 
+  it("рендерит крайний правый столбец «Избранное» и кнопки для файлов и папок", () => {
+    renderWithProviders(
+      <FilePanel
+        panel={makeController()}
+        active
+        onActivate={vi.fn()}
+        favorites={[]}
+        onToggleFavorite={vi.fn()}
+      />,
+    );
+    // Служебная колонка не имеет текстового заголовка.
+    expect(screen.queryByText("Избранное")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("tooltip")).not.toBeInTheDocument();
+    expect(screen.getByTestId("favorite-a.txt")).toBeInTheDocument();
+    expect(screen.getByTestId("favorite-dir")).toBeInTheDocument();
+  });
+
+  it("помечает существующее избранное и передаёт тип каталога при снятии", async () => {
+    const user = userEvent.setup();
+    const onToggleFavorite = vi.fn();
+    const panel = makeController();
+    renderWithProviders(
+      <FilePanel
+        panel={panel}
+        active
+        onActivate={vi.fn()}
+        favorites={[
+          { id: "1", name: "dir", kind: "local", path: "/home/dir", entryKind: "directory" },
+        ]}
+        onToggleFavorite={onToggleFavorite}
+      />,
+    );
+    const button = screen.getByTestId("favorite-dir");
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(button).toHaveAccessibleName("Удалить «dir» из избранного");
+    await user.click(button);
+    expect(onToggleFavorite).toHaveBeenCalledWith(
+      { kind: "local", path: "/home/dir" },
+      "directory",
+    );
+  });
+
+  it("клик по звезде файла передаёт целевой путь и тип файла", async () => {
+    const user = userEvent.setup();
+    const onToggleFavorite = vi.fn();
+    const panel = makeController();
+    renderWithProviders(
+      <FilePanel
+        panel={makeController()}
+        active
+        onActivate={vi.fn()}
+        favorites={[]}
+        onToggleFavorite={onToggleFavorite}
+      />,
+    );
+    await user.click(screen.getByTestId("favorite-a.txt"));
+    expect(onToggleFavorite).toHaveBeenCalledWith(
+      { kind: "local", path: "/home/a.txt" },
+      "file",
+    );
+    expect(panel.setCursor).not.toHaveBeenCalled();
+  });
+
+  it("не строит цель избранного для неподдерживаемых MTP-источников", () => {
+    renderWithProviders(
+      <FilePanel
+        panel={makeController({ source: { kind: "mtp", deviceId: "phone", storageId: 1 } })}
+        active
+        onActivate={vi.fn()}
+        favorites={[]}
+        onToggleFavorite={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("favorite-a.txt")).not.toBeInTheDocument();
+  });
+
   it("выключение колонки скрывает её значения и персистит", async () => {
     const user = userEvent.setup();
     renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />);
@@ -498,16 +629,22 @@ describe("FilePanel", () => {
     expect(loadColumnConfig(localStorage, { kind: "local" }).widths.size).toBe(70);
   });
 
+  it("служебная колонка избранного не получает resize-ручку", () => {
+    renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />);
+    expect(screen.queryByTestId("column-resize-mtime")).not.toBeInTheDocument();
+    expect(screen.getByTestId("panel-columns").style.gridTemplateColumns).toContain("24px");
+  });
+
   it("resize не даёт растянуть колонку за пределы видимой ширины панели", async () => {
     const user = userEvent.setup();
     renderWithProviders(<FilePanel panel={makeController()} active onActivate={vi.fn()} />);
     const header = screen.getByTestId("panel-columns");
     // jsdom не считает layout — эмулируем контейнер шириной 400px без padding.
     Object.defineProperty(header, "clientWidth", { value: 400, configurable: true });
-    // DEFAULT: size=100, perms=110, mtime=170. Ручка column-resize-size
-    // ресайзит СЛЕДУЮЩУЮ колонку (perms). Резерв под остальные фиксированные
-    // (size 100 + mtime 170) и минимум name (40) = 310.
-    // Максимум для perms в контейнере 400px: 400 - 310 = 90.
+    // DEFAULT: size=100, perms=110, mtime=170, favorites=24. Ручка
+    // column-resize-size ресайзит СЛЕДУЮЩУЮ колонку (perms). Резерв под
+    // остальные фиксированные (size 100 + mtime 170 + favorites 24) и минимум
+    // name (40) = 334. Максимум для perms в контейнере 400px: 400 - 334 = 66.
     const handle = screen.getByTestId("column-resize-size");
     // sign=-1: чтобы РАСТЯНУТЬ perms (а не сузить), нужно тащить курсор ВЛЕВО.
     await user.pointer([
@@ -515,9 +652,9 @@ describe("FilePanel", () => {
       { target: document.body, coords: { clientX: -500, clientY: 0 } },
       { keys: "[/MouseLeft]", target: document.body, coords: { clientX: -500, clientY: 0 } },
     ]);
-    expect(header.style.gridTemplateColumns).toContain("90px");
+    expect(header.style.gridTemplateColumns).toContain("66px");
     expect(header.style.gridTemplateColumns).not.toContain("710px");
-    expect(loadColumnConfig(localStorage, { kind: "local" }).widths.perms).toBe(90);
+    expect(loadColumnConfig(localStorage, { kind: "local" }).widths.perms).toBe(66);
   });
 
   it("без contextMenuItems правый клик не открывает меню", () => {
@@ -645,6 +782,23 @@ describe("FilePanel", () => {
     );
     fireEvent.contextMenu(screen.getByTestId("panel-list-local"));
     expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+  });
+
+  it("ПКМ по фону плиток открывает меню фона", () => {
+    const panel = makeController({ entries: [], sortedEntries: [] });
+    renderWithProviders(
+      <FilePanel
+        panel={panel}
+        active
+        onActivate={vi.fn()}
+        backgroundContextMenuItems={[{ key: "selectAll", label: "Выделить всё", onSelect: vi.fn() }]}
+      />,
+      { viewMode: "tilesSmall" },
+    );
+
+    fireEvent.contextMenu(screen.getByText("Директория пуста."));
+
+    expect(screen.getByTestId("context-menu")).toHaveTextContent("Выделить всё");
   });
 
   it("ПКМ по записи не открывает фоновое меню (stopPropagation)", () => {

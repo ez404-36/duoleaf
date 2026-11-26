@@ -134,9 +134,9 @@ pub async fn resolve_in_root(root: &Path, rel: &str) -> Result<PathBuf, SandboxE
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             // Цель ещё не существует (upload): канонический родитель + лист.
             let parent = candidate.parent().unwrap_or(&root_c);
-            let parent_c = tokio::fs::canonicalize(parent).await.map_err(|_| {
-                SandboxError::NotFound(rel.to_string())
-            })?;
+            let parent_c = tokio::fs::canonicalize(parent)
+                .await
+                .map_err(|_| SandboxError::NotFound(rel.to_string()))?;
             ensure_within(&root_c, &parent_c)?;
             match candidate.file_name() {
                 Some(leaf) => Ok(parent_c.join(leaf)),
@@ -267,7 +267,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
         tokio::fs::create_dir(root.join("sub")).await.unwrap();
-        tokio::fs::write(root.join("sub/f.txt"), b"x").await.unwrap();
+        tokio::fs::write(root.join("sub/f.txt"), b"x")
+            .await
+            .unwrap();
 
         let p = resolve_in_root(&root, "sub/f.txt").await.unwrap();
         assert_eq!(p, root.join("sub/f.txt"));
@@ -363,7 +365,10 @@ mod tests {
     #[test]
     fn next_free_path_returns_direct_when_free() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(next_free_path(tmp.path(), "a.txt"), tmp.path().join("a.txt"));
+        assert_eq!(
+            next_free_path(tmp.path(), "a.txt"),
+            tmp.path().join("a.txt")
+        );
     }
 
     #[test]

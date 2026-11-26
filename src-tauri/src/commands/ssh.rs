@@ -6,14 +6,19 @@
 //! схема, что у команд `fs_*`. Вся логика и её тесты — в
 //! `core::ssh`/`core::transport_manager`.
 
+use std::sync::Arc;
 use std::time::Duration;
+
+use tokio_util::sync::CancellationToken;
 
 use crate::commands::fs::{keychain_password_provider_pub, AppState};
 use crate::core::fs_error::{CommandError, FsErrorCode};
 use crate::core::ssh::{
     check_reachability, default_config_path, HostDraft, InventoryService, Reachability, SshHost,
 };
-use crate::core::ssh_transport::{reject_unknown_policy, trust_all_policy, ConnectionError, HostKeyDecision};
+use crate::core::ssh_transport::{
+    reject_unknown_policy, trust_all_policy, ConnectionError, HostKeyDecision,
+};
 use crate::core::transport_manager::ManagerError;
 use crate::security::{KeyringStore, PasswordStore};
 
@@ -65,7 +70,9 @@ pub fn ssh_edit_host(alias: String, draft: HostDraft) -> Result<(), CommandError
 /// [`CommandError`] с кодом `sshAliasNotFound` или ошибкой ФС.
 #[tauri::command]
 pub fn ssh_delete_host(alias: String) -> Result<(), CommandError> {
-    service()?.delete_host(&alias).map_err(CommandError::from_err)
+    service()?
+        .delete_host(&alias)
+        .map_err(CommandError::from_err)
 }
 
 /// Переименовывает хост.
@@ -117,6 +124,9 @@ pub struct ConnectResult {
     /// показать ошибку. `false` при успехе и при прочих ошибках (сеть, хост
     /// не найден, сбой SFTP), которые остаются обычным toast.
     pub needs_password: bool,
+    /// Попытка отменена пользователем (`ssh_connect_cancel`); результат
+    /// никто не читает — панель уже вернулась к прежнему источнику.
+    pub cancelled: bool,
 }
 
 /// Подключается (или переиспользует существующую сессию) к хосту `alias`.
@@ -138,6 +148,7 @@ pub async fn ssh_connect(
     alias: String,
     trust_unknown: bool,
     user_override: Option<String>,
+    connect_id: Option<String>,
 ) -> Result<ConnectResult, CommandError> {
     let policy = if trust_unknown {
         trust_all_policy()
@@ -145,30 +156,73 @@ pub async fn ssh_connect(
         reject_unknown_policy()
     };
     let provider = keychain_password_provider_pub();
-    match state
+    // Токен отмены живёт в реестре, пока попытка в полёте: `ssh_connect_cancel`
+    // находит его по id и прерывает handshake (connect_cancellable). Если id не
+    // передан — отмена невозможна, поведение прежнее.
+    let token = Arc::new(CancellationToken::new());
+    if let Some(id) = connect_id.as_deref() {
+        state
+            .connects
+            .lock()
+            .await
+            .insert(id.to_owned(), Arc::clone(&token));
+    }
+
+    let result = state
         .manager
-        .connect(&alias, user_override.as_deref(), policy, &provider)
-        .await
-    {
+        .connect_cancellable(&alias, user_override.as_deref(), policy, &provider, &token)
+        .await;
+    if let Some(id) = connect_id.as_deref() {
+        state.connects.lock().await.remove(id);
+    }
+
+    match result {
         Ok(_) => Ok(ConnectResult {
             connected: true,
             host_key_decision: None,
             needs_password: false,
+            cancelled: false,
         }),
         Err(ManagerError::Connection(ConnectionError::HostKeyRejected(decision))) => {
             Ok(ConnectResult {
                 connected: false,
                 host_key_decision: Some(decision),
                 needs_password: false,
+                cancelled: false,
             })
         }
         Err(ManagerError::Connection(ConnectionError::AuthFailed)) => Ok(ConnectResult {
             connected: false,
             host_key_decision: None,
             needs_password: true,
+            cancelled: false,
+        }),
+        // Пользователь нажал «Отмена» — это не ошибка: панель уже сбросила
+        // состояние попытки, frontend этот результат не читает.
+        Err(ManagerError::Cancelled) => Ok(ConnectResult {
+            connected: false,
+            host_key_decision: None,
+            needs_password: false,
+            cancelled: true,
         }),
         Err(e) => Err(CommandError::from_err(e)),
     }
+}
+
+/// Отменяет активную попытку подключения по id операции (см. `ssh_connect`).
+///
+/// Возвращает `true`, если попытка ещё была в полёте. Отмена после
+/// завершения подключения — no-op (`Ok(false)`), как у `fs_cancel_transfer`.
+#[tauri::command]
+pub async fn ssh_connect_cancel(
+    state: tauri::State<'_, AppState>,
+    connect_id: String,
+) -> Result<bool, CommandError> {
+    if let Some(token) = state.connects.lock().await.get(&connect_id) {
+        token.cancel();
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// Сохраняет пароль хоста `alias` в системном keychain (`app.duoleaf.ssh`).
@@ -233,19 +287,15 @@ mod tests {
 
     #[test]
     fn reachability_command_unreachable_for_bad_host() {
-        let result = ssh_check_reachability(
-            "invalid.host.does.not.exist.duoleaf".into(),
-            22,
-            Some(300),
-        );
+        let result =
+            ssh_check_reachability("invalid.host.does.not.exist.duoleaf".into(), 22, Some(300));
         assert!(!result.is_reachable());
     }
 
     #[test]
     fn reachability_command_default_timeout_path() {
         // timeout_ms = None → используется дефолт; несуществующий хост.
-        let result =
-            ssh_check_reachability("invalid.host.does.not.exist.duoleaf".into(), 22, None);
+        let result = ssh_check_reachability("invalid.host.does.not.exist.duoleaf".into(), 22, None);
         assert!(!result.is_reachable());
     }
 
@@ -255,6 +305,7 @@ mod tests {
             connected: false,
             host_key_decision: None,
             needs_password: true,
+            cancelled: false,
         };
         let json = serde_json::to_string(&result).unwrap();
         assert!(json.contains(r#""needsPassword":true"#));
@@ -267,6 +318,7 @@ mod tests {
             connected: true,
             host_key_decision: None,
             needs_password: false,
+            cancelled: false,
         };
         let json = serde_json::to_string(&result).unwrap();
         assert!(json.contains(r#""connected":true"#));

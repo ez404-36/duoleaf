@@ -1,7 +1,7 @@
 import type { JSX } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FileEntry } from "@/types/sftp";
-import type { PanelSource } from "@/types/panel";
+import type { PanelSource, RemoteSource } from "@/types/panel";
 import { LOCAL_SOURCE, sameSource } from "@/types/panel";
 import type { DuoleafLinkEvent } from "@/types/duoleafLink";
 import type { ViewContent } from "@/types/fsView";
@@ -34,12 +34,14 @@ import type { SearchHit } from "@/types/search";
 import type { ArchiveSource } from "@/services/archive";
 import type { DirWriteCheck, DiskUsage, MtpListing, MountPoint } from "@/services/fs";
 import type { ConnectResult } from "@/services/sshInventory";
+import { newConnectOperationId } from "@/services/sshInventory";
 import type { HostKeyDecision } from "@/types/hostKey";
 import type { Bookmark, BookmarkTarget } from "@/types/bookmarks";
 import { findBookmarkForTarget, sourceOfTarget, targetOf } from "@/types/bookmarks";
 import * as historyService from "@/services/history";
 import * as bookmarksService from "@/services/bookmarks";
 import * as recentFilesService from "@/services/recentFiles";
+import type { RecentFileAction } from "@/types/recentFiles";
 import type { SavedPanelSession } from "@/settings/sessionStore";
 import { loadPanelSession, savePanelSession } from "@/settings/sessionStore";
 import { loadDuoleafLinkTarget, saveDuoleafLinkTarget } from "@/settings/settingsStore";
@@ -65,20 +67,28 @@ import { UserSelector } from "./UserSelector";
 import { DiskSelector } from "./DiskSelector";
 import { ViewModeToolbar } from "./ViewModeToolbar";
 import { StatusBar } from "./StatusBar";
-import { HotlistDialog } from "./HotlistDialog";
-import type { HotlistTab } from "./HotlistDialog";
-import { Button } from "@/ui/Button";
-import { computePanelStats } from "@/lib/panelStats";
-import type { PanelActions } from "./PanelActionsBar";
-import type { ContextMenuItem } from "./ContextMenu";
-import OtherIcon from "@/assets/icons/other.svg?react";
+import { FavoritesDialog } from "./FavoritesDialog";
+import { HistoryDialog } from "./HistoryDialog";
+import type { HotlistDialogKind, HotlistTab } from "./HotlistDialog";
+import EyeIcon from "@/assets/icons/eye.svg?react";
 import CopyIcon from "@/assets/icons/copy.svg?react";
 import CutIcon from "@/assets/icons/cut.svg?react";
 import PasteIcon from "@/assets/icons/paste.svg?react";
-import RenameIcon from "@/assets/icons/rename.svg?react";
+import PencilIcon from "@/assets/icons/pencil.svg?react";
 import TrashIcon from "@/assets/icons/trash.svg?react";
 import PropertiesIcon from "@/assets/icons/properties.svg?react";
+import TerminalIcon from "@/assets/icons/terminal.svg?react";
 import BookmarkAddIcon from "@/assets/icons/bookmark-add.svg?react";
+import StarIcon from "@/assets/icons/star.svg?react";
+import SelectAllIcon from "@/assets/icons/select-all.svg?react";
+import NewFolderIcon from "@/assets/icons/new-folder.svg?react";
+import { Button } from "@/ui/Button";
+import { computePanelStats } from "@/lib/panelStats";
+import type { PanelActions } from "./PanelActionsBar";
+import {
+  type ContextMenuEntry,
+  type ContextMenuSeparator,
+} from "./ContextMenu";
 import styles from "./DualPanelManager.module.css";
 
 /** Ожидающий ответа prompt-запрос (Promise-мост к {@link PromptDialog}). */
@@ -119,22 +129,30 @@ interface Clipboard {
 /** Стабильная пустая ссылка для панелей без cut-записей (не меняется между рендерами). */
 const EMPTY_CUT_NAMES: ReadonlySet<string> = new Set();
 
+/** Разделитель смысловых групп контекстного меню. */
+function menuSeparator(key: string): ContextMenuSeparator {
+  return { key, separator: true };
+}
+
 /**
  * Иконки типовых действий контекстного меню. Отсутствие иконки — тоже
  * осознанное состояние: не рисуем неоднозначный символ там, где он не
  * помогает распознать действие быстрее текста.
  */
 const MENU_ICONS = {
-  open: <OtherIcon aria-hidden="true" />,
+  open: <EyeIcon aria-hidden="true" />,
   copy: <CopyIcon aria-hidden="true" />,
   cut: <CutIcon aria-hidden="true" />,
   paste: <PasteIcon aria-hidden="true" />,
-  rename: <RenameIcon aria-hidden="true" />,
+  rename: <PencilIcon aria-hidden="true" />,
   trash: <TrashIcon aria-hidden="true" />,
   delete: <TrashIcon aria-hidden="true" />,
   properties: <PropertiesIcon aria-hidden="true" />,
+  terminal: <TerminalIcon aria-hidden="true" />,
   bookmarkAdd: <BookmarkAddIcon aria-hidden="true" />,
-  bookmarkRemove: <TrashIcon aria-hidden="true" />,
+  bookmarkRemove: <StarIcon aria-hidden="true" />,
+  selectAll: <SelectAllIcon aria-hidden="true" />,
+  mkdir: <NewFolderIcon aria-hidden="true" />,
 };
 
 /** По симлинку ОС сама может открыть целевой файл; специальные записи — нет. */
@@ -153,6 +171,12 @@ export interface DualPanelDeps {
    * открывается встроенным просмотрщиком (старое поведение/тесты).
    */
   readonly openFileWithDefault?: (source: PanelSource, path: string) => Promise<void>;
+  /**
+   * Открывает системный терминал в локальной директории (контекстное меню
+   * фона панели). Необязателен для DI-тестов; пункт остаётся виден, но
+   * заблокирован, если реализация не задана или путь нелокальный.
+   */
+  readonly openTerminal?: (path: string) => Promise<void>;
   /**
    * Записывает текстовое содержимое в файл (сохранение из редактора F4). Только
    * local — для remote-источника реализация должна отклонять промис с понятным
@@ -269,7 +293,16 @@ export interface DualPanelDeps {
     alias: string,
     trustUnknown: boolean,
     userOverride?: string,
+    /** id попытки для backend-реестра отмены (см. `cancelConnect`). */
+    connectId?: string,
   ) => Promise<ConnectResult>;
+  /**
+   * Отменяет активную попытку подключения по id (кнопка «Отмена» в бейдже
+   * «Подключение к {alias}…»). Необязателен: без него отмена только сбрасывает
+   * UI попытки (stale-guard не применит поздний результат), backend-handshake
+   * доживает до естественного завершения.
+   */
+  readonly cancelConnect?: (connectId: string) => Promise<boolean>;
   /**
    * Сохраняет пароль хоста `alias` в системном keychain. Вызывается перед
    * повторным `connect`, когда предыдущая попытка вернула
@@ -326,8 +359,14 @@ export interface DualPanelManagerProps {
    * менеджер сохраняет прежнее внутреннее состояние и Ctrl+D работает.
    */
   readonly hotlistOpen?: boolean;
+  /**
+   * Какая из отдельных модалок быстрого доступа открыта (кнопки живут в
+   * AppShell). Значение важно только при `hotlistOpen=true`; по умолчанию
+   * шорткат Ctrl+D и F-bar открывают избранное.
+   */
+  readonly hotlistKind?: HotlistDialogKind;
   /** Открытие Hotlist из шортката Ctrl+D (кнопка живёт в AppShell). */
-  readonly onHotlistOpen?: () => void;
+  readonly onHotlistOpen?: (kind: HotlistDialogKind) => void;
   /** Закрытие диалога Hotlist. */
   readonly onHotlistClose?: () => void;
 }
@@ -464,6 +503,7 @@ export function DualPanelManager({
   duoleafLinkOpen = false,
   onDuoleafLinkClose,
   hotlistOpen: hotlistOpenProp,
+  hotlistKind: hotlistKindProp,
   onHotlistOpen,
   onHotlistClose,
 }: DualPanelManagerProps): JSX.Element {
@@ -654,7 +694,10 @@ export function DualPanelManager({
   // Best-effort запись недавних файлов (вкладка «Недавние файлы» Hotlist) —
   // тот же принцип, что `recordHistory`: фоновая, не роняет открытие/правку.
   const recordRecentFile = useCallback(
-    (source: PanelSource, path: string, action: "opened" | "edited"): void => {
+    (source: PanelSource, path: string, action: RecentFileAction): void => {
+      if (source.kind === "device" || source.kind === "mtp") {
+        return;
+      }
       void recentFilesService.pushRecentFile(targetOf(source, path), action).catch(() => {});
     },
     [],
@@ -682,15 +725,17 @@ export function DualPanelManager({
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [propsState, setPropsState] = useState<PropsState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
-  // Hotlist управляется шапкой AppShell. Внутренний fallback нужен тестам и
-  // прямому использованию менеджера: Ctrl+D остаётся его зоной ответственности.
+  // Модалки быстрого доступа управляются шапкой AppShell. Внутренний fallback
+  // нужен тестам и прямому использованию менеджера: Ctrl+D остаётся его зоной
+  // ответственности и всегда открывает избранное.
   const [internalHotlistOpen, setInternalHotlistOpen] = useState(false);
   const hotlistOpen = hotlistOpenProp ?? internalHotlistOpen;
+  const hotlistKind = hotlistOpen ? (hotlistKindProp ?? "favorites") : "favorites";
   const openHotlist = useCallback(() => {
     if (onHotlistOpen === undefined) {
       setInternalHotlistOpen(true);
     } else {
-      onHotlistOpen();
+      onHotlistOpen("favorites");
     }
   }, [onHotlistOpen]);
   const closeHotlist = useCallback(() => {
@@ -700,10 +745,10 @@ export function DualPanelManager({
       onHotlistClose();
     }
   }, [onHotlistClose]);
-  // Последняя активная вкладка Directory Hotlist — запоминается между
-  // открытиями диалога (сессия), чтобы повторный `Ctrl+D`/★ открывал ту же
-  // вкладку. Не персистится в localStorage — это UI-преференс сессии.
-  const [hotlistTab, setHotlistTab] = useState<HotlistTab>("bookmarks");
+  // Последняя активная вкладка каждой модалки запоминается между открытиями
+  // (сессия). Не персистится в localStorage — это UI-преференс сессии.
+  const [favoritesTab, setFavoritesTab] = useState<HotlistTab>("folders");
+  const [historyTab, setHistoryTab] = useState<HotlistTab>("folders");
   const [archiveMode, setArchiveMode] = useState<ArchiveMode | null>(null);
   // Записи для группового переименования (Multi-Rename Tool). Диалог хранит
   // ссылку на панель, к которой относятся записи (не обязательно активная —
@@ -758,6 +803,30 @@ export function DualPanelManager({
     /** См. документацию `pendingHostKey.onSettled` — тот же механизм для bootstrap-очереди. */
     readonly onSettled?: () => void;
   } | null>(null);
+  // Идущее SSH-подключение панели (handshake `connect` ещё в полёте, источник
+  // панели ещё не сменён): side → remote-источник, к которому подключаемся;
+  // `null` — подключения нет. Файл-панель на это время показывает лоадер
+  // вместо старого листинга — без него долгий handshake выглядит как зависание
+  // приложения (см. `FilePanel.connectingSource`). Во время
+  // HostKeyPrompt/PasswordPrompt лоадер скрыт: диалоги сами показывают
+  // busy-состояние и требуют ввода пользователя.
+  const [connecting, setConnecting] = useState<
+    Record<PanelId, { source: RemoteSource; id: string } | null>
+  >({
+    left: null,
+    right: null,
+  });
+  // Зеркало id текущих попыток: stale-guard после `await connect` — если
+  // пользователь отменил попытку (cancelConnecting обнулил id), поздний
+  // результат (успех/TOFU/пароль) НЕ должен менять панель. Ref, а не state,
+  // чтобы проверка была синхронной и не зависела от рендера.
+  const connectingIdsRef = useRef<Record<PanelId, string | null>>({
+    left: null,
+    right: null,
+  });
+  // Любой SSH-handshake блокирует смену хоста/пользователя: иначе во время
+  // полета можно начать второе подключение и получить гонку источников/вкладок.
+  const connectingInProgress = connecting.left !== null || connecting.right !== null;
   // Внутренний файловый буфер обмена (Ctrl+C/X/V). `null` — буфер пуст.
   const [clipboard, setClipboard] = useState<Clipboard | null>(null);
 
@@ -984,6 +1053,15 @@ export function DualPanelManager({
       canModifyEntries(writeCheckOf(side), targetsOfPanel(panelOf(side))),
     [writeCheckOf, targetsOfPanel, panelOf],
   );
+  // Создание записи зависит только от права записи в саму директорию; наличие
+  // выделения/курсора для него не требуется, поэтому `canModifyIn` не подходит.
+  const canCreateIn = useCallback(
+    (side: PanelId): boolean => {
+      const check = writeCheckOf(side);
+      return check === null || check.writable;
+    },
+    [writeCheckOf],
+  );
 
   // Сообщает об ошибке операции через onError (обычно toast). Ошибки операций
   // не должны ронять UI — перехватываются и репортятся единообразно. Ошибки
@@ -1098,11 +1176,11 @@ export function DualPanelManager({
     }
   }, [activeTransfer, deps, reportError]);
 
-  // Закладки — для пунктов контекстного меню записи «Добавить/Удалить из
-  // закладок» (ПКМ по директории). Загружаются лениво при первом монтировании
+  // Избранное — для кнопок в строках и пунктов контекстного меню «Добавить/
+  // Удалить из закладок» (ПКМ по записи). Загружаются лениво при первом монтировании
   // и кэшируются локально; каждая мутация (add/remove) обновляет и backend, и
   // этот кэш, чтобы следующий ПКМ по той же записи сразу увидел актуальное
-  // состояние без повторного round-trip к backend. `HotlistDialog` читает
+  // состояние без повторного round-trip к backend. `FavoritesDialog` читает
   // закладки отдельно (свой независимый список) — здесь нужен только текущий
   // снимок для решения «показать add или remove».
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
@@ -1129,7 +1207,10 @@ export function DualPanelManager({
   // удаляет существующую. Ошибка репортится через onError (как остальные
   // операции), успех/дубликат — через notify (toast, не error).
   const toggleBookmark = useCallback(
-    async (target: BookmarkTarget): Promise<void> => {
+    async (
+      target: BookmarkTarget,
+      entryKind: Bookmark["entryKind"] = "directory",
+    ): Promise<void> => {
       const existing = findBookmarkForTarget(bookmarks, target);
       try {
         if (existing !== undefined) {
@@ -1139,7 +1220,7 @@ export function DualPanelManager({
           return;
         }
         const list = await bookmarksService.listBookmarks();
-        const id = await bookmarksService.addBookmark(target);
+        const id = await bookmarksService.addBookmark(target, undefined, entryKind);
         // Backend идемпотентен: add для уже сохранённой цели возвращает id
         // существующей записи вместо дубликата. Совпадение
         // с id из списка, снятого непосредственно перед add — сигнал того,
@@ -1158,6 +1239,14 @@ export function DualPanelManager({
       }
     },
     [bookmarks, notify, t, reportError],
+  );
+
+  /** Переключает избранное для объекта строки панели (каталог или файл). */
+  const toggleFavoriteForEntry = useCallback(
+    (target: BookmarkTarget, entryKind: "directory" | "file"): void => {
+      void toggleBookmark(target, entryKind);
+    },
+    [toggleBookmark],
   );
 
   // Ошибка монтирования диска через DiskSelector (отклонённая авторизация,
@@ -1395,8 +1484,16 @@ export function DualPanelManager({
         onSettled?.();
         return;
       }
+      const connectId = newConnectOperationId();
+      connectingIdsRef.current[side] = connectId;
+      setConnecting((cur) => ({ ...cur, [side]: { source, id: connectId } }));
       try {
-        const result = await deps.connect(source.alias, false, source.user);
+        const result = await deps.connect(source.alias, false, source.user, connectId);
+        // Отмена попытки: UI уже сброшен, поздний результат (в т.ч. успешный)
+        // применять нельзя — пользователь мог успеть выбрать другой хост.
+        if (connectingIdsRef.current[side] !== connectId) {
+          return;
+        }
         if (result.connected) {
           applySourceChange(side, source, path);
           onSettled?.();
@@ -1431,9 +1528,34 @@ export function DualPanelManager({
       } catch (e) {
         reportError(e);
         onSettled?.();
+      } finally {
+        // Сбрасываем только «свою» попытку: если пользователь успел начать
+        // новое подключение той же панели, его состояние не трогаем.
+        if (connectingIdsRef.current[side] === connectId) {
+          connectingIdsRef.current[side] = null;
+          setConnecting((cur) => (cur[side]?.id === connectId ? { ...cur, [side]: null } : cur));
+        }
       }
     },
     [deps, applySourceChange, reportError],
+  );
+
+  // Отмена активной попытки подключения (кнопка «Отмена» в бейдже панели):
+  // сбрасываем попытку немедленно (панель возвращается к прежнему источнику),
+  // backend-handshake прерывается через deps.cancelConnect (реестр токенов
+  // `ssh_connect_cancel`). Сбой RPC отмены не влияет на корректность — поздний
+  // результат попытки всё равно игнорируется stale-guard'ом в `changeSource`.
+  const cancelConnecting = useCallback(
+    (side: PanelId) => {
+      const id = connectingIdsRef.current[side];
+      if (id === null) {
+        return;
+      }
+      connectingIdsRef.current[side] = null;
+      setConnecting((cur) => (cur[side]?.id === id ? { ...cur, [side]: null } : cur));
+      deps.cancelConnect?.(id).catch(() => undefined);
+    },
+    [deps],
   );
 
   // Смена SSH-пользователя сессии панели `side` через UserSelector: строит
@@ -1502,14 +1624,21 @@ export function DualPanelManager({
     }
     const { side, alias, path, userOverride, onSettled } = pendingHostKey;
     setPendingHostKey(null);
+    const source: RemoteSource = {
+      kind: "remote",
+      alias,
+      ...(userOverride !== undefined ? { user: userOverride } : {}),
+    };
+    const connectId = newConnectOperationId();
+    connectingIdsRef.current[side] = connectId;
+    setConnecting((cur) => ({ ...cur, [side]: { source, id: connectId } }));
     try {
-      const result = await deps.connect(alias, true, userOverride);
+      const result = await deps.connect(alias, true, userOverride, connectId);
+      if (connectingIdsRef.current[side] !== connectId) {
+        return;
+      }
       if (result.connected) {
-        applySourceChange(
-          side,
-          { kind: "remote", alias, ...(userOverride !== undefined ? { user: userOverride } : {}) },
-          path,
-        );
+        applySourceChange(side, source, path);
         onSettled?.();
       } else if (result.needsPassword) {
         setPendingPassword({
@@ -1527,6 +1656,11 @@ export function DualPanelManager({
     } catch (e) {
       reportError(e);
       onSettled?.();
+    } finally {
+      if (connectingIdsRef.current[side] === connectId) {
+        connectingIdsRef.current[side] = null;
+        setConnecting((cur) => (cur[side]?.id === connectId ? { ...cur, [side]: null } : cur));
+      }
     }
   }, [pendingHostKey, deps, applySourceChange, reportError]);
 
@@ -1552,11 +1686,19 @@ export function DualPanelManager({
       }
       const { side, alias, path, userOverride, onSettled } = pendingPassword;
       setPendingPassword((cur) => (cur === null ? null : { ...cur, busy: true, error: null }));
+      const connectId = newConnectOperationId();
+      connectingIdsRef.current[side] = connectId;
       try {
         if (deps.setPassword !== undefined) {
           await deps.setPassword(alias, password);
         }
-        const result = await deps.connect(alias, true, userOverride);
+        const result = await deps.connect(alias, true, userOverride, connectId);
+        // Промпт закрыли, пока повторный connect был в полёте: поздний
+        // результат применять нельзя — и панель не переключать, и не оживлять
+        // закрытый промпт setPendingPassword-ом.
+        if (connectingIdsRef.current[side] !== connectId) {
+          return;
+        }
         if (result.connected) {
           applySourceChange(
             side,
@@ -1608,15 +1750,25 @@ export function DualPanelManager({
           ...(userOverride !== undefined ? { userOverride } : {}),
           ...(onSettled !== undefined ? { onSettled } : {}),
         });
+      } finally {
+        if (connectingIdsRef.current[side] === connectId) {
+          connectingIdsRef.current[side] = null;
+        }
       }
     },
     [pendingPassword, deps, applySourceChange, t],
   );
 
   const cancelPendingPassword = useCallback(() => {
+    const { side } = pendingPassword ?? {};
     pendingPassword?.onSettled?.();
     setPendingPassword(null);
-  }, [pendingPassword]);
+    // Если retry-connect ещё в полёте — отменяем и его (тот же механизм, что
+    // у бейджа подключения; state-сброс — no-op, бейдж тут не показывается).
+    if (side !== undefined) {
+      cancelConnecting(side);
+    }
+  }, [pendingPassword, cancelConnecting]);
 
   // Ref на актуальную версию `processBootstrapQueue` — нужен, чтобы функция
   // могла рекурсивно вызвать САМА СЕБЯ через `onSettled`-колбэк, переданный в
@@ -1741,6 +1893,13 @@ export function DualPanelManager({
           move,
           transferHandlers,
         );
+        if (move) {
+          for (const entry of entries) {
+            if (entry.kind !== "directory") {
+              recordRecentFile(to.source, joinPath(to.path, entry.name), "moved");
+            }
+          }
+        }
         await to.reload();
         if (move) {
           await from.reload();
@@ -1749,7 +1908,7 @@ export function DualPanelManager({
         reportError(e);
       }
     },
-    [deps, panelOf, otherOf, targetsOfPanel, reportError, transferHandlers],
+    [deps, panelOf, otherOf, targetsOfPanel, reportError, transferHandlers, recordRecentFile],
   );
 
   // Копирование/вырезание цели панели `id` во внутренний буфер обмена
@@ -1798,6 +1957,13 @@ export function DualPanelManager({
           move,
           transferHandlers,
         );
+        if (move) {
+          for (const entry of clip.entries) {
+            if (entry.kind !== "directory") {
+              recordRecentFile(to.source, joinPath(to.path, entry.name), "moved");
+            }
+          }
+        }
         // Перечитываем обе стороны, если их текущий вид совпадает с приёмником
         // (появились новые записи) или с источником cut (записи исчезли).
         for (const panel of [left, right]) {
@@ -1815,7 +1981,7 @@ export function DualPanelManager({
         reportError(e);
       }
     },
-    [clipboard, deps, panelOf, left, right, reportError, transferHandlers],
+    [clipboard, deps, panelOf, left, right, reportError, transferHandlers, recordRecentFile],
   );
 
   const mkdirIn = useCallback(
@@ -1853,13 +2019,16 @@ export function DualPanelManager({
             joinPath(panel.path, entry.name),
             entry.kind === "directory",
           );
+          if (entry.kind !== "directory") {
+            recordRecentFile(panel.source, joinPath(panel.path, entry.name), "deleted");
+          }
         }
         await panel.reload();
       } catch (e) {
         reportError(e);
       }
     },
-    [deps, panelOf, targetsOfPanel, confirm, t, reportError],
+    [deps, panelOf, targetsOfPanel, confirm, t, reportError, recordRecentFile],
   );
 
   // Перемещение в системную корзину (Delete / кнопка контекстного меню
@@ -1880,6 +2049,9 @@ export function DualPanelManager({
       try {
         for (const entry of entries) {
           await deps.trashPath(panel.source, joinPath(panel.path, entry.name));
+          if (entry.kind !== "directory") {
+            recordRecentFile(panel.source, joinPath(panel.path, entry.name), "deleted");
+          }
         }
         await panel.reload();
       } catch (e) {
@@ -1887,7 +2059,7 @@ export function DualPanelManager({
         reportError(new Error(t("panel.trash.unsupported", { message })));
       }
     },
-    [deps, panelOf, targetsOfPanel, confirm, t, reportError],
+    [deps, panelOf, targetsOfPanel, confirm, t, reportError, recordRecentFile],
   );
 
   // Переименование записи по месту (Shift+F6 / кнопка). Берётся одна цель —
@@ -2099,16 +2271,47 @@ export function DualPanelManager({
     [deps],
   );
 
-  // Копирует полный путь записи (панель + имя) в системный буфер обмена —
-  // пункт контекстного меню «Копировать полный путь». Ошибка записи в буфер
+  // Свойства текущей директории панели: `statPath` читает метаданные точечно,
+  // как для результата поиска. Ошибка не ломает панель и показывается toast-ом.
+  const openDirectoryProperties = useCallback(
+    async (panel: PanelController): Promise<void> => {
+      const entry = await deps.statPath(panel.source, panel.path).catch((e: unknown) => {
+        reportError(e);
+        return null;
+      });
+      if (entry === null) {
+        return;
+      }
+      let symlinkTarget: string | null = null;
+      if (entry.kind === "symlink") {
+        symlinkTarget = await deps.readLink(panel.source, panel.path).catch(() => null);
+      }
+      setPropsState({ entry, path: panel.path, source: panel.source, symlinkTarget });
+    },
+    [deps, reportError],
+  );
+
+  // Открывает системный терминал по произвольному пути панели. Общая точка
+  // для меню фона (текущая директория) и меню директории (её полный путь).
+  const openTerminalForPath = useCallback(
+    (path: string): void => {
+      const openTerminal = deps.openTerminal;
+      if (openTerminal === undefined) {
+        return;
+      }
+      void openTerminal(path).catch(reportError);
+    },
+    [deps.openTerminal, reportError],
+  );
+
+  // Копирует готовый путь в системный буфер обмена. Ошибка записи в буфер
   // (напр. нет разрешения ОС) репортится тем же каналом, что и файловые
   // операции; успех показывает success-toast (см. editor.saved).
-  const copyPathFor = useCallback(
-    async (panel: PanelController, entry: FileEntry) => {
+  const copyPathToClipboard = useCallback(
+    async (path: string): Promise<void> => {
       if (deps.copyToClipboard === undefined) {
         return;
       }
-      const path = joinPath(panel.path, entry.name);
       try {
         await deps.copyToClipboard(path);
         notify(t("contextMenu.pathCopied"), "success");
@@ -2117,6 +2320,15 @@ export function DualPanelManager({
       }
     },
     [deps, notify, reportError, t],
+  );
+
+  // Копирует полный путь записи (панель + имя) — пункт контекстного меню
+  // «Копировать полный путь». Для фона используется `copyPathToClipboard`.
+  const copyPathFor = useCallback(
+    async (panel: PanelController, entry: FileEntry) => {
+      await copyPathToClipboard(joinPath(panel.path, entry.name));
+    },
+    [copyPathToClipboard],
   );
 
   const runProperties = useCallback(async () => {
@@ -2490,6 +2702,15 @@ export function DualPanelManager({
   const leftUsage = useDiskUsage(leftDiskUsage, left.path);
   const rightUsage = useDiskUsage(rightDiskUsage, right.path);
 
+  // Источник верхней полосы панели: во время подключения (TOFU/password-флоу
+  // ещё в процессе) показываем ЦЕЛЬ, а не старый источник — иначе селектор
+  // хоста/пользователя продолжает писать «Локальная ФС»/локального юзера,
+  // пока бейдж ниже уже пишет «Подключение к {alias}…» (FilePanel.
+  // connectingSource). При сбое connecting сбрасывается — полоса честно
+  // возвращается к текущему источнику.
+  const leftTopSource = connecting.left?.source ?? left.source;
+  const rightTopSource = connecting.right?.source ?? right.source;
+
   // Имена записей, помеченных как «вырезанные» (cut), для затемнения — только
   // для панели, чей (source, path) совпадает с источником cut-буфера. Ссылки
   // МЕМОИЗИРУЮТСЯ по стабильным зависимостям: нестабильное множество как проп
@@ -2523,16 +2744,18 @@ export function DualPanelManager({
   // операции (renameIn/trashIn/deleteIn) сработают именно над ней.
   const contextMenuItemsFor = useCallback(
     (side: PanelId) =>
-      (entry: FileEntry): ContextMenuItem[] => {
+      (entry: FileEntry): ContextMenuEntry[] => {
         // Права родительской директории общие для всех целей меню — считаем
         // один раз на построение меню, а не на каждый пункт.
         const canModify = canModifyIn(side);
+        const canOpenWithDefault =
+          deps.openFileWithDefault !== undefined &&
+          panelOf(side).source.kind === "local" &&
+          canOpenWithDefaultApp(entry);
         return [
           // Системное приложение по умолчанию имеет смысл только для
           // локального пути: remote/MTP нельзя передать ОС как путь.
-          ...(deps.openFileWithDefault !== undefined &&
-          panelOf(side).source.kind === "local" &&
-          canOpenWithDefaultApp(entry)
+          ...(canOpenWithDefault
             ? [
                 {
                   key: "openWithDefault",
@@ -2542,6 +2765,8 @@ export function DualPanelManager({
                 },
               ]
             : []),
+          // Действие открытия отделено от операций с буфером обмена.
+          ...(canOpenWithDefault ? [menuSeparator("beforeClipboard")] : []),
           {
             key: "clipCopy",
             label: t("contextMenu.copy"),
@@ -2565,6 +2790,8 @@ export function DualPanelManager({
                 },
               ]
             : []),
+          // Буфер обмена отделён от изменений записи.
+          menuSeparator("beforeModify"),
           // rename/trash/delete требуют write на родительскую директорию —
           // дизейблятся, если прав нет хотя бы для одной цели.
           {
@@ -2596,12 +2823,29 @@ export function DualPanelManager({
             disabled: !canModify,
             onSelect: () => void deleteIn(side),
           },
+          // Изменения отделены от просмотра свойств/пути и локального терминала.
+          menuSeparator("beforeInfo"),
           {
             key: "properties",
             label: t("contextMenu.properties"),
             icon: MENU_ICONS.properties,
             onSelect: () => void openPropertiesFor(panelOf(side), entry),
           },
+          // Терминал имеет смысл только для локального пути; для директории
+          // открываем её полный путь, а не текущую директорию панели.
+          ...(entry.kind === "directory"
+            ? [
+                {
+                  key: "openInTerminal",
+                  label: t("contextMenu.openInTerminal"),
+                  icon: MENU_ICONS.terminal,
+                  disabled:
+                    panelOf(side).source.kind !== "local" || deps.openTerminal === undefined,
+                  onSelect: () =>
+                    openTerminalForPath(joinPath(panelOf(side).path, entry.name)),
+                },
+              ]
+            : []),
           // Доступна только если DI предоставляет доступ к системному буферу
           // обмена (см. `DualPanelDeps.copyToClipboard`).
           ...(deps.copyToClipboard !== undefined
@@ -2614,6 +2858,8 @@ export function DualPanelManager({
                 },
               ]
             : []),
+          // Свойства/путь отделены от инструментов групповой обработки и закладок.
+          menuSeparator("beforeTools"),
           {
             key: "multiRename",
             label: t("contextMenu.multiRename"),
@@ -2624,29 +2870,37 @@ export function DualPanelManager({
             // конкретных переименований обрабатывает он сам.
             onSelect: () => openMultiRenameFor(panelOf(side), targetsOfPanel(panelOf(side))),
           },
-          // Закладки — только для директорий (закладка на файл не имеет смысла
-          // в модели Hotlist, где цель — путь для навигации панели).
+          // Избранное доступно и файлам: тип объекта сохраняется отдельно,
+          // поэтому Hotlist может открыть файл, а не пытаться листать его.
           // Пункт переключается: «Добавить в закладки» / «Удалить из закладок»
           // в зависимости от того, есть ли уже закладка на этот путь.
-          ...(entry.kind === "directory"
-            ? (() => {
-                const panel = panelOf(side);
-                const target = targetOf(panel.source, joinPath(panel.path, entry.name));
-                const existing = findBookmarkForTarget(bookmarks, target);
-                return [
-                  {
-                    key: existing !== undefined ? "bookmarkRemove" : "bookmarkAdd",
-                    label: t(
-                      existing !== undefined
-                        ? "contextMenu.bookmarkRemove"
-                        : "contextMenu.bookmarkAdd",
-                    ),
-                    icon: existing !== undefined ? MENU_ICONS.bookmarkRemove : MENU_ICONS.bookmarkAdd,
-                    onSelect: () => void toggleBookmark(target),
-                  },
-                ];
-              })()
-            : []),
+          ...(() => {
+            const panel = panelOf(side);
+            if (panel.source.kind !== "local" && panel.source.kind !== "remote") {
+              // Модель избранного пока определена только для local/remote.
+              return [];
+            }
+            const target = targetOf(panel.source, joinPath(panel.path, entry.name));
+            const existing = findBookmarkForTarget(bookmarks, target);
+            const entryKind =
+              existing === undefined
+                ? entry.kind === "directory"
+                  ? "directory"
+                  : "file"
+                : (existing.entryKind ?? "directory");
+            return [
+              {
+                key: existing !== undefined ? "bookmarkRemove" : "bookmarkAdd",
+                label: t(
+                  existing !== undefined
+                    ? "contextMenu.bookmarkRemove"
+                    : "contextMenu.bookmarkAdd",
+                ),
+                icon: existing !== undefined ? MENU_ICONS.bookmarkRemove : MENU_ICONS.bookmarkAdd,
+                onSelect: () => void toggleBookmark(target, entryKind),
+              },
+            ];
+          })(),
         ];
       },
     [
@@ -2660,6 +2914,7 @@ export function DualPanelManager({
       trashIn,
       deleteIn,
       openPropertiesFor,
+      openTerminalForPath,
       copyPathFor,
       openMultiRenameFor,
       targetsOfPanel,
@@ -2674,18 +2929,79 @@ export function DualPanelManager({
   // записи): единственное действие — «Вставить» буфер в директорию панели.
   // Пусто, если буфер пуст (тогда FilePanel не открывает фоновое меню).
   const backgroundContextMenuItemsFor = useCallback(
-    (side: PanelId): ContextMenuItem[] =>
-      clipboard === null
-        ? []
-        : [
-            {
-              key: "clipPaste",
-              label: t("contextMenu.paste"),
-              icon: MENU_ICONS.paste,
-              onSelect: () => void pasteInto(side),
-            },
-          ],
-    [t, clipboard, pasteInto],
+    (side: PanelId): ContextMenuEntry[] => {
+      const panel = panelOf(side);
+      return [
+        {
+          key: "selectAll",
+          label: t("contextMenu.selectAll"),
+          icon: MENU_ICONS.selectAll,
+          onSelect: () => panel.selectAll(),
+        },
+        // «Вставить» образует отдельную группу буфера обмена; если буфер пуст,
+        // разделитель отделяет выделение от свойств/пути.
+        ...(clipboard !== null ? [menuSeparator("beforeClipboard")] : []),
+        ...(clipboard !== null
+          ? [
+              {
+                key: "clipPaste",
+                label: t("contextMenu.paste"),
+                icon: MENU_ICONS.paste,
+                onSelect: () => void pasteInto(side),
+              },
+            ]
+          : []),
+        menuSeparator("beforeInfo"),
+        {
+          key: "directoryProperties",
+          label: t("contextMenu.properties"),
+          icon: MENU_ICONS.properties,
+          onSelect: () => void openDirectoryProperties(panel),
+        },
+        // Тот же системный буфер, что и «Копировать полный путь» записи,
+        // но здесь копируется путь текущей директории панели.
+        ...(deps.copyToClipboard !== undefined
+          ? [
+              {
+                key: "copyPath",
+                label: t("contextMenu.copyPath"),
+                icon: MENU_ICONS.copy,
+                onSelect: () => void copyPathToClipboard(panel.path),
+              },
+            ]
+          : []),
+        // Просмотр/копирование пути отделено от создания записей.
+        menuSeparator("beforeModify"),
+        {
+          key: "mkdir",
+          label: t("contextMenu.createFolder"),
+          icon: MENU_ICONS.mkdir,
+          disabled: !canCreateIn(side),
+          onSelect: () => void mkdirIn(side),
+        },
+        // Создание директории отделено от запуска внешнего терминала.
+        menuSeparator("beforeOpenExternal"),
+        {
+          key: "openInTerminal",
+          label: t("contextMenu.openInTerminal"),
+          icon: MENU_ICONS.terminal,
+          disabled: panel.source.kind !== "local" || deps.openTerminal === undefined,
+          onSelect: () => openTerminalForPath(panel.path),
+        },
+      ];
+    },
+    [
+      t,
+      clipboard,
+      pasteInto,
+      openDirectoryProperties,
+      copyPathToClipboard,
+      mkdirIn,
+      canCreateIn,
+      deps,
+      panelOf,
+      openTerminalForPath,
+    ],
   );
 
   // Приём drop в панель `targetId`: копирование перетащенных записей из
@@ -2782,11 +3098,16 @@ export function DualPanelManager({
       <div className={styles.panelColumn}>
         <div className={styles.topBar}>
           <HostSelector
-            source={left.source}
+            source={leftTopSource}
+            disabled={connectingInProgress}
             onSelect={(source) => void changeSource("left", source)}
           />
-          <UserSelector source={left.source} onSelect={changeUserFor("left", left.source)} />
-          {(left.source.kind === "local" || left.source.kind === "mtp") && (
+          <UserSelector
+            source={leftTopSource}
+            disabled={connectingInProgress}
+            onSelect={changeUserFor("left", leftTopSource)}
+          />
+          {(leftTopSource.kind === "local" || leftTopSource.kind === "mtp") && (
             <DiskSelector
               currentSource={left.source}
               currentPath={left.path}
@@ -2853,17 +3174,26 @@ export function DualPanelManager({
           backgroundContextMenuItems={backgroundContextMenuItemsFor("left")}
           cutNames={leftCutNames}
           {...(leftCountDir !== undefined ? { countDir: leftCountDir } : {})}
+          favorites={bookmarks}
+          onToggleFavorite={toggleFavoriteForEntry}
           onReconnect={() => retryConnection("left")}
+          connectingSource={connecting.left?.source ?? null}
+          {...(connecting.left !== null ? { onCancelConnecting: () => cancelConnecting("left") } : {})}
         />
       </div>
       <div className={styles.panelColumn}>
         <div className={styles.topBar}>
           <HostSelector
-            source={right.source}
+            source={rightTopSource}
+            disabled={connectingInProgress}
             onSelect={(source) => void changeSource("right", source)}
           />
-          <UserSelector source={right.source} onSelect={changeUserFor("right", right.source)} />
-          {(right.source.kind === "local" || right.source.kind === "mtp") && (
+          <UserSelector
+            source={rightTopSource}
+            disabled={connectingInProgress}
+            onSelect={changeUserFor("right", rightTopSource)}
+          />
+          {(rightTopSource.kind === "local" || rightTopSource.kind === "mtp") && (
             <DiskSelector
               currentSource={right.source}
               currentPath={right.path}
@@ -2930,7 +3260,13 @@ export function DualPanelManager({
           backgroundContextMenuItems={backgroundContextMenuItemsFor("right")}
           cutNames={rightCutNames}
           {...(rightCountDir !== undefined ? { countDir: rightCountDir } : {})}
+          favorites={bookmarks}
+          onToggleFavorite={toggleFavoriteForEntry}
           onReconnect={() => retryConnection("right")}
+          connectingSource={connecting.right?.source ?? null}
+          {...(connecting.right !== null
+            ? { onCancelConnecting: () => cancelConnecting("right") }
+            : {})}
         />
       </div>
       <div className={styles.functionKeys}>
@@ -3026,20 +3362,35 @@ export function DualPanelManager({
           onClose={() => setSearchOpen(false)}
         />
       )}
-      {hotlistOpen && (
-        <HotlistDialog
+      {hotlistOpen && hotlistKind === "favorites" && (
+        <FavoritesDialog
           onOpen={openBookmarkTarget}
           onOpenFile={openFileByTarget}
           onClose={closeHotlist}
-          initialTab={hotlistTab}
-          onTabChange={setHotlistTab}
+          initialTab={favoritesTab}
+          onTabChange={setFavoritesTab}
           deps={{
             listBookmarks: bookmarksService.listBookmarks,
             listHistory: historyService.listHistory,
             listRecentFiles: recentFilesService.listRecentFiles,
             // Тот же listDisks, что и DiskSelector панели — селект «Диск»
-            // фильтра Hotlist использует реальные точки монтирования, а не
-            // отдельный источник (не дублирует логику).
+            // фильтра использует реальные точки монтирования, а не отдельный
+            // источник (не дублирует логику).
+            ...(deps.listDisks !== undefined ? { listDisks: deps.listDisks } : {}),
+          }}
+        />
+      )}
+      {hotlistOpen && hotlistKind === "history" && (
+        <HistoryDialog
+          onOpen={openBookmarkTarget}
+          onOpenFile={openFileByTarget}
+          onClose={closeHotlist}
+          initialTab={historyTab}
+          onTabChange={setHistoryTab}
+          deps={{
+            listBookmarks: bookmarksService.listBookmarks,
+            listHistory: historyService.listHistory,
+            listRecentFiles: recentFilesService.listRecentFiles,
             ...(deps.listDisks !== undefined ? { listDisks: deps.listDisks } : {}),
           }}
         />

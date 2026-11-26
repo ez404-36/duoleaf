@@ -32,6 +32,18 @@ pub enum BookmarkTarget {
     },
 }
 
+/// Тип файлового объекта в закладке: каталог для навигации или файл для быстрого
+/// доступа. Старые JSON-записи без поля интерпретируются как каталоги.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BookmarkEntryKind {
+    /// Каталог (старая модель закладок).
+    #[default]
+    Directory,
+    /// Файл или другой не-каталожный объект (симлинк трактуется как файл).
+    File,
+}
+
 impl BookmarkTarget {
     /// Путь цели (без alias).
     #[must_use]
@@ -59,6 +71,9 @@ pub struct Bookmark {
     /// Цель закладки.
     #[serde(flatten)]
     pub target: BookmarkTarget,
+    /// Тип объекта: каталог или файл.
+    #[serde(default)]
+    pub entry_kind: BookmarkEntryKind,
 }
 
 /// Коллекция закладок в порядке добавления (стабильный порядок в UI).
@@ -144,7 +159,13 @@ impl BookmarkStore {
     /// существующий id.
     ///
     /// Возвращает id добавленной (или уже существующей) закладки.
-    pub fn add(&mut self, target: BookmarkTarget, name: Option<String>, id: String) -> String {
+    pub fn add(
+        &mut self,
+        target: BookmarkTarget,
+        entry_kind: BookmarkEntryKind,
+        name: Option<String>,
+        id: String,
+    ) -> String {
         if let Some(existing) = self.entries.iter().find(|b| b.target == target) {
             return existing.id.clone();
         }
@@ -155,6 +176,7 @@ impl BookmarkStore {
             id: id.clone(),
             name,
             target,
+            entry_kind,
         };
         self.entries.push(bookmark);
         id
@@ -236,21 +258,36 @@ mod tests {
     #[test]
     fn add_uses_basename_when_name_absent() {
         let mut store = BookmarkStore::new();
-        store.add(local("/home/user/projects"), None, "id1".into());
+        store.add(
+            local("/home/user/projects"),
+            BookmarkEntryKind::Directory,
+            None,
+            "id1".into(),
+        );
         assert_eq!(store.list()[0].name, "projects");
     }
 
     #[test]
     fn add_uses_explicit_name() {
         let mut store = BookmarkStore::new();
-        store.add(local("/srv/data"), Some("Данные".into()), "id1".into());
+        store.add(
+            local("/srv/data"),
+            BookmarkEntryKind::Directory,
+            Some("Данные".into()),
+            "id1".into(),
+        );
         assert_eq!(store.list()[0].name, "Данные");
     }
 
     #[test]
     fn add_blank_name_falls_back_to_basename() {
         let mut store = BookmarkStore::new();
-        store.add(local("/var/log"), Some("   ".into()), "id1".into());
+        store.add(
+            local("/var/log"),
+            BookmarkEntryKind::Directory,
+            Some("   ".into()),
+            "id1".into(),
+        );
         assert_eq!(store.list()[0].name, "log");
     }
 
@@ -265,8 +302,18 @@ mod tests {
     #[test]
     fn add_dedups_same_target() {
         let mut store = BookmarkStore::new();
-        let id1 = store.add(local("/a"), None, "id1".into());
-        let id2 = store.add(local("/a"), Some("другое имя".into()), "id2".into());
+        let id1 = store.add(
+            local("/a"),
+            BookmarkEntryKind::Directory,
+            None,
+            "id1".into(),
+        );
+        let id2 = store.add(
+            local("/a"),
+            BookmarkEntryKind::Directory,
+            Some("другое имя".into()),
+            "id2".into(),
+        );
         assert_eq!(id1, id2, "дубликат должен вернуть существующий id");
         assert_eq!(store.len(), 1);
     }
@@ -274,23 +321,52 @@ mod tests {
     #[test]
     fn add_distinguishes_local_and_remote_same_path() {
         let mut store = BookmarkStore::new();
-        store.add(local("/data"), None, "id1".into());
-        store.add(remote("web", "/data"), None, "id2".into());
-        assert_eq!(store.len(), 2, "local и remote с одним путём — разные закладки");
+        store.add(
+            local("/data"),
+            BookmarkEntryKind::Directory,
+            None,
+            "id1".into(),
+        );
+        store.add(
+            remote("web", "/data"),
+            BookmarkEntryKind::Directory,
+            None,
+            "id2".into(),
+        );
+        assert_eq!(
+            store.len(),
+            2,
+            "local и remote с одним путём — разные закладки"
+        );
     }
 
     #[test]
     fn add_distinguishes_remote_by_alias() {
         let mut store = BookmarkStore::new();
-        store.add(remote("web", "/data"), None, "id1".into());
-        store.add(remote("db", "/data"), None, "id2".into());
+        store.add(
+            remote("web", "/data"),
+            BookmarkEntryKind::Directory,
+            None,
+            "id1".into(),
+        );
+        store.add(
+            remote("db", "/data"),
+            BookmarkEntryKind::Directory,
+            None,
+            "id2".into(),
+        );
         assert_eq!(store.len(), 2);
     }
 
     #[test]
     fn remove_reports_presence() {
         let mut store = BookmarkStore::new();
-        store.add(local("/a"), None, "id1".into());
+        store.add(
+            local("/a"),
+            BookmarkEntryKind::Directory,
+            None,
+            "id1".into(),
+        );
         assert!(store.remove("id1"));
         assert!(!store.remove("id1"));
         assert!(store.is_empty());
@@ -299,7 +375,12 @@ mod tests {
     #[test]
     fn get_returns_bookmark() {
         let mut store = BookmarkStore::new();
-        store.add(remote("web", "/srv"), Some("prod".into()), "id1".into());
+        store.add(
+            remote("web", "/srv"),
+            BookmarkEntryKind::Directory,
+            Some("prod".into()),
+            "id1".into(),
+        );
         let b = store.get("id1").unwrap();
         assert_eq!(b.name, "prod");
         assert!(b.target.is_remote());
@@ -310,9 +391,24 @@ mod tests {
     #[test]
     fn list_preserves_insertion_order() {
         let mut store = BookmarkStore::new();
-        store.add(local("/c"), None, "id1".into());
-        store.add(local("/a"), None, "id2".into());
-        store.add(local("/b"), None, "id3".into());
+        store.add(
+            local("/c"),
+            BookmarkEntryKind::Directory,
+            None,
+            "id1".into(),
+        );
+        store.add(
+            local("/a"),
+            BookmarkEntryKind::Directory,
+            None,
+            "id2".into(),
+        );
+        store.add(
+            local("/b"),
+            BookmarkEntryKind::Directory,
+            None,
+            "id3".into(),
+        );
         let names: Vec<&str> = store.list().iter().map(|b| b.target.path()).collect();
         assert_eq!(names, ["/c", "/a", "/b"]);
     }
@@ -328,8 +424,18 @@ mod tests {
     #[test]
     fn json_round_trip() {
         let mut store = BookmarkStore::new();
-        store.add(local("/home"), None, "id1".into());
-        store.add(remote("web", "/srv"), Some("prod".into()), "id2".into());
+        store.add(
+            local("/home"),
+            BookmarkEntryKind::Directory,
+            None,
+            "id1".into(),
+        );
+        store.add(
+            remote("web", "/srv"),
+            BookmarkEntryKind::Directory,
+            Some("prod".into()),
+            "id2".into(),
+        );
         let json = store.to_json().unwrap();
         let back = BookmarkStore::from_json(&json).unwrap();
         assert_eq!(store, back);
@@ -338,10 +444,42 @@ mod tests {
     #[test]
     fn json_uses_camel_and_tag() {
         let mut store = BookmarkStore::new();
-        store.add(remote("web", "/srv"), Some("prod".into()), "id1".into());
+        store.add(
+            remote("web", "/srv"),
+            BookmarkEntryKind::Directory,
+            Some("prod".into()),
+            "id1".into(),
+        );
         let json = store.to_json().unwrap();
         assert!(json.contains(r#""kind": "remote""#));
         assert!(json.contains(r#""alias": "web""#));
+        assert!(json.contains(r#""entryKind": "directory""#));
+    }
+
+    #[test]
+    fn old_json_without_entry_kind_is_directory() {
+        let json = r#"[
+            {
+                "id": "old",
+                "name": "home",
+                "kind": "local",
+                "path": "/home"
+            }
+        ]"#;
+        let store = BookmarkStore::from_json(json).unwrap();
+        assert_eq!(store.list()[0].entry_kind, BookmarkEntryKind::Directory);
+    }
+
+    #[test]
+    fn add_preserves_file_kind_for_hotlist() {
+        let mut store = BookmarkStore::new();
+        store.add(
+            local("/home/notes.txt"),
+            BookmarkEntryKind::File,
+            None,
+            "id1".into(),
+        );
+        assert_eq!(store.list()[0].entry_kind, BookmarkEntryKind::File);
     }
 
     #[test]
@@ -373,7 +511,12 @@ mod tests {
         ));
         let path = dir.join("bookmarks.json");
         let mut store = BookmarkStore::new();
-        store.add(local("/home"), None, "id1".into());
+        store.add(
+            local("/home"),
+            BookmarkEntryKind::Directory,
+            None,
+            "id1".into(),
+        );
         store.save(&path).unwrap();
         let loaded = BookmarkStore::load(&path).unwrap();
         assert_eq!(loaded, store);

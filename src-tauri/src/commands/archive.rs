@@ -88,7 +88,10 @@ async fn download_tree(
     local: &Path,
     cancel: &CancellationToken,
 ) -> Result<(), CommandError> {
-    let entries = sftp.list_dir(remote).await.map_err(CommandError::from_err)?;
+    let entries = sftp
+        .list_dir(remote)
+        .await
+        .map_err(CommandError::from_err)?;
     std::fs::create_dir_all(local).map_err(CommandError::from_err)?;
     for entry in entries {
         let remote_child = crate::core::local_fs::path::posix_join(remote, &entry.name);

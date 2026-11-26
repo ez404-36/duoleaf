@@ -22,7 +22,9 @@ pub struct LocalDirSizeLister;
 #[async_trait]
 impl DirSizeLister for LocalDirSizeLister {
     fn join(&self, base: &str, name: &str) -> String {
-        local_join(&PathBuf::from(base), name).to_string_lossy().into_owned()
+        local_join(&PathBuf::from(base), name)
+            .to_string_lossy()
+            .into_owned()
     }
 
     async fn list(&self, path: &str) -> Result<Vec<FileEntry>, String> {
@@ -117,7 +119,10 @@ mod tests {
     #[tokio::test]
     async fn local_list_missing_dir_errors() {
         let lister = LocalDirSizeLister;
-        let err = lister.list("/nonexistent/duoleaf/dirsize/xyz").await.unwrap_err();
+        let err = lister
+            .list("/nonexistent/duoleaf/dirsize/xyz")
+            .await
+            .unwrap_err();
         assert!(!err.is_empty());
     }
 }

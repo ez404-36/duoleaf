@@ -7,8 +7,10 @@ import { DEFAULT_FBAR_ACTIONS, MAX_FBAR_ACTIONS } from "@/lib/functionKeyBar";
 import { PANEL_ACTIONS } from "@/lib/panelShortcuts";
 import { resetUpdateStore } from "@/update/updateStore";
 import { check } from "@tauri-apps/plugin-updater";
+import { getVersion } from "@tauri-apps/api/app";
 
 const checkMock = vi.mocked(check);
+const getVersionMock = vi.mocked(getVersion);
 
 /** Диспатчит keydown на документе внутри act (захват идёт через глобальный keydown). */
 function pressKey(init: KeyboardEventInit): void {
@@ -423,11 +425,17 @@ describe("SettingsDialog update check", () => {
     resetUpdateStore();
     checkMock.mockReset();
     checkMock.mockResolvedValue(null);
+    getVersionMock.mockResolvedValueOnce("2.3.4");
   });
 
   it("выполняет ручную проверку и показывает актуальную версию", async () => {
     const user = userEvent.setup();
     renderWithProviders(<SettingsDialog onClose={vi.fn()} />, { locale: "ru" });
+    await waitFor(() =>
+      expect(screen.getByTestId("settings-current-version")).toHaveTextContent(
+        "Текущая версия: v2.3.4",
+      ),
+    );
     await user.click(screen.getByTestId("settings-check-updates"));
     expect(checkMock).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Установлена актуальная версия")).toBeInTheDocument();

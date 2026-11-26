@@ -149,7 +149,8 @@ pub fn edit_host(
     alias: &str,
     draft: &HostDraft,
 ) -> Result<(), HostEditError> {
-    let idx = find_block_index(doc, alias).ok_or_else(|| HostEditError::AliasNotFound(alias.to_string()))?;
+    let idx = find_block_index(doc, alias)
+        .ok_or_else(|| HostEditError::AliasNotFound(alias.to_string()))?;
     let Item::Host(block) = &mut doc.items[idx] else {
         unreachable!("find_block_index возвращает индекс только для Host-блоков");
     };
@@ -178,7 +179,8 @@ pub fn edit_host(
 /// # Errors
 /// [`HostEditError::AliasNotFound`] если хост не найден.
 pub fn delete_host(doc: &mut SshConfigDocument, alias: &str) -> Result<(), HostEditError> {
-    let idx = find_block_index(doc, alias).ok_or_else(|| HostEditError::AliasNotFound(alias.to_string()))?;
+    let idx = find_block_index(doc, alias)
+        .ok_or_else(|| HostEditError::AliasNotFound(alias.to_string()))?;
     let Item::Host(block) = &doc.items[idx] else {
         unreachable!("find_block_index возвращает индекс только для Host-блоков");
     };
@@ -385,7 +387,8 @@ mod tests {
 
     #[test]
     fn rename_changes_first_pattern_keeps_extra() {
-        let mut doc = SshConfigDocument::parse("Host web extra.example.com\n    HostName 10.0.0.1\n");
+        let mut doc =
+            SshConfigDocument::parse("Host web extra.example.com\n    HostName 10.0.0.1\n");
         rename_host(&mut doc, "web", "web2").unwrap();
         let block = doc.host_blocks().next().unwrap();
         assert_eq!(block.patterns, "web2 extra.example.com");

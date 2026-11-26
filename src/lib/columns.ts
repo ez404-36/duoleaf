@@ -8,17 +8,36 @@
 import type { SortKey } from "@/lib/fileSort";
 
 /** Ключ колонки. Совпадает с сортируемыми ключами, используемыми в панели. */
-export type ColumnKey = "name" | "size" | "perms" | "mtime";
+export type ColumnKey = "name" | "size" | "perms" | "mtime" | "favorites";
+
+/** Ключ колонки, которую пользователь может скрывать. */
+export type ToggleableColumnKey = Exclude<ColumnKey, "name" | "favorites">;
+
+/**
+ * Фиксированная ширина служебной колонки «Избранное». Она не входит в
+ * пользовательскую конфигурацию: трек всегда минимально достаточен для
+ * 24px hit-area кнопки-звезды и не имеет resize-ручки.
+ */
+export const FAVORITES_COLUMN_WIDTH = 24;
 
 /** Порядок колонок в панели (слева направо). `name` всегда первая. */
-export const COLUMN_ORDER: readonly ColumnKey[] = ["name", "size", "perms", "mtime"];
+export const COLUMN_ORDER: readonly ColumnKey[] = [
+  "name",
+  "size",
+  "perms",
+  "mtime",
+  "favorites",
+];
 
 /** Колонки, которые можно скрывать. `name` скрыть нельзя. */
-export const TOGGLEABLE_COLUMNS: readonly ColumnKey[] = ["size", "perms", "mtime"];
+export const TOGGLEABLE_COLUMNS: readonly ToggleableColumnKey[] = ["size", "perms", "mtime"];
 
-/** Ключ сортировки, соответствующий колонке. */
-export function sortKeyForColumn(col: ColumnKey): SortKey {
-  return col;
+/** Ключ сортировки, соответствующий сортируемой колонке. */
+export function sortKeyForColumn(col: Exclude<ColumnKey, "favorites">): SortKey;
+/** У служебной колонки «Избранное» нет ключа сортировки. */
+export function sortKeyForColumn(col: "favorites"): undefined;
+export function sortKeyForColumn(col: ColumnKey): SortKey | undefined {
+  return col === "favorites" ? undefined : col;
 }
 
 /** Ограничения ширины фиксированных колонок (px). */
@@ -35,11 +54,14 @@ export const MAX_COLUMN_WIDTH = 600;
  */
 export const MIN_NAME_WIDTH = 40;
 
-/** Ширины фиксированных колонок (px). `name` — гибкая, своей ширины не имеет. */
-export type ColumnWidths = Readonly<Record<Exclude<ColumnKey, "name">, number>>;
+/**
+ * Ширины настраиваемых фиксированных колонок (px). `name` — гибкая, а
+ * `favorites` имеет константную ширину и в конфигурацию не входит.
+ */
+export type ColumnWidths = Readonly<Record<ToggleableColumnKey, number>>;
 
 /** Видимость переключаемых колонок. */
-export type ColumnVisibility = Readonly<Record<Exclude<ColumnKey, "name">, boolean>>;
+export type ColumnVisibility = Readonly<Record<ToggleableColumnKey, boolean>>;
 
 /** Полная конфигурация колонок панели. */
 export interface ColumnConfig {
@@ -47,16 +69,25 @@ export interface ColumnConfig {
   readonly visibility: ColumnVisibility;
 }
 
-export const DEFAULT_WIDTHS: ColumnWidths = { size: 100, perms: 110, mtime: 170 };
-export const DEFAULT_VISIBILITY: ColumnVisibility = { size: true, perms: true, mtime: true };
+export const DEFAULT_WIDTHS: ColumnWidths = {
+  size: 100,
+  perms: 110,
+  mtime: 170,
+};
+export const DEFAULT_VISIBILITY: ColumnVisibility = {
+  size: true,
+  perms: true,
+  mtime: true,
+};
 export const DEFAULT_COLUMN_CONFIG: ColumnConfig = {
   widths: DEFAULT_WIDTHS,
   visibility: DEFAULT_VISIBILITY,
 };
 
 /** Является ли колонка переключаемой (не `name`). */
-export function isToggleable(col: ColumnKey): col is Exclude<ColumnKey, "name"> {
-  return col !== "name";
+export function isToggleable(col: ColumnKey): col is ToggleableColumnKey {
+  // Колонка «Избранное» — обязательная служебная: её нельзя скрыть.
+  return col !== "name" && col !== "favorites";
 }
 
 /** Ограничивает ширину фиксированной колонки допустимым диапазоном. */
@@ -66,7 +97,9 @@ export function clampWidth(px: number): number {
 
 /** Видимые колонки в порядке отображения (всегда включает `name`). */
 export function visibleColumns(config: ColumnConfig): ColumnKey[] {
-  return COLUMN_ORDER.filter((col) => col === "name" || config.visibility[col]);
+  return COLUMN_ORDER.filter(
+    (col) => col === "name" || col === "favorites" || config.visibility[col],
+  );
 }
 
 /**
@@ -76,7 +109,11 @@ export function visibleColumns(config: ColumnConfig): ColumnKey[] {
 export function gridTemplate(config: ColumnConfig): string {
   return visibleColumns(config)
     .map((col) =>
-      col === "name" ? `minmax(${MIN_NAME_WIDTH}px, 1fr)` : `${config.widths[col]}px`,
+      col === "name"
+        ? `minmax(${MIN_NAME_WIDTH}px, 1fr)`
+        : col === "favorites"
+          ? `${FAVORITES_COLUMN_WIDTH}px`
+          : `${config.widths[col]}px`,
     )
     .join(" ");
 }
@@ -84,7 +121,7 @@ export function gridTemplate(config: ColumnConfig): string {
 /** Возвращает новую конфигурацию с переключённой видимостью колонки. */
 export function toggleColumn(
   config: ColumnConfig,
-  col: Exclude<ColumnKey, "name">,
+  col: ToggleableColumnKey,
 ): ColumnConfig {
   return {
     ...config,
@@ -95,7 +132,7 @@ export function toggleColumn(
 /** Возвращает новую конфигурацию с изменённой (и ограниченной) шириной колонки. */
 export function setColumnWidth(
   config: ColumnConfig,
-  col: Exclude<ColumnKey, "name">,
+  col: ToggleableColumnKey,
   px: number,
 ): ColumnConfig {
   return {
@@ -114,13 +151,15 @@ export function setColumnWidth(
  */
 export function maxWidthForColumn(
   config: ColumnConfig,
-  col: Exclude<ColumnKey, "name">,
+  col: ToggleableColumnKey,
   availableWidth: number,
 ): number {
   const otherFixedSum = visibleColumns(config)
-    .filter((c): c is Exclude<ColumnKey, "name"> => c !== "name" && c !== col)
+    .filter(
+      (c): c is ToggleableColumnKey => c !== "name" && c !== "favorites" && c !== col,
+    )
     .reduce((sum, c) => sum + config.widths[c], 0);
-  const reserved = otherFixedSum + MIN_NAME_WIDTH;
+  const reserved = otherFixedSum + FAVORITES_COLUMN_WIDTH + MIN_NAME_WIDTH;
   return Math.max(MIN_COLUMN_WIDTH, availableWidth - reserved);
 }
 
@@ -147,7 +186,7 @@ export function maxWidthForColumn(
 export function resizeHandleTarget(
   cols: readonly ColumnKey[],
   index: number,
-): Exclude<ColumnKey, "name"> | undefined {
+): ToggleableColumnKey | undefined {
   const next = cols[index + 1];
-  return next !== undefined && isToggleable(next) ? next : undefined;
+  return next !== undefined && next !== "name" && next !== "favorites" ? next : undefined;
 }

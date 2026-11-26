@@ -8,6 +8,7 @@ import type { MountPoint } from "@/services/fs";
 import type { HotlistDialogDeps } from "./HotlistDialog";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { HotlistDialog } from "./HotlistDialog";
+import styles from "./HotlistDialog.module.css";
 
 function bookmark(overrides: Partial<Bookmark> = {}): Bookmark {
   return { id: "1", name: "home", kind: "local", path: "/home", ...overrides };
@@ -41,7 +42,7 @@ function makeDeps(overrides?: Partial<HotlistDialogDeps>): HotlistDialogDeps {
 }
 
 describe("HotlistDialog", () => {
-  it("по умолчанию открыта вкладка «Закладки»", async () => {
+  it("по умолчанию открыта вкладка «Папки»", async () => {
     const deps = makeDeps({
       listBookmarks: vi.fn(() => Promise.resolve([bookmark({ id: "1", name: "Домашняя" })])),
       listHistory: vi.fn(() =>
@@ -49,40 +50,45 @@ describe("HotlistDialog", () => {
       ),
     });
     renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />);
-    expect(await screen.findByTestId("hotlist-bookmark-1")).toHaveTextContent("Домашняя");
+    expect(await screen.findByTestId("hotlist-bookmark-1")).toHaveTextContent("/home");
     expect(screen.queryByTestId("hotlist-history-0")).not.toBeInTheDocument();
-    expect(screen.getByTestId("hotlist-tab-bookmarks")).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("hotlist-tab-history")).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByTestId("hotlist-tab-folders")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("hotlist-tab-files")).toHaveAttribute("aria-selected", "false");
   });
 
-  it("клик по вкладке «История» переключает содержимое (закладки скрываются)", async () => {
+  it("в режиме истории клик по вкладке «Файлы» переключает содержимое", async () => {
     const user = userEvent.setup();
     const deps = makeDeps({
       listBookmarks: vi.fn(() => Promise.resolve([bookmark({ id: "1", name: "Домашняя" })])),
       listHistory: vi.fn(() =>
         Promise.resolve([historyEntry({ path: "/var/log", visitedAt: 1 })]),
       ),
+      listRecentFiles: vi.fn(() =>
+        Promise.resolve([
+          recentFile({ path: "/var/log/app.log", action: "opened", accessedAt: 2 }),
+        ]),
+      ),
     });
-    renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />);
-    await screen.findByTestId("hotlist-bookmark-1");
-    await user.click(screen.getByTestId("hotlist-tab-history"));
+    renderWithProviders(
+      <HotlistDialog kind="history" onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />,
+    );
+    await user.click(screen.getByTestId("hotlist-tab-files"));
     expect(screen.queryByTestId("hotlist-bookmark-1")).not.toBeInTheDocument();
-    expect(screen.getByTestId("hotlist-history-0")).toHaveTextContent("log");
-    expect(screen.getByTestId("hotlist-tab-history")).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("hotlist-tab-bookmarks")).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByTestId("hotlist-recent-0")).toHaveTextContent("app.log");
+    expect(screen.getByTestId("hotlist-tab-files")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("hotlist-tab-folders")).toHaveAttribute("aria-selected", "false");
   });
 
-  it("показывает пустое состояние закладок на вкладке «Закладки»", async () => {
+  it("показывает пустое состояние избранных папок", async () => {
     renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={vi.fn()} deps={makeDeps()} />);
-    expect(await screen.findByText("Закладок нет")).toBeInTheDocument();
+    expect(await screen.findByText("Избранных папок нет")).toBeInTheDocument();
   });
 
-  it("показывает пустое состояние истории на вкладке «История»", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={vi.fn()} deps={makeDeps()} />);
-    await screen.findByTestId("hotlist-tab-bookmarks");
-    await user.click(screen.getByTestId("hotlist-tab-history"));
-    expect(await screen.findByText("История пуста")).toBeInTheDocument();
+  it("показывает пустое состояние папок в режиме истории", async () => {
+    renderWithProviders(
+      <HotlistDialog kind="history" onOpen={vi.fn()} onClose={vi.fn()} deps={makeDeps()} />,
+    );
+    expect(await screen.findByText("История папок пуста")).toBeInTheDocument();
   });
 
   it("remote-закладка помечена alias-префиксом", async () => {
@@ -94,7 +100,7 @@ describe("HotlistDialog", () => {
     renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />);
     const item = await screen.findByTestId("hotlist-bookmark-2");
     expect(item).toHaveTextContent("web:");
-    expect(item).toHaveTextContent("prod");
+    expect(item).toHaveTextContent("/srv");
   });
 
   it("клик по закладке вызывает onOpen с её целью и закрывает диалог", async () => {
@@ -126,6 +132,24 @@ describe("HotlistDialog", () => {
     expect(onOpen).toHaveBeenCalledWith({ kind: "remote", alias: "web", path: "/srv" });
   });
 
+  it("файловое избранное открывается просмотрщиком, а не навигацией", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    const onOpenFile = vi.fn();
+    const deps = makeDeps({
+      listBookmarks: vi.fn(() =>
+        Promise.resolve([bookmark({ id: "1", path: "/home/notes.txt", entryKind: "file" })]),
+      ),
+    });
+    renderWithProviders(
+      <HotlistDialog onOpen={onOpen} onOpenFile={onOpenFile} onClose={vi.fn()} deps={deps} />,
+    );
+    await user.click(screen.getByTestId("hotlist-tab-files"));
+    await user.click(await screen.findByTestId("hotlist-bookmark-1"));
+    expect(onOpenFile).toHaveBeenCalledWith({ kind: "local", path: "/home/notes.txt" });
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
   it("клик по записи истории вызывает onOpen с её целью и закрывает диалог", async () => {
     const user = userEvent.setup();
     const onOpen = vi.fn();
@@ -135,9 +159,10 @@ describe("HotlistDialog", () => {
         Promise.resolve([historyEntry({ kind: "remote", alias: "web", path: "/srv/app" })]),
       ),
     });
-    renderWithProviders(<HotlistDialog onOpen={onOpen} onClose={onClose} deps={deps} />);
-    await screen.findByTestId("hotlist-tab-bookmarks");
-    await user.click(screen.getByTestId("hotlist-tab-history"));
+    renderWithProviders(
+      <HotlistDialog kind="history" onOpen={onOpen} onClose={onClose} deps={deps} />,
+    );
+    expect(await screen.findByTestId("hotlist-history-0")).toBeInTheDocument();
     await user.click(await screen.findByTestId("hotlist-history-0"));
     expect(onOpen).toHaveBeenCalledWith({ kind: "remote", alias: "web", path: "/srv/app" });
     expect(onClose).toHaveBeenCalled();
@@ -160,7 +185,7 @@ describe("HotlistDialog", () => {
     expect(screen.queryByTestId("hotlist-bookmark-2")).not.toBeInTheDocument();
   });
 
-  it("фильтр сужает список активной вкладки (история)", async () => {
+  it("фильтр сужает историю папок по имени или пути", async () => {
     const user = userEvent.setup();
     const deps = makeDeps({
       listHistory: vi.fn(() =>
@@ -170,9 +195,9 @@ describe("HotlistDialog", () => {
         ]),
       ),
     });
-    renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />);
-    await screen.findByTestId("hotlist-tab-bookmarks");
-    await user.click(screen.getByTestId("hotlist-tab-history"));
+    renderWithProviders(
+      <HotlistDialog kind="history" onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />,
+    );
     await screen.findByTestId("hotlist-history-0");
     await user.type(screen.getByTestId("hotlist-filter"), "proj");
     expect(screen.getByTestId("hotlist-history-0")).toBeInTheDocument();
@@ -183,24 +208,24 @@ describe("HotlistDialog", () => {
     const user = userEvent.setup();
     const deps = makeDeps({
       listBookmarks: vi.fn(() =>
-        Promise.resolve([bookmark({ id: "1", name: "proj", path: "/home/proj" })]),
-      ),
-      listHistory: vi.fn(() =>
-        Promise.resolve([historyEntry({ path: "/home/proj/sub", visitedAt: 1 })]),
+        Promise.resolve([
+          bookmark({ id: "1", name: "proj", path: "/home/proj" }),
+          bookmark({ id: "2", name: "proj.txt", path: "/home/other/proj.txt", entryKind: "file" }),
+        ]),
       ),
     });
     renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />);
     await screen.findByTestId("hotlist-bookmark-1");
     await user.type(screen.getByTestId("hotlist-filter"), "proj");
-    await user.click(screen.getByTestId("hotlist-tab-history"));
+    await user.click(screen.getByTestId("hotlist-tab-files"));
     expect(screen.getByTestId<HTMLInputElement>("hotlist-filter")).toHaveValue("proj");
-    expect(screen.getByTestId("hotlist-history-0")).toBeInTheDocument();
+    expect(screen.getByTestId("hotlist-bookmark-2")).toBeInTheDocument();
   });
 
   it("Escape закрывает диалог", async () => {
     const onClose = vi.fn();
     renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={onClose} deps={makeDeps()} />);
-    await screen.findByTestId("hotlist-dialog");
+    await screen.findByTestId("favorites-dialog");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalled();
   });
@@ -209,10 +234,10 @@ describe("HotlistDialog", () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={onClose} deps={makeDeps()} />);
-    await user.click(await screen.findByTestId("hotlist-dialog"));
+    await user.click(await screen.findByTestId("favorites-dialog"));
     expect(onClose).not.toHaveBeenCalled();
     // Клик по внешнему overlay-контейнеру (родитель диалога).
-    const overlay = screen.getByTestId("hotlist-dialog").parentElement;
+    const overlay = screen.getByTestId("favorites-dialog").parentElement;
     if (overlay !== null) {
       await user.click(overlay);
     }
@@ -242,7 +267,7 @@ describe("HotlistDialog", () => {
   it("не-Error сбой загрузки приводится к строке", async () => {
     const deps = makeDeps({
       // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
-      listHistory: vi.fn(() => Promise.reject("строковый сбой")),
+      listBookmarks: vi.fn(() => Promise.reject("строковый сбой")),
     });
     renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("строковый сбой");
@@ -263,18 +288,21 @@ describe("HotlistDialog — фильтр хост/диск", () => {
     expect(screen.queryByTestId("hotlist-filter-disk-trigger")).not.toBeInTheDocument();
   });
 
-  it("список опций хоста строится из закладок/истории (local + уникальные remote-алиасы)", async () => {
+  it("список опций хоста строится из истории (local + уникальные remote-алиасы)", async () => {
     const user = userEvent.setup();
     const deps = makeDeps({
-      listBookmarks: vi.fn(() =>
-        Promise.resolve([bookmark({ id: "1", kind: "local", path: "/home" })]),
-      ),
       listHistory: vi.fn(() =>
-        Promise.resolve([historyEntry({ kind: "remote", alias: "web", path: "/srv" })]),
+        Promise.resolve([
+          historyEntry({ kind: "local", path: "/home", visitedAt: 2 }),
+          historyEntry({ kind: "remote", alias: "web", path: "/srv", visitedAt: 1 }),
+        ]),
       ),
     });
-    renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />);
-    await user.click(await screen.findByTestId("hotlist-filter-host-trigger"));
+    renderWithProviders(
+      <HotlistDialog kind="history" onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />,
+    );
+    await screen.findByTestId("hotlist-history-0");
+    await user.click(screen.getByTestId("hotlist-filter-host-trigger"));
     expect(screen.getByTestId("hotlist-filter-host-option-all")).toBeInTheDocument();
     expect(screen.getByTestId("hotlist-filter-host-option-local")).toBeInTheDocument();
     expect(screen.getByTestId("hotlist-filter-host-option-remote:web")).toBeInTheDocument();
@@ -428,7 +456,7 @@ describe("HotlistDialog — фильтр хост/диск", () => {
     expect(screen.getByTestId("hotlist-bookmark-2")).toBeInTheDocument();
   });
 
-  it("хост/диск фильтр общий для обеих вкладок (сохраняется при переключении)", async () => {
+  it("история папок использует общий каскадный фильтр", async () => {
     const user = userEvent.setup();
     const deps = makeDeps({
       listBookmarks: vi.fn(() =>
@@ -441,19 +469,53 @@ describe("HotlistDialog — фильтр хост/диск", () => {
         ]),
       ),
     });
-    renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />);
-    await screen.findByTestId("hotlist-bookmark-1");
+    renderWithProviders(
+      <HotlistDialog kind="history" onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />,
+    );
+    await screen.findByTestId("hotlist-history-0");
     await user.click(screen.getByTestId("hotlist-filter-host-trigger"));
     await user.click(screen.getByTestId("hotlist-filter-host-option-remote:web"));
 
-    await user.click(screen.getByTestId("hotlist-tab-history"));
     expect(screen.getByTestId("hotlist-history-0")).toBeInTheDocument();
     expect(screen.queryByTestId("hotlist-history-1")).not.toBeInTheDocument();
   });
 });
 
 describe("HotlistDialog — вкладка «Недавние файлы»", () => {
-  it("клик по вкладке «Недавние файлы» показывает записи", async () => {
+  it("помечает действия цветными icon-only чипами", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      listRecentFiles: vi.fn(() =>
+        Promise.resolve([
+          recentFile({ path: "/a.txt", action: "opened", accessedAt: 4 }),
+          recentFile({ path: "/b.txt", action: "edited", accessedAt: 3 }),
+          recentFile({ path: "/c.txt", action: "deleted", accessedAt: 2 }),
+          recentFile({ path: "/d.txt", action: "moved", accessedAt: 1 }),
+        ]),
+      ),
+    });
+    renderWithProviders(
+      <HotlistDialog kind="history" onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />,
+    );
+    await user.click(screen.getByTestId("hotlist-tab-files"));
+
+    const cases: readonly [string, string, keyof typeof styles][] = [
+      ["opened", "открыт", "actionOpened"],
+      ["edited", "изменён", "actionEdited"],
+      ["deleted", "удалён", "actionDeleted"],
+      ["moved", "перемещён", "actionMoved"],
+    ];
+    for (const [action, label, actionClass] of cases) {
+      const icon = screen.getByTestId(`recent-action-${action}`);
+      const badge = icon.closest("span");
+      expect(badge).not.toBeNull();
+      expect(badge).toHaveClass(styles[actionClass]!);
+      expect(badge).toHaveAccessibleName(label);
+      expect(badge).not.toHaveTextContent(label);
+    }
+  });
+
+  it("клик по вкладке «Файлы» показывает недавние файлы", async () => {
     const user = userEvent.setup();
     const deps = makeDeps({
       listRecentFiles: vi.fn(() =>
@@ -462,21 +524,25 @@ describe("HotlistDialog — вкладка «Недавние файлы»", () 
         ]),
       ),
     });
-    renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />);
-    await screen.findByTestId("hotlist-tab-bookmarks");
-    await user.click(screen.getByTestId("hotlist-tab-recentFiles"));
+    renderWithProviders(
+      <HotlistDialog kind="history" onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />,
+    );
+    await user.click(screen.getByTestId("hotlist-tab-files"));
     const item = await screen.findByTestId("hotlist-recent-0");
     expect(item).toHaveTextContent("notes.txt");
-    expect(item).toHaveTextContent("изменён");
-    expect(screen.getByTestId("hotlist-tab-recentFiles")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("recent-action-edited").closest("[aria-label]")).toHaveAccessibleName(
+      "изменён",
+    );
+    expect(screen.getByTestId("hotlist-tab-files")).toHaveAttribute("aria-selected", "true");
   });
 
   it("показывает пустое состояние недавних файлов", async () => {
     const user = userEvent.setup();
-    renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={vi.fn()} deps={makeDeps()} />);
-    await screen.findByTestId("hotlist-tab-bookmarks");
-    await user.click(screen.getByTestId("hotlist-tab-recentFiles"));
-    expect(await screen.findByText("Недавних файлов нет")).toBeInTheDocument();
+    renderWithProviders(
+      <HotlistDialog kind="history" onOpen={vi.fn()} onClose={vi.fn()} deps={makeDeps()} />,
+    );
+    await user.click(screen.getByTestId("hotlist-tab-files"));
+    expect(await screen.findByText("История файлов пуста")).toBeInTheDocument();
   });
 
   it("remote-запись помечена alias-префиксом и бейджем действия", async () => {
@@ -488,16 +554,19 @@ describe("HotlistDialog — вкладка «Недавние файлы»", () 
         ]),
       ),
     });
-    renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />);
-    await screen.findByTestId("hotlist-tab-bookmarks");
-    await user.click(screen.getByTestId("hotlist-tab-recentFiles"));
+    renderWithProviders(
+      <HotlistDialog kind="history" onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />,
+    );
+    await user.click(screen.getByTestId("hotlist-tab-files"));
     const item = await screen.findByTestId("hotlist-recent-0");
     expect(item).toHaveTextContent("web:");
     expect(item).toHaveTextContent("cfg.conf");
-    expect(item).toHaveTextContent("открыт");
+    expect(screen.getByTestId("recent-action-opened").closest("[aria-label]")).toHaveAccessibleName(
+      "открыт",
+    );
   });
 
-  it("клик по недавнему файлу вызывает onOpenFile и закрывает диалог", async () => {
+  it("клик по недавнему файлу вызывает onOpenFile и сохраняет историю открытой", async () => {
     const user = userEvent.setup();
     const onOpenFile = vi.fn();
     const onClose = vi.fn();
@@ -509,18 +578,18 @@ describe("HotlistDialog — вкладка «Недавние файлы»", () 
       ),
     });
     renderWithProviders(
-      <HotlistDialog onOpen={vi.fn()} onOpenFile={onOpenFile} onClose={onClose} deps={deps} />,
+      <HotlistDialog kind="history" onOpen={vi.fn()} onOpenFile={onOpenFile} onClose={onClose} deps={deps} />,
     );
-    await screen.findByTestId("hotlist-tab-bookmarks");
-    await user.click(screen.getByTestId("hotlist-tab-recentFiles"));
+    await user.click(screen.getByTestId("hotlist-tab-files"));
     await user.click(await screen.findByTestId("hotlist-recent-0"));
     expect(onOpenFile).toHaveBeenCalledWith({ kind: "local", path: "/home/notes.txt" });
-    expect(onClose).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("без onOpenFile клик по файлу деградирует к навигации в родительский каталог", async () => {
     const user = userEvent.setup();
     const onOpen = vi.fn();
+    const onClose = vi.fn();
     const deps = makeDeps({
       listRecentFiles: vi.fn(() =>
         Promise.resolve([
@@ -528,11 +597,13 @@ describe("HotlistDialog — вкладка «Недавние файлы»", () 
         ]),
       ),
     });
-    renderWithProviders(<HotlistDialog onOpen={onOpen} onClose={vi.fn()} deps={deps} />);
-    await screen.findByTestId("hotlist-tab-bookmarks");
-    await user.click(screen.getByTestId("hotlist-tab-recentFiles"));
+    renderWithProviders(
+      <HotlistDialog kind="history" onOpen={onOpen} onClose={onClose} deps={deps} />,
+    );
+    await user.click(screen.getByTestId("hotlist-tab-files"));
     await user.click(await screen.findByTestId("hotlist-recent-0"));
     expect(onOpen).toHaveBeenCalledWith({ kind: "local", path: "/home" });
+    expect(onClose).toHaveBeenCalled();
   });
 
   it("фильтр сужает список недавних файлов по имени", async () => {
@@ -545,9 +616,10 @@ describe("HotlistDialog — вкладка «Недавние файлы»", () 
         ]),
       ),
     });
-    renderWithProviders(<HotlistDialog onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />);
-    await screen.findByTestId("hotlist-tab-bookmarks");
-    await user.click(screen.getByTestId("hotlist-tab-recentFiles"));
+    renderWithProviders(
+      <HotlistDialog kind="history" onOpen={vi.fn()} onClose={vi.fn()} deps={deps} />,
+    );
+    await user.click(screen.getByTestId("hotlist-tab-files"));
     await user.type(screen.getByTestId("hotlist-filter"), "alpha");
     expect(screen.getByTestId("hotlist-recent-0")).toHaveTextContent("alpha.txt");
     expect(screen.queryByTestId("hotlist-recent-1")).not.toBeInTheDocument();
@@ -561,10 +633,10 @@ describe("HotlistDialog — запоминание вкладки", () => {
         onOpen={vi.fn()}
         onClose={vi.fn()}
         deps={makeDeps()}
-        initialTab="history"
+        initialTab="files"
       />,
     );
-    expect(await screen.findByTestId("hotlist-tab-history")).toHaveAttribute(
+    expect(await screen.findByTestId("hotlist-tab-files")).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -581,8 +653,8 @@ describe("HotlistDialog — запоминание вкладки", () => {
         onTabChange={onTabChange}
       />,
     );
-    await screen.findByTestId("hotlist-tab-bookmarks");
-    await user.click(screen.getByTestId("hotlist-tab-recentFiles"));
-    expect(onTabChange).toHaveBeenCalledWith("recentFiles");
+    expect(await screen.findByTestId("hotlist-tab-folders")).toBeInTheDocument();
+    await user.click(screen.getByTestId("hotlist-tab-files"));
+    expect(onTabChange).toHaveBeenCalledWith("files");
   });
 });

@@ -1,4 +1,8 @@
-import type { DragEvent as ReactDragEvent, JSX } from "react";
+import type {
+  DragEvent as ReactDragEvent,
+  JSX,
+  MouseEvent as ReactMouseEvent,
+} from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { RowHandlers } from "@/lib/panelRowHandlers";
 import type { SortState } from "@/lib/fileSort";
@@ -77,6 +81,8 @@ export interface FileTreeProps {
    * узла-директории дерева независимо от глубины/расположения.
    */
   readonly onDropAt: (path: string, e: ReactDragEvent) => void;
+  /** ПКМ по пустому фону дерева (не по узлу): меню директории панели. */
+  readonly onBackgroundContextMenu?: ((event: ReactMouseEvent) => void) | undefined;
   /** Суффикс для `data-testid` контейнера (сторона панели). */
   readonly idSuffix: string;
 }
@@ -159,6 +165,7 @@ export function FileTree({
   onNavigate,
   onSelectOutside,
   onDropAt,
+  onBackgroundContextMenu,
   idSuffix,
 }: FileTreeProps): JSX.Element {
   const { t, showHidden, foldersFirst } = useSettings();
@@ -191,7 +198,12 @@ export function FileTree({
   }
 
   return (
-    <ul className={styles.tree} data-testid={`panel-tree-${idSuffix}`} onClick={onEmptyClick}>
+    <ul
+      className={styles.tree}
+      data-testid={`panel-tree-${idSuffix}`}
+      onClick={onEmptyClick}
+      onContextMenu={onBackgroundContextMenu}
+    >
       {nodes.map(({ entry, path, depth }) => {
         const isDir = entry.kind === "directory";
         const inCwd = parentPath(path) === currentPath;

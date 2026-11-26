@@ -50,6 +50,11 @@
   border-color: var(--color-border);
 }
 
+/* Внешняя блокировка (handshake) — как явная недоступность local-триггера. */
+.trigger:disabled {
+  cursor: not-allowed;
+}
+
 .menu {
   position: absolute;
   top: 100%;

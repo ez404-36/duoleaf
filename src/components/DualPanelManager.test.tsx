@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode } from "react";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders as render } from "@/test/renderWithProviders";
 import { invoke } from "@tauri-apps/api/core";
@@ -11,6 +11,7 @@ import type { ViewContent } from "@/types/fsView";
 import type { PanelSource } from "@/types/panel";
 import type { DuoleafLinkEvent } from "@/types/duoleafLink";
 import { FsError } from "@/types/fsError";
+import type { ConnectResult } from "@/services/sshInventory";
 import type { DualPanelDeps } from "./DualPanelManager";
 import { DualPanelManager } from "./DualPanelManager";
 
@@ -1226,6 +1227,10 @@ describe("DualPanelManager — drag-and-drop между панелями", () =>
 });
 
 describe("DualPanelManager — контекстное меню (ПКМ)", () => {
+  function menuEntryKeys(menu: HTMLElement): string[] {
+    return Array.from(menu.children).map((child) => child.getAttribute("data-testid") ?? "");
+  }
+
   it("ПКМ по записи открывает меню с 5 пунктами", async () => {
     const deps = makeDeps();
     await renderReady(deps);
@@ -1239,6 +1244,75 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     expect(screen.getByTestId("context-menu-multiRename")).toHaveTextContent(
       "Групповое переименование",
     );
+  });
+
+  it("ПКМ по записи показывает иконки доступных действий", async () => {
+    const deps = makeDeps({
+      openFileWithDefault: vi.fn(() => Promise.resolve()),
+      copyToClipboard: vi.fn(() => Promise.resolve()),
+      openTerminal: vi.fn(() => Promise.resolve()),
+    });
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-dir")[0]!);
+    await screen.findByTestId("context-menu");
+
+    for (const key of [
+      "clipCopy",
+      "clipCut",
+      "rename",
+      "trash",
+      "delete",
+      "properties",
+      "openInTerminal",
+      "copyPath",
+      "multiRename",
+      "bookmarkAdd",
+    ]) {
+      expect(screen.getByTestId(`context-menu-icon-${key}`)).toBeInTheDocument();
+    }
+  });
+
+  it("ПКМ по файлу делит меню на смысловые группы", async () => {
+    const deps = makeDeps({
+      openFileWithDefault: vi.fn(() => Promise.resolve()),
+      copyToClipboard: vi.fn(() => Promise.resolve()),
+      openTerminal: vi.fn(() => Promise.resolve()),
+    });
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    const menu = await screen.findByTestId("context-menu");
+
+    expect(menuEntryKeys(menu)).toEqual([
+      "context-menu-openWithDefault",
+      "context-menu-separator-beforeClipboard",
+      "context-menu-clipCopy",
+      "context-menu-clipCut",
+      "context-menu-separator-beforeModify",
+      "context-menu-rename",
+      "context-menu-trash",
+      "context-menu-delete",
+      "context-menu-separator-beforeInfo",
+      "context-menu-properties",
+      "context-menu-copyPath",
+      "context-menu-separator-beforeTools",
+      "context-menu-multiRename",
+      "context-menu-bookmarkAdd",
+    ]);
+  });
+
+  it("ПКМ по директории делит меню на те же смысловые группы", async () => {
+    const deps = makeDeps({
+      copyToClipboard: vi.fn(() => Promise.resolve()),
+      openTerminal: vi.fn(() => Promise.resolve()),
+    });
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-dir")[0]!);
+    const menu = await screen.findByTestId("context-menu");
+
+    expect(menu.querySelectorAll("[role='separator']")).toHaveLength(3);
+    expect(screen.getByTestId("context-menu-separator-beforeModify")).toBeInTheDocument();
+    expect(screen.getByTestId("context-menu-separator-beforeInfo")).toBeInTheDocument();
+    expect(screen.getByTestId("context-menu-separator-beforeTools")).toBeInTheDocument();
   });
 
   it("ПКМ по записи remote-панели не показывает пункт «В корзину» (SFTP не поддерживает trash)", async () => {
@@ -1255,6 +1329,26 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     await screen.findByTestId("context-menu");
     expect(screen.queryByTestId("context-menu-trash")).not.toBeInTheDocument();
     expect(screen.getByTestId("context-menu-delete")).toBeInTheDocument();
+  });
+
+  it("ПКМ по директории открывает терминал по пути этой директории", async () => {
+    const user = userEvent.setup();
+    const openTerminal = vi.fn(() => Promise.resolve());
+    const deps = makeDeps({ openTerminal });
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-dir")[0]!);
+    await user.click(await screen.findByTestId("context-menu-openInTerminal"));
+
+    await waitFor(() => expect(openTerminal).toHaveBeenCalledWith("/home/dir"));
+  });
+
+  it("ПКМ по файлу не показывает «Открыть в терминале»", async () => {
+    const deps = makeDeps({ openTerminal: vi.fn(() => Promise.resolve()) });
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await screen.findByTestId("context-menu");
+
+    expect(screen.queryByTestId("context-menu-openInTerminal")).not.toBeInTheDocument();
   });
 
   it("ПКМ по невыделенной записи заменяет выделение ею", async () => {
@@ -1392,12 +1486,12 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     expect(copyToClipboard).toHaveBeenCalledWith("/home/a.txt");
   });
 
-  it("ПКМ по файлу НЕ показывает пункт закладок (только для директорий)", async () => {
+  it("ПКМ по файлу показывает пункт добавления в закладки", async () => {
     const deps = makeDeps();
     await renderReady(deps);
     fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
     await screen.findByTestId("context-menu");
-    expect(screen.queryByTestId("context-menu-bookmarkAdd")).not.toBeInTheDocument();
+    expect(screen.getByTestId("context-menu-bookmarkAdd")).toBeInTheDocument();
     expect(screen.queryByTestId("context-menu-bookmarkRemove")).not.toBeInTheDocument();
   });
 
@@ -1430,6 +1524,7 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
       expect(invoke).toHaveBeenCalledWith("bookmarks_add", {
         target: { kind: "local", path: "/home/dir" },
         name: null,
+        entryKind: "directory",
       }),
     );
   });
@@ -1538,8 +1633,250 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
       expect(invoke).toHaveBeenCalledWith("bookmarks_add", {
         target: { kind: "remote", alias: "web", path: "/home/dir" },
         name: null,
+        entryKind: "directory",
       }),
     );
+  });
+});
+
+describe("DualPanelManager — контекстное меню фона панели", () => {
+  const backgroundMenu = async (): Promise<HTMLElement> => {
+    fireEvent.contextMenu(screen.getAllByTestId("panel-list-left")[0]!);
+    return screen.findByTestId("context-menu");
+  };
+
+  function menuEntryKeys(menu: HTMLElement): string[] {
+    return Array.from(menu.children).map((child) => child.getAttribute("data-testid") ?? "");
+  }
+
+  it("содержит выбор, свойства, создание папки и терминал в заданном порядке", async () => {
+    const deps = makeDeps({
+      copyToClipboard: vi.fn(() => Promise.resolve()),
+      openTerminal: vi.fn(() => Promise.resolve()),
+    });
+    await renderReady(deps);
+    const menu = await backgroundMenu();
+
+    const labels = within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent);
+    expect(labels).toEqual([
+      "Выделить всё",
+      "Свойства",
+      "Копировать полный путь",
+      "Создать папку",
+      "Открыть в терминале",
+    ]);
+  });
+
+  it("пункты фона получают иконки там, где символ однозначен", async () => {
+    const deps = makeDeps({
+      copyToClipboard: vi.fn(() => Promise.resolve()),
+      openTerminal: vi.fn(() => Promise.resolve()),
+    });
+    await renderReady(deps);
+    await backgroundMenu();
+
+    for (const key of [
+      "selectAll",
+      "directoryProperties",
+      "copyPath",
+      "mkdir",
+      "openInTerminal",
+    ]) {
+      expect(screen.getByTestId(`context-menu-icon-${key}`)).toBeInTheDocument();
+    }
+  });
+
+  it("делит меню фона на смысловые группы", async () => {
+    const deps = makeDeps({
+      copyToClipboard: vi.fn(() => Promise.resolve()),
+      openTerminal: vi.fn(() => Promise.resolve()),
+    });
+    await renderReady(deps);
+    const menu = await backgroundMenu();
+
+    expect(menuEntryKeys(menu)).toEqual([
+      "context-menu-selectAll",
+      "context-menu-separator-beforeInfo",
+      "context-menu-directoryProperties",
+      "context-menu-copyPath",
+      "context-menu-separator-beforeModify",
+      "context-menu-mkdir",
+      "context-menu-separator-beforeOpenExternal",
+      "context-menu-openInTerminal",
+    ]);
+  });
+
+  it("выделяет буфер обмена в отдельную группу меню фона", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      copyToClipboard: vi.fn(() => Promise.resolve()),
+      openTerminal: vi.fn(() => Promise.resolve()),
+    });
+    await renderReady(deps);
+    await user.click(within(screen.getAllByTestId("panel-list-left")[0]!).getByTestId("panel-row-a.txt"));
+    await user.keyboard("{Control>}c{/Control}");
+    const menu = await backgroundMenu();
+
+    expect(menuEntryKeys(menu)).toEqual([
+      "context-menu-selectAll",
+      "context-menu-separator-beforeClipboard",
+      "context-menu-clipPaste",
+      "context-menu-separator-beforeInfo",
+      "context-menu-directoryProperties",
+      "context-menu-copyPath",
+      "context-menu-separator-beforeModify",
+      "context-menu-mkdir",
+      "context-menu-separator-beforeOpenExternal",
+      "context-menu-openInTerminal",
+    ]);
+  });
+
+  it("добавляет «Вставить» после выделения, если буфер непуст", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      copyToClipboard: vi.fn(() => Promise.resolve()),
+      openTerminal: vi.fn(() => Promise.resolve()),
+    });
+    await renderReady(deps);
+    await user.click(within(screen.getAllByTestId("panel-list-left")[0]!).getByTestId("panel-row-a.txt"));
+    await user.keyboard("{Control>}c{/Control}");
+
+    const menu = await backgroundMenu();
+    const labels = within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent);
+    expect(labels).toEqual([
+      "Выделить всё",
+      "Вставить",
+      "Свойства",
+      "Копировать полный путь",
+      "Создать папку",
+      "Открыть в терминале",
+    ]);
+  });
+
+  it("«Выделить всё» выделяет содержимое именно той панели, где открыт фон", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-list-right")[0]!);
+    await user.click(await screen.findByTestId("context-menu-selectAll"));
+
+    const right = screen.getAllByTestId("panel-list-right")[0]!;
+    const left = screen.getAllByTestId("panel-list-left")[0]!;
+    await waitFor(() => {
+      expect(within(right).getByTestId("panel-row-a.txt")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(within(right).getByTestId("panel-row-dir")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+    expect(within(left).getByTestId("panel-row-a.txt")).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
+  });
+
+  it("«Свойства» показывает свойства текущей директории", async () => {
+    const user = userEvent.setup();
+    const statPath = vi.fn(() => Promise.resolve(file("home", "directory")));
+    const deps = makeDeps({ statPath });
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-list-left")[0]!);
+    await user.click(await screen.findByTestId("context-menu-directoryProperties"));
+
+    expect(await screen.findByTestId("properties-dialog")).toBeInTheDocument();
+    expect(statPath).toHaveBeenCalledWith({ kind: "local" }, "/home");
+  });
+
+  it("«Копировать полный путь» копирует путь текущей директории", async () => {
+    const user = userEvent.setup();
+    const copyToClipboard = vi.fn(() => Promise.resolve());
+    const notify = vi.fn();
+    const deps = makeDeps({ copyToClipboard });
+    render(<DualPanelManager deps={deps} initialPath="/home" notify={notify} />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    fireEvent.contextMenu(screen.getAllByTestId("panel-list-left")[0]!);
+    await user.click(await screen.findByTestId("context-menu-copyPath"));
+
+    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith("/home"));
+    expect(notify).toHaveBeenCalledWith("Путь скопирован в буфер обмена", "success");
+  });
+
+  it("«Создать папку» создаёт директорию текущего пути", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({ promptName: vi.fn(() => Promise.resolve("newdir")) });
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-list-left")[0]!);
+    await user.click(await screen.findByTestId("context-menu-mkdir"));
+
+    await waitFor(() =>
+      expect(deps.makeDir).toHaveBeenCalledWith({ kind: "local" }, "/home/newdir"),
+    );
+  });
+
+  it("«Создать папку» заблокирована в read-only директории", async () => {
+    const deps = makeDeps({
+      checkWriteAccess: vi.fn(() =>
+        Promise.resolve({
+          writable: false,
+          sticky: false,
+          dirUid: 1000,
+          currentUid: 1000,
+          isRoot: false,
+        }),
+      ),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    await waitFor(() => expect(deps.checkWriteAccess).toHaveBeenCalled());
+    fireEvent.contextMenu(screen.getAllByTestId("panel-list-left")[0]!);
+
+    expect(await screen.findByTestId("context-menu-mkdir")).toBeDisabled();
+  });
+
+  it("«Открыть в терминале» вызывает открытие терминала по пути панели", async () => {
+    const user = userEvent.setup();
+    const openTerminal = vi.fn(() => Promise.resolve());
+    const deps = makeDeps({ openTerminal });
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-list-left")[0]!);
+    await user.click(await screen.findByTestId("context-menu-openInTerminal"));
+
+    await waitFor(() => expect(openTerminal).toHaveBeenCalledWith("/home"));
+  });
+
+  it("ошибка открытия терминала репортится через onError", async () => {
+    const user = userEvent.setup();
+    const onError = vi.fn();
+    const deps = makeDeps({ openTerminal: vi.fn(() => Promise.reject(new Error("нет терминала"))) });
+    render(<DualPanelManager deps={deps} initialPath="/home" onError={onError} />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    fireEvent.contextMenu(screen.getAllByTestId("panel-list-left")[0]!);
+    await user.click(await screen.findByTestId("context-menu-openInTerminal"));
+
+    await waitFor(() => expect(onError).toHaveBeenCalledWith("нет терминала"));
+  });
+
+  it("«Открыть в терминале» заблокирована для remote-пути", async () => {
+    const openTerminal = vi.fn(() => Promise.resolve());
+    const deps = makeDeps({ openTerminal });
+    render(
+      <DualPanelManager
+        deps={deps}
+        initialPath="/home"
+        leftSource={{ kind: "remote", alias: "web" }}
+      />,
+    );
+    await screen.findAllByTestId("panel-row-a.txt");
+    fireEvent.contextMenu(screen.getAllByTestId("panel-list-left")[0]!);
+
+    expect(await screen.findByTestId("context-menu-openInTerminal")).toBeDisabled();
   });
 });
 
@@ -1597,6 +1934,10 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     expect(await screen.findByTestId("panel-row-photo.jpg")).toBeInTheDocument();
     // local-строк в ЛЕВОЙ панели больше нет (правая остаётся local).
     expect(screen.getByTestId("panel-list-left").querySelector('[data-testid="panel-row-a.txt"]')).toBeNull();
+    // ПКМ по device-записи не должен пытаться строить цель избранного.
+    fireEvent.contextMenu(screen.getByTestId("panel-row-photo.jpg"));
+    expect(await screen.findByTestId("context-menu")).toBeInTheDocument();
+    expect(screen.queryByTestId("context-menu-bookmarkAdd")).not.toBeInTheDocument();
   });
 
   // Регрессия: панель, переключённая на «Устройство» ДО расшаривания папки,
@@ -1673,10 +2014,220 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     await renderReady(deps);
     await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
     await user.click(await screen.findByTestId("host-selector-web"));
-    expect(connect).toHaveBeenCalledWith("web", false, undefined);
+    expect(connect).toHaveBeenCalledWith("web", false, undefined, expect.any(String));
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home"),
     );
+  });
+
+  // Регрессия: во время SSH-handshake панель продолжала показывать старый
+  // local-листинг без каких-либо признаков активности — долгий connect
+  // выглядел как зависание приложения. Теперь на время connect контент
+  // панели заменяется лоадером (см. `FilePanel.connectingSource`).
+  it("во время connect панель показывает лоадер подключения вместо старого листинга", async () => {
+    const user = userEvent.setup();
+    let resolveConnect: ((result: ConnectResult) => void) | null = null;
+    const connect = vi.fn(
+      () =>
+        new Promise<ConnectResult>((resolve) => {
+          resolveConnect = resolve;
+        }),
+    );
+    const deps = makeDeps({
+      connect,
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    await renderReady(deps);
+    // Правая панель — сценарий из отчёта о «зависании» при подключении.
+    await user.click(screen.getAllByTestId("host-selector-trigger")[1]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    expect(connect).toHaveBeenCalledWith("web", false, undefined, expect.any(String));
+    // connect ещё висит — лоадер с текстом «Подключение к web…» на месте,
+    // старый local-листинг правой панели скрыт.
+    expect(await screen.findByTestId("panel-connecting-right")).toHaveTextContent(
+      "Подключение к web…",
+    );
+    expect(screen.getByTestId("panel-connecting-spinner-right")).toBeInTheDocument();
+    expect(screen.queryByTestId("panel-list-right")).not.toBeInTheDocument();
+    // Любой активный handshake блокирует смену хоста и пользователя на обеих
+    // панелях: это предотвращает второе подключение и гонку источников.
+    for (const trigger of screen.getAllByTestId("host-selector-trigger")) {
+      expect(trigger).toBeDisabled();
+    }
+    for (const trigger of screen.getAllByTestId("user-selector-trigger")) {
+      expect(trigger).toBeDisabled();
+    }
+
+    // connect завершился успехом — лоадер исчез, панель переключилась на remote.
+    act(() => {
+      resolveConnect?.({ connected: true, hostKeyDecision: null, needsPassword: false });
+    });
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home"),
+    );
+    expect(screen.queryByTestId("panel-connecting-right")).not.toBeInTheDocument();
+    expect(screen.getByTestId("panel-list-right")).toBeInTheDocument();
+    expect(screen.getByTestId("panel-row-remote-file")).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByTestId("host-selector-trigger")
+        .every((trigger) => !trigger.hasAttribute("disabled")),
+    ).toBe(true);
+    // Левый UserSelector — постоянный informational-disabled для local;
+    // правый remote-селектор должен разблокироваться после handshake.
+    expect(screen.getAllByTestId("user-selector-trigger")[0]).toBeDisabled();
+    expect(screen.getAllByTestId("user-selector-trigger")[1]).not.toBeDisabled();
+  });
+
+  // Верхняя полоса (HostSelector/UserSelector) во время подключения показывает
+  // цель, а не старый источник: иначе «Локальная ФС» висит всю попытку, пока
+  // бейдж ниже уже пишет «Подключение к web…». При сбое — возврат к текущему.
+  it("во время connect host-селектор показывает подключаемый хост", async () => {
+    const user = userEvent.setup();
+    let resolveConnect: ((result: ConnectResult) => void) | null = null;
+    const connect = vi.fn(
+      () =>
+        new Promise<ConnectResult>((resolve) => {
+          resolveConnect = resolve;
+        }),
+    );
+    const deps = makeDeps({ connect });
+    await renderReady(deps);
+    const trigger = screen.getAllByTestId("host-selector-trigger")[1]!;
+    expect(trigger).toHaveTextContent("Локальная ФС");
+
+    await user.click(trigger);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    // connect ещё висит — селектор уже показывает цель подключения.
+    await waitFor(() => expect(trigger).toHaveTextContent("web"));
+    expect(trigger).not.toHaveTextContent("Локальная ФС");
+
+    // Подключение упало (ни host-key, ни пароль не нужны — защитная ветка) —
+    // источник не сменился, селектор честно возвращается к «Локальная ФС».
+    act(() => {
+      resolveConnect?.({ connected: false, hostKeyDecision: null, needsPassword: false });
+    });
+    await waitFor(() => expect(trigger).toHaveTextContent("Локальная ФС"));
+  });
+
+  // Кнопка «Отмена» в бейдже подключения: попытка сбрасывается немедленно,
+  // cancelConnect уходит в backend по id попытки, а поздний успешный результат
+  // отменённой попытки НЕ переключает панель (stale-guard по id).
+  it("отмена подключения: cancelConnect вызван, поздний успех не применяет панель", async () => {
+    const user = userEvent.setup();
+    let resolveConnect: ((result: ConnectResult) => void) | null = null;
+    const connect = vi.fn(
+      () =>
+        new Promise<ConnectResult>((resolve) => {
+          resolveConnect = resolve;
+        }),
+    );
+    const cancelConnect = vi.fn(() => Promise.resolve(true));
+    const deps = makeDeps({ connect, cancelConnect });
+    await renderReady(deps);
+
+    await user.click(screen.getAllByTestId("host-selector-trigger")[1]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await waitFor(() =>
+      expect(connect).toHaveBeenCalledWith("web", false, undefined, expect.any(String)),
+    );
+    expect(await screen.findByTestId("panel-connecting-right")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("panel-connecting-cancel-right"));
+    expect(cancelConnect).toHaveBeenCalledWith(expect.stringMatching(/^connect-/));
+    // Бейдж исчез сразу, панель вернулась к прежнему local-источнику.
+    await waitFor(() =>
+      expect(screen.queryByTestId("panel-connecting-right")).not.toBeInTheDocument(),
+    );
+    const trigger = screen.getAllByTestId("host-selector-trigger")[1]!;
+    await waitFor(() => expect(trigger).toHaveTextContent("Локальная ФС"));
+
+    // Поздний «успешный» результат отменённой попытки не должен переключить
+    // панель на remote: loadDir с remote-источником не вызывается, панель
+    // остаётся на локальном листинге.
+    act(() => {
+      resolveConnect?.({
+        connected: true,
+        hostKeyDecision: null,
+        needsPassword: false,
+        cancelled: true,
+      });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(deps.loadDir).not.toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "remote" }),
+      expect.anything(),
+    );
+    expect(trigger).toHaveTextContent("Локальная ФС");
+  });
+
+  // Лоадер — на время собственно handshake: когда connect вернул решение по
+  // host-key, он сменяется интерактивным HostKeyPrompt (лоадер сброшен).
+  it("hostKeyDecision: лоадер подключения скрыт, пока открыт HostKeyPrompt", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn(() =>
+      Promise.resolve({
+        connected: false,
+        hostKeyDecision: { decision: "unknown" as const, fingerprint: "SHA256:abc" },
+        needsPassword: false,
+      }),
+    );
+    const deps = makeDeps({ connect });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[1]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    expect(await screen.findByTestId("host-key-prompt")).toBeInTheDocument();
+    expect(screen.queryByTestId("panel-connecting-right")).not.toBeInTheDocument();
+  });
+
+  // Повторный connect после подтверждения host-key — тоже скрытый await:
+  // лоадер должен появиться снова на время retry, а не только на первом
+  // подключении.
+  it("подтверждение HostKeyPrompt снова показывает лоадер на время повторного connect", async () => {
+    const user = userEvent.setup();
+    let resolveRetry: ((result: ConnectResult) => void) | null = null;
+    const connect = vi.fn((_alias: string, trustUnknown: boolean) =>
+      trustUnknown
+        ? new Promise<ConnectResult>((resolve) => {
+            resolveRetry = resolve;
+          })
+        : Promise.resolve({
+            connected: false,
+            hostKeyDecision: { decision: "unknown" as const, fingerprint: "SHA256:abc" },
+            needsPassword: false,
+          } satisfies ConnectResult),
+    );
+    const deps = makeDeps({
+      connect,
+      loadDir: vi.fn((source: PanelSource) =>
+        Promise.resolve(
+          source.kind === "remote" ? [file("remote-file")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("host-selector-trigger")[1]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await screen.findByTestId("host-key-prompt");
+    await user.click(screen.getByText("Доверять и подключиться"));
+    expect(connect).toHaveBeenCalledWith("web", true, undefined, expect.any(String));
+    // Retry-connect ещё висит — лоадер снова на месте (prompt уже закрыт).
+    expect(await screen.findByTestId("panel-connecting-right")).toBeInTheDocument();
+    expect(screen.queryByTestId("host-key-prompt")).not.toBeInTheDocument();
+    act(() => {
+      resolveRetry?.({ connected: true, hostKeyDecision: null, needsPassword: false });
+    });
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home"),
+    );
+    expect(screen.queryByTestId("panel-connecting-right")).not.toBeInTheDocument();
+    expect(screen.getByTestId("panel-row-remote-file")).toBeInTheDocument();
   });
 
   it("успешное подключение с deps.remoteHomeDir грузит домашнюю директорию remote-пользователя, не старый local-путь", async () => {
@@ -1704,7 +2255,7 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     await renderReady(deps);
     await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
     await user.click(await screen.findByTestId("host-selector-web"));
-    expect(connect).toHaveBeenCalledWith("web", false, undefined);
+    expect(connect).toHaveBeenCalledWith("web", false, undefined, expect.any(String));
     await waitFor(() => expect(remoteHomeDir).toHaveBeenCalledWith("web", undefined));
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home/e.zenkin"),
@@ -1759,7 +2310,7 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     await user.click(await screen.findByTestId("host-selector-web"));
     await screen.findByTestId("host-key-prompt");
     await user.click(screen.getByText("Доверять и подключиться"));
-    expect(connect).toHaveBeenCalledWith("web", true, undefined);
+    expect(connect).toHaveBeenCalledWith("web", true, undefined, expect.any(String));
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home"),
     );
@@ -1839,7 +2390,7 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     await user.type(screen.getByTestId("password-prompt-input"), "s3cret");
     await user.click(screen.getByTestId("password-prompt-submit"));
     expect(setPassword).toHaveBeenCalledWith("web", "s3cret");
-    expect(connect).toHaveBeenCalledWith("web", true, undefined);
+    expect(connect).toHaveBeenCalledWith("web", true, undefined, expect.any(String));
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home"),
     );
@@ -1948,7 +2499,7 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     await screen.findByTestId("password-prompt");
     await user.type(screen.getByTestId("password-prompt-input"), "s3cret");
     await user.click(screen.getByTestId("password-prompt-submit"));
-    expect(connect).toHaveBeenCalledWith("web", true, undefined);
+    expect(connect).toHaveBeenCalledWith("web", true, undefined, expect.any(String));
     await waitFor(() =>
       expect(depsWithoutSetPassword.loadDir).toHaveBeenCalledWith(
         { kind: "remote", alias: "web" },
@@ -3146,7 +3697,8 @@ describe("DualPanelManager — общий тулбар режимов отобр
   it("кнопка быстрого доступа больше не рендерится в тулбаре менеджера", async () => {
     await renderReady(makeDeps());
     expect(screen.getByTestId("view-mode-toolbar")).toBeInTheDocument();
-    expect(screen.queryByTestId("hotlist-button")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("favorites-button")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("history-button")).not.toBeInTheDocument();
   });
 
   it("переключение режима меняет обе панели", async () => {
@@ -3208,8 +3760,50 @@ describe("DualPanelManager — навигация стрелками в режи
   });
 });
 
-describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
-  // HotlistDialog использует дефолтные зависимости (services/bookmarks,
+describe("DualPanelManager — недавние файлы: удаление и перемещение", () => {
+  it("F8 записывает действие deleted для удалённого файла", async () => {
+    const deps = makeDeps({
+      confirm: vi.fn(() => Promise.resolve(true)),
+    });
+    await renderReady(deps);
+    vi.mocked(invoke).mockClear();
+    await userEvent.setup().click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    fireEvent.keyDown(window, { key: "F8" });
+    await waitFor(() =>
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith("recent_files_push", {
+        target: { kind: "local", path: "/home/a.txt" },
+        action: "deleted",
+      }),
+    );
+    expect(deps.deletePath).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt", false);
+  });
+
+  it("F6 записывает действие moved для перемещённого файла", async () => {
+    const deps = makeDeps();
+    await renderReady(deps);
+    vi.mocked(invoke).mockClear();
+    await userEvent.setup().click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    fireEvent.keyDown(window, { key: "F6" });
+    await waitFor(() =>
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith("recent_files_push", {
+        target: { kind: "local", path: "/home/a.txt" },
+        action: "moved",
+      }),
+    );
+    expect(deps.copyEntries).toHaveBeenCalledWith(
+      { kind: "local" },
+      { kind: "local" },
+      "/home",
+      "/home",
+      expect.anything(),
+      true,
+      expect.anything(),
+    );
+  });
+});
+
+describe("DualPanelManager — избранное (Ctrl+D)", () => {
+  // FavoritesDialog использует дефолтные зависимости (services/bookmarks,
   // services/history → invoke("bookmarks_list"/"history_list")), не
   // пробрасываемые через DualPanelDeps — мокаем Tauri IPC напрямую (как и
   // хост-селектор в других тестах этого файла).
@@ -3225,14 +3819,14 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
     );
   });
 
-  it("Ctrl+D открывает HotlistDialog", async () => {
+  it("Ctrl+D открывает избранное", async () => {
     const deps = makeDeps();
     await renderReady(deps);
     fireEvent.keyDown(window, { key: "d", ctrlKey: true });
-    expect(await screen.findByTestId("hotlist-dialog")).toBeInTheDocument();
+    expect(await screen.findByTestId("favorites-dialog")).toBeInTheDocument();
   });
 
-  it("кнопка F-bar hotlist открывает HotlistDialog", async () => {
+  it("кнопка F-bar hotlist открывает избранное", async () => {
     const user = userEvent.setup();
     const deps = makeDeps();
     render(
@@ -3241,7 +3835,7 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
     );
     await screen.findAllByTestId("panel-row-a.txt");
     await user.click(screen.getByTestId("fkey-hotlist"));
-    expect(await screen.findByTestId("hotlist-dialog")).toBeInTheDocument();
+    expect(await screen.findByTestId("favorites-dialog")).toBeInTheDocument();
   });
 
   it("запоминает активную вкладку между открытиями диалога", async () => {
@@ -3251,21 +3845,21 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
 
     // Первое открытие — переключаем на «Недавние файлы».
     fireEvent.keyDown(window, { key: "d", ctrlKey: true });
-    await screen.findByTestId("hotlist-dialog");
-    await user.click(screen.getByTestId("hotlist-tab-recentFiles"));
-    expect(screen.getByTestId("hotlist-tab-recentFiles")).toHaveAttribute(
+    await screen.findByTestId("favorites-dialog");
+    await user.click(screen.getByTestId("hotlist-tab-files"));
+    expect(screen.getByTestId("hotlist-tab-files")).toHaveAttribute(
       "aria-selected",
       "true",
     );
     // Закрываем (Escape).
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() =>
-      expect(screen.queryByTestId("hotlist-dialog")).not.toBeInTheDocument(),
+      expect(screen.queryByTestId("favorites-dialog")).not.toBeInTheDocument(),
     );
 
     // Второе открытие — должна открыться та же вкладка «Недавние файлы».
     fireEvent.keyDown(window, { key: "d", ctrlKey: true });
-    expect(await screen.findByTestId("hotlist-tab-recentFiles")).toHaveAttribute(
+    expect(await screen.findByTestId("hotlist-tab-files")).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -3291,7 +3885,7 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
     fireEvent.keyDown(window, { key: "d", ctrlKey: true });
     await user.click(await screen.findByTestId("hotlist-bookmark-1"));
     await waitFor(() => expect(deps.loadDir).toHaveBeenCalledWith({ kind: "local" }, "/srv"));
-    expect(screen.queryByTestId("hotlist-dialog")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("favorites-dialog")).not.toBeInTheDocument();
   });
 
   it("открытие remote-цели с другим alias запускает TOFU-флоу подключения", async () => {
@@ -3319,11 +3913,11 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
     await renderReady(deps);
     fireEvent.keyDown(window, { key: "d", ctrlKey: true });
     await user.click(await screen.findByTestId("hotlist-bookmark-2"));
-    expect(connect).toHaveBeenCalledWith("web", false, undefined);
+    expect(connect).toHaveBeenCalledWith("web", false, undefined, expect.any(String));
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/srv/app"),
     );
-    expect(screen.queryByTestId("hotlist-dialog")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("favorites-dialog")).not.toBeInTheDocument();
   });
 
   it("открытие remote-цели, требующей TOFU-подтверждения, показывает HostKeyPrompt перед переходом", async () => {
@@ -3361,7 +3955,7 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
     await user.click(await screen.findByTestId("hotlist-bookmark-2"));
     expect(await screen.findByTestId("host-key-prompt")).toBeInTheDocument();
     await user.click(screen.getByText("Доверять и подключиться"));
-    expect(connect).toHaveBeenCalledWith("web", true, undefined);
+    expect(connect).toHaveBeenCalledWith("web", true, undefined, expect.any(String));
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/srv/app"),
     );
@@ -3392,13 +3986,13 @@ describe("DualPanelManager — Directory Hotlist (Ctrl+D)", () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it("Escape закрывает HotlistDialog", async () => {
+  it("Escape закрывает избранное", async () => {
     const deps = makeDeps();
     await renderReady(deps);
     fireEvent.keyDown(window, { key: "d", ctrlKey: true });
-    await screen.findByTestId("hotlist-dialog");
+    await screen.findByTestId("favorites-dialog");
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByTestId("hotlist-dialog")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("favorites-dialog")).not.toBeInTheDocument();
   });
 });
 
@@ -3469,7 +4063,7 @@ describe("DualPanelManager — сохранение вкладок после п
     render(<DualPanelManager deps={deps} initialPath="/home" />, {
       restoreTabsOnStartup: true,
     });
-    await waitFor(() => expect(connect).toHaveBeenCalledWith("web", false, undefined));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith("web", false, undefined, expect.any(String)));
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/var/www"),
     );
@@ -3668,8 +4262,8 @@ describe("DualPanelManager — сохранение вкладок после п
     render(<DualPanelManager deps={deps} initialPath="/home" />, {
       restoreTabsOnStartup: true,
     });
-    await waitFor(() => expect(connect).toHaveBeenCalledWith("web", false, undefined));
-    await waitFor(() => expect(connect).toHaveBeenCalledWith("db", false, undefined));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith("web", false, undefined, expect.any(String)));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith("db", false, undefined, expect.any(String)));
     await waitFor(() =>
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/var/www"),
     );

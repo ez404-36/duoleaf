@@ -276,7 +276,10 @@ pub fn mkdir(path: &Path) -> Result<(), LocalFsError> {
 /// # Errors
 /// [`LocalFsError::Io`] при сбое/существовании.
 pub fn create_file(path: &Path) -> Result<(), LocalFsError> {
-    fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
     Ok(())
 }
 
@@ -482,8 +485,12 @@ fn apply_times(path: &Path, atime: Option<u32>, mtime: Option<u32>) -> Result<()
     let current_atime = filetime::FileTime::from_last_access_time(&meta);
     let current_mtime = filetime::FileTime::from_last_modification_time(&meta);
 
-    let new_atime = atime.map_or(current_atime, |s| filetime::FileTime::from_unix_time(i64::from(s), 0));
-    let new_mtime = mtime.map_or(current_mtime, |s| filetime::FileTime::from_unix_time(i64::from(s), 0));
+    let new_atime = atime.map_or(current_atime, |s| {
+        filetime::FileTime::from_unix_time(i64::from(s), 0)
+    });
+    let new_mtime = mtime.map_or(current_mtime, |s| {
+        filetime::FileTime::from_unix_time(i64::from(s), 0)
+    });
 
     filetime::set_file_times(path, new_atime, new_mtime)?;
     Ok(())
@@ -562,7 +569,9 @@ mod tests {
     #[test]
     fn disk_usage_reports_some_on_existing_dir() {
         let td = TempDir::new("disk-usage");
-        let usage = disk_usage(&td.path).unwrap().expect("Unix: statvfs даёт данные");
+        let usage = disk_usage(&td.path)
+            .unwrap()
+            .expect("Unix: statvfs даёт данные");
         assert!(usage.total_bytes > 0, "общий размер ФС должен быть > 0");
         assert!(
             usage.free_bytes <= usage.total_bytes,

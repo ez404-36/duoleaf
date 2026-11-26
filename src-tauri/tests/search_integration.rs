@@ -70,7 +70,12 @@ async fn sftp_search_finds_matches_recursively() {
     .await
     .expect("поиск завершился");
 
-    let mut names: Vec<String> = hits.lock().unwrap().iter().map(|h| h.name.clone()).collect();
+    let mut names: Vec<String> = hits
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|h| h.name.clone())
+        .collect();
     names.sort();
     assert_eq!(names, ["a.rs", "b.rs", "d.rs"]);
     assert_eq!(outcome.matched, 3);
@@ -115,7 +120,12 @@ async fn sftp_search_respects_depth_and_limit() {
     .await
     .expect("поиск с лимитом глубины");
 
-    let mut names: Vec<String> = hits.lock().unwrap().iter().map(|h| h.name.clone()).collect();
+    let mut names: Vec<String> = hits
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|h| h.name.clone())
+        .collect();
     names.sort();
     assert_eq!(names, ["mid.txt", "top.txt"]);
 

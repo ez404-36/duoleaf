@@ -10,3 +10,4 @@ pub mod mtp;
 pub mod recent_files;
 pub mod search;
 pub mod ssh;
+pub mod terminal;

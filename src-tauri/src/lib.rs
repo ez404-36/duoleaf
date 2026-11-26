@@ -52,6 +52,7 @@ pub fn run() {
             commands::ssh::ssh_rename_host,
             commands::ssh::ssh_check_reachability,
             commands::ssh::ssh_connect,
+            commands::ssh::ssh_connect_cancel,
             commands::ssh::ssh_set_password,
             commands::ssh::ssh_delete_password,
             commands::fs::fs_local_list,
@@ -84,6 +85,7 @@ pub fn run() {
             commands::fs::fs_remote_delete,
             commands::fs::fs_remote_set_attrs,
             commands::fs::fs_remote_read_link,
+            commands::fs::fs_remote_view,
             commands::fs::fs_cancel_transfer,
             commands::fs::fs_disconnect,
             commands::fs::fs_copy_entry,
@@ -110,6 +112,7 @@ pub fn run() {
             commands::dir_size::dir_size_cancel,
             commands::archive::archive_create_local,
             commands::archive::archive_extract_local,
+            commands::terminal::open_local_terminal,
             commands::archive::archive_create_remote,
             commands::archive::archive_extract_remote,
             commands::duoleaf_link::duoleaf_link_start,
@@ -135,7 +138,11 @@ mod tests {
     #[test]
     fn app_version_is_semver_like() {
         let parts: Vec<&str> = app_version().split('.').collect();
-        assert_eq!(parts.len(), 3, "версия должна быть в формате MAJOR.MINOR.PATCH");
+        assert_eq!(
+            parts.len(),
+            3,
+            "версия должна быть в формате MAJOR.MINOR.PATCH"
+        );
         for part in parts {
             assert!(
                 part.chars().all(|c| c.is_ascii_digit()),

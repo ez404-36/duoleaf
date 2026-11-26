@@ -147,10 +147,7 @@ mod tests {
         std::fs::create_dir(td.path.join("sub")).unwrap();
 
         let lister = LocalLister;
-        let mut entries = lister
-            .list(&td.path.to_string_lossy())
-            .await
-            .unwrap();
+        let mut entries = lister.list(&td.path.to_string_lossy()).await.unwrap();
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].name, "a.txt");

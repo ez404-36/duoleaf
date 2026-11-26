@@ -86,7 +86,8 @@ pub struct Ca {
 impl Ca {
     /// SHA-256 fingerprint DER-сертификата CA. Стабилен между выпусками leaf.
     pub fn fingerprint_sha256(&self) -> String {
-        let cert_der = pem_to_cert_der(&self.cert_pem).expect("CA cert всегда валиден — мы его создали");
+        let cert_der =
+            pem_to_cert_der(&self.cert_pem).expect("CA cert всегда валиден — мы его создали");
         sha256_hex(&cert_der)
     }
 
@@ -100,9 +101,8 @@ impl Ca {
     /// Возвращает PEM цепочки (leaf+ca) и PEM ключа leaf — готово для
     /// `axum-server` через `rustls_pemfile::certs/private_key`.
     pub fn issue_leaf(&self, sans: &[IpAddr]) -> Result<TlsMaterial, TlsError> {
-        let mut params =
-            CertificateParams::new(vec![SAN_DNS.to_string(), SAN_MDNS.to_string()])
-                .map_err(|e| TlsError::Rcgen(e.to_string()))?;
+        let mut params = CertificateParams::new(vec![SAN_DNS.to_string(), SAN_MDNS.to_string()])
+            .map_err(|e| TlsError::Rcgen(e.to_string()))?;
         for ip in sans {
             params.subject_alt_names.push(SanType::IpAddress(*ip));
         }
@@ -113,11 +113,10 @@ impl Ca {
         params.not_after = offset_plus(LEAF_VALIDITY.as_secs() as i64);
 
         // Загружаем CA-ключ и подписываем leaf нашим CA.
-        let ca_key = KeyPair::from_pem(&self.key_pem)
-            .map_err(|e| TlsError::BadPem {
-                path: "<CA key>".into(),
-                message: format!("key pair parse: {e}"),
-            })?;
+        let ca_key = KeyPair::from_pem(&self.key_pem).map_err(|e| TlsError::BadPem {
+            path: "<CA key>".into(),
+            message: format!("key pair parse: {e}"),
+        })?;
         // rcgen 0.13: CA-cert в виде `Certificate` получаем через
         // `CertificateParams::from_ca_cert_pem(...).self_signed(&key)` —
         // там же мы делали CA при первой генерации.
@@ -164,8 +163,13 @@ impl TlsMaterial {
     /// Выдаёт готовые `Vec<CertificateDer<'static>>` и `PrivateKeyDer<'static>`.
     pub fn into_rustls_parts(
         self,
-    ) -> Result<(Vec<rustls_pki_types::CertificateDer<'static>>, rustls_pki_types::PrivateKeyDer<'static>), TlsError>
-    {
+    ) -> Result<
+        (
+            Vec<rustls_pki_types::CertificateDer<'static>>,
+            rustls_pki_types::PrivateKeyDer<'static>,
+        ),
+        TlsError,
+    > {
         let mut chain_reader = BufReader::new(Cursor::new(self.leaf_chain_pem.into_bytes()));
         let mut certs = Vec::new();
         for item in rustls_pemfile::certs(&mut chain_reader) {
@@ -218,7 +222,6 @@ fn load_or_create_ca_in(base: &Path, store: &dyn PasswordStore) -> Result<Ca, Tl
             return load_or_create_ca_on_disk(&cert_path, &key_path);
         }
     }
-
 
     // 2. Генерация нового CA: сертификат → диск, ключ → keychain;
     //    недоступный keychain — фолбэк на диск (0600), чтобы канал работал
@@ -276,8 +279,8 @@ fn build_ca(cert_pem: String, key_pem: String, cert_path: &Path) -> Result<Ca, T
 
 /// Генерирует новую самоподписанную пару (сертификат + ключ) CA в памяти.
 fn generate_ca() -> Result<Ca, TlsError> {
-    let mut params = CertificateParams::new(Vec::new())
-        .map_err(|e| TlsError::Rcgen(e.to_string()))?;
+    let mut params =
+        CertificateParams::new(Vec::new()).map_err(|e| TlsError::Rcgen(e.to_string()))?;
     let mut dn = DistinguishedName::new();
     dn.push(DnType::CommonName, CA_CN);
     params.distinguished_name = dn;
@@ -456,7 +459,10 @@ mod tests {
         // имя "duoleaf.local" присутствует в байтах сертификата.
         let leaf_der = pem_to_cert_der(&material.leaf_chain_pem).expect("leaf der");
         let der_text = String::from_utf8_lossy(&leaf_der);
-        assert!(der_text.contains("duoleaf.local"), "SAN duoleaf.local в leaf");
+        assert!(
+            der_text.contains("duoleaf.local"),
+            "SAN duoleaf.local в leaf"
+        );
     }
 
     #[test]
@@ -467,14 +473,14 @@ mod tests {
             .expect("leaf");
         assert_eq!(material.leaf_fingerprint_sha256.len(), 64);
         assert!(
-            material.leaf_fingerprint_sha256.chars().all(|c| c.is_ascii_hexdigit()),
+            material
+                .leaf_fingerprint_sha256
+                .chars()
+                .all(|c| c.is_ascii_hexdigit()),
             "fingerprint должен быть hex"
         );
         // Цепочка: leaf + ca.
-        let count = material
-            .leaf_chain_pem
-            .matches("BEGIN CERTIFICATE")
-            .count();
+        let count = material.leaf_chain_pem.matches("BEGIN CERTIFICATE").count();
         assert_eq!(count, 2, "цепочка должна содержать [leaf, ca]");
     }
 
@@ -486,7 +492,10 @@ mod tests {
             IpAddr::V6("fe80::1".parse().unwrap()),
         ];
         let material = ca.issue_leaf(&sans).expect("leaf с двумя IP");
-        assert_eq!(material.leaf_chain_pem.matches("BEGIN CERTIFICATE").count(), 2);
+        assert_eq!(
+            material.leaf_chain_pem.matches("BEGIN CERTIFICATE").count(),
+            2
+        );
     }
 
     #[test]
@@ -497,7 +506,10 @@ mod tests {
             .issue_leaf(&[IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 1))])
             .unwrap();
         let fp2 = ca.fingerprint_sha256();
-        assert_eq!(fp1, fp2, "CA fingerprint не должен меняться при выпуске leaf");
+        assert_eq!(
+            fp1, fp2,
+            "CA fingerprint не должен меняться при выпуске leaf"
+        );
     }
 
     #[test]

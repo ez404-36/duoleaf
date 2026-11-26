@@ -1,0 +1,38 @@
+/*
+ * Обёртка — обычный блочный flex-потомок; текст внутри может переполняться.
+ * Поведение ellipsis задаёт переданный className + `.text`, поэтому компонент
+ * не знает конкретные размеры и цвета строки.
+ */
+.root {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/*
+ * Единственный прямой потомок — либо текст, либо обёртка Tooltip. Даем ему
+ * всю доступную ширину, чтобы измерение и ellipsis работали в flex-строках
+ * диалогов/списков, где обёртка занимает колонку.
+ */
+.root > span {
+  min-width: 0;
+}
+
+.root > span:first-child {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+.text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Выделенная часть (напр. basename пути) читается как основной текст строки. */
+.highlight {
+  color: var(--color-text);
+  font-weight: 500;
+}

@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, State};
 
-use crate::core::fs_error::{CommandError, FsErrorCode};
-use crate::core::duoleaf_link::server::{EventSink, DeviceDirSnapshot};
+use crate::core::duoleaf_link::server::{DeviceDirSnapshot, EventSink};
 use crate::core::duoleaf_link::{DuoleafLinkService, DuoleafLinkStartError, DuoleafLinkStatus};
+use crate::core::fs_error::{CommandError, FsErrorCode};
 
 /// Имя Tauri-события, в которое транслируются все события канала.
 pub const DUOLEAF_LINK_EVENT: &str = "duoleafLink://event";
@@ -61,10 +61,9 @@ fn validated_root(root: &str) -> Result<PathBuf, CommandError> {
 /// Маппинг ошибки запуска канала в коды для перевода на frontend.
 fn start_error(e: DuoleafLinkStartError) -> CommandError {
     match &e {
-        DuoleafLinkStartError::AlreadyRunning => CommandError::new(
-            FsErrorCode::DuoleafLinkAlreadyRunning,
-            e.to_string(),
-        ),
+        DuoleafLinkStartError::AlreadyRunning => {
+            CommandError::new(FsErrorCode::DuoleafLinkAlreadyRunning, e.to_string())
+        }
         DuoleafLinkStartError::NoNetwork => {
             CommandError::new(FsErrorCode::DuoleafLinkNoNetwork, e.to_string())
         }
@@ -126,7 +125,9 @@ pub async fn duoleaf_link_stop(state: State<'_, DuoleafLinkState>) -> Result<(),
 /// # Errors
 /// Только сбой Tauri-рантайма.
 #[tauri::command]
-pub async fn duoleaf_link_status(state: State<'_, DuoleafLinkState>) -> Result<DuoleafLinkStatus, CommandError> {
+pub async fn duoleaf_link_status(
+    state: State<'_, DuoleafLinkState>,
+) -> Result<DuoleafLinkStatus, CommandError> {
     Ok(state.service.status().await)
 }
 
@@ -188,7 +189,12 @@ mod tests {
         let root = validated_root(tmp.path().to_str().expect("utf-8 путь")).expect("директория");
         assert!(root.is_absolute(), "путь каноникализирован: {root:?}");
         // Канонический путь содержит имя временной директории.
-        let name = tmp.path().file_name().unwrap().to_string_lossy().into_owned();
+        let name = tmp
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
         assert!(root.to_string_lossy().contains(&name));
     }
 

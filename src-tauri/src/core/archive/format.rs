@@ -47,13 +47,22 @@ mod tests {
 
     #[test]
     fn detects_zip() {
-        assert_eq!(ArchiveFormat::from_filename("data.zip"), Some(ArchiveFormat::Zip));
-        assert_eq!(ArchiveFormat::from_filename("DATA.ZIP"), Some(ArchiveFormat::Zip));
+        assert_eq!(
+            ArchiveFormat::from_filename("data.zip"),
+            Some(ArchiveFormat::Zip)
+        );
+        assert_eq!(
+            ArchiveFormat::from_filename("DATA.ZIP"),
+            Some(ArchiveFormat::Zip)
+        );
     }
 
     #[test]
     fn detects_tar() {
-        assert_eq!(ArchiveFormat::from_filename("backup.tar"), Some(ArchiveFormat::Tar));
+        assert_eq!(
+            ArchiveFormat::from_filename("backup.tar"),
+            Some(ArchiveFormat::Tar)
+        );
     }
 
     #[test]
@@ -62,7 +71,10 @@ mod tests {
             ArchiveFormat::from_filename("backup.tar.gz"),
             Some(ArchiveFormat::TarGz)
         );
-        assert_eq!(ArchiveFormat::from_filename("backup.tgz"), Some(ArchiveFormat::TarGz));
+        assert_eq!(
+            ArchiveFormat::from_filename("backup.tgz"),
+            Some(ArchiveFormat::TarGz)
+        );
     }
 
     #[test]

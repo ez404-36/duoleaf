@@ -16,6 +16,11 @@ export interface Bookmark {
   readonly path: string;
   /** Alias хоста — только для remote-закладок. */
   readonly alias?: string;
+  /**
+   * Тип пути в избранном. Отсутствует в записях, сохранённых до появления
+   * файлов в избранном; такие записи — каталоги (старая модель закладок).
+   */
+  readonly entryKind?: "directory" | "file";
 }
 
 /** Строит цель закладки из источника панели и пути. */
@@ -72,11 +77,14 @@ export function isBookmark(value: unknown): value is Bookmark {
   const v = value as Record<string, unknown>;
   const kindOk = v.kind === "local" || v.kind === "remote";
   const aliasOk = v.kind === "remote" ? typeof v.alias === "string" : true;
+  const entryKindOk =
+    v.entryKind === undefined || v.entryKind === "directory" || v.entryKind === "file";
   return (
     typeof v.id === "string" &&
     typeof v.name === "string" &&
     kindOk &&
     typeof v.path === "string" &&
-    aliasOk
+    aliasOk &&
+    entryKindOk
   );
 }

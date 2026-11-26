@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { FileEntry, FileKind } from "@/types/sftp";
 import type { RowHandlers } from "@/lib/panelRowHandlers";
@@ -84,5 +84,24 @@ describe("FileTiles", () => {
     expect(handlers.onClick).toHaveBeenCalledTimes(1);
     await user.dblClick(tile);
     expect(handlers.onDouble).toHaveBeenCalled();
+  });
+
+  it("ПКМ по фону сетки вызывает фоновое меню", () => {
+    const onBackgroundContextMenu = vi.fn();
+    renderWithProviders(
+      <FileTiles
+        entries={[entry("a.txt")]}
+        cursor={null}
+        selected={new Set()}
+        size="small"
+        handlers={makeHandlers()}
+        onBackgroundContextMenu={onBackgroundContextMenu}
+        idSuffix="left"
+      />,
+    );
+
+    fireEvent.contextMenu(screen.getByTestId("panel-tiles-left"));
+
+    expect(onBackgroundContextMenu).toHaveBeenCalledTimes(1);
   });
 });

@@ -62,11 +62,26 @@ node --experimental-strip-types scripts/generate-changelog.ts extract \
 
 ## Автообновление при DEB-релизах
 
-Встроенный Tauri updater на Linux предназначен для AppImage и не обновляет
-DEB, установленный через системный пакетный менеджер. В режиме ручных DEB-релизов
-`latest.json` не публикуется, поэтому обновление нужно проверять вручную
-или скачивать новый DEB. При возврате к Actions-релизам нужно вернуть
-AppImage/latest.json и включить Actions в настройках репозитория.
+> **TODO:** включим DEB-автообновление позже, после публикации репозитория.
+> Тогда public release assets можно будет скачивать updater-ом без авторизации.
+
+Tauri updater поддерживает и DEB: установленный из DEB бинарь выбирает target
+`linux-x86_64-deb`, скачивает подписанный `.deb`, проверяет подпись и вызывает
+`dpkg -i` через `pkexec`/graphical sudo. Для этого в `latest.json` должен быть
+отдельный блок именно для этого target.
+
+ProcMix работает не «из-за Actions» и не «из-за публичного репозитория» как
+таковых: Actions только автоматизируют сборку и загрузку артефактов, а публичный
+репозиторий даёт неавторизованную HTTPS-ссылку. Ключевое условие — опубликованный
+`latest.json` с блоком `linux-x86_64-deb`, корректным URL и валидной minisign-
+подписью DEB. Такой релиз можно собрать и опубликовать вручную.
+
+В текущем режиме Duoleaf автообновление не активно, потому что публикуется
+только неподписанный артефакт без `latest.json`. Чтобы включить DEB-updater
+вручную, нужно собрать DEB с `bundle.createUpdaterArtifacts: true` и локальным
+приватным ключом, загрузить `.deb` и `.deb.sig`, а затем опубликовать
+`latest.json` с target `linux-x86_64-deb`. Для приватного репозитория
+потребуется авторизованный endpoint или внешний хост артефактов.
 
 ## Отключённая инфраструктура
 
@@ -75,5 +90,5 @@ AppImage/latest.json и включить Actions в настройках реп�
 - `.github/workflows/auto-tag-release.yml` — сохранён для будущего auto-tagging.
 - GitHub API репозитория сейчас возвращает `"enabled": false`.
 - `TAURI_SIGNING_PRIVATE_KEY` остаётся настроенным в GitHub Secrets.
-- `bundle.createUpdaterArtifacts` временно выключен (`false`), потому что локально собирается только DEB.
-  При возврате к Actions-релизам с AppImage/latest.json включите его снова (`true`).
+- `bundle.createUpdaterArtifacts` временно выключен (`false`), поэтому локальный
+  DEB не подписывается для updater и `latest.json` не генерируется.

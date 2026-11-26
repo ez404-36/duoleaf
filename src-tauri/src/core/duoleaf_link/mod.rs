@@ -21,4 +21,6 @@ pub mod tls;
 pub mod token;
 pub mod webui;
 
-pub use service::{DuoleafLinkEndpoint, DuoleafLinkService, DuoleafLinkStartError, DuoleafLinkStatus};
+pub use service::{
+    DuoleafLinkEndpoint, DuoleafLinkService, DuoleafLinkStartError, DuoleafLinkStatus,
+};

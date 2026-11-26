@@ -12,9 +12,7 @@
  * соответствует УМЕНЬШЕНИЮ ширины следующей колонки.
  */
 import { useCallback, useRef } from "react";
-import type { ColumnKey } from "@/lib/columns";
-
-type FixedColumn = Exclude<ColumnKey, "name">;
+import type { ToggleableColumnKey } from "@/lib/columns";
 
 export interface ColumnResizeController {
   /**
@@ -23,7 +21,7 @@ export interface ColumnResizeController {
    * направление (используется для разделителя после `name`).
    */
   onResizeStart: (
-    col: FixedColumn,
+    col: ToggleableColumnKey,
     startWidth: number,
     e: React.PointerEvent,
     sign?: number,
@@ -31,12 +29,12 @@ export interface ColumnResizeController {
 }
 
 export function useColumnResize(
-  onResize: (col: FixedColumn, px: number) => void,
+  onResize: (col: ToggleableColumnKey, px: number) => void,
 ): ColumnResizeController {
   // Активная сессия перетаскивания. Ref, чтобы обработчики документа читали
   // свежие значения без пересоздания.
   const drag = useRef<{
-    col: FixedColumn;
+    col: ToggleableColumnKey;
     startX: number;
     startWidth: number;
     sign: number;
@@ -57,7 +55,7 @@ export function useColumnResize(
   }, []);
 
   const onResizeStart = useCallback(
-    (col: FixedColumn, startWidth: number, e: React.PointerEvent, sign = 1) => {
+    (col: ToggleableColumnKey, startWidth: number, e: React.PointerEvent, sign = 1) => {
       e.preventDefault();
       e.stopPropagation();
       // Завершаем предыдущую сессию, если она осталась активной (страховка от

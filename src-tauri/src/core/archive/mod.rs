@@ -116,7 +116,9 @@ pub fn create_local(dest: &Path, entries: &[ArchiveEntry]) -> Result<(), Archive
 
     for entry in entries {
         if !entry.path.exists() {
-            return Err(ArchiveError::SourceMissing(entry.path.display().to_string()));
+            return Err(ArchiveError::SourceMissing(
+                entry.path.display().to_string(),
+            ));
         }
     }
 

@@ -130,7 +130,10 @@ mod tests {
     fn home_target_detected_with_helper() {
         assert!(is_root_or_home_delete_target("/home/user", "/home/user"));
         assert!(is_root_or_home_delete_target("/home/user/", "/home/user"));
-        assert!(!is_root_or_home_delete_target("/home/user/docs", "/home/user"));
+        assert!(!is_root_or_home_delete_target(
+            "/home/user/docs",
+            "/home/user"
+        ));
     }
 
     #[test]

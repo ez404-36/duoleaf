@@ -39,6 +39,11 @@ export interface HostSelectorProps {
    * (см. `HostKeyPrompt`) — этот компонент только сообщает о намерении.
    */
   readonly onSelect: (source: PanelSource) => void;
+  /**
+   * Блокирует триггер и открытый popover (напр. пока идёт SSH-handshake).
+   * Опционален: селекторы без внешнего процесса остаются интерактивными.
+   */
+  readonly disabled?: boolean | undefined;
   /** Переопределение зависимостей (тесты). */
   readonly deps?: HostSelectorDeps;
 }
@@ -56,6 +61,7 @@ function cx(...classes: Array<string | undefined | false>): string {
 export function HostSelector({
   source,
   onSelect,
+  disabled = false,
   deps = defaultDeps,
 }: HostSelectorProps): JSX.Element {
   const { t } = useSettings();
@@ -69,8 +75,19 @@ export function HostSelector({
   const [connectError, setConnectError] = useState<string | null>(null);
   const [connectBusy, setConnectBusy] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  // Синхронизируем открытие с блокировкой во время рендера (рекомендация
+  // React для «производного» состояния): effect с setOpen(false) дает лишний
+  // каскадный рендер и запрещен конвенцией lint.
+  const [prevDisabled, setPrevDisabled] = useState(disabled);
   const createHost = deps.createHost ?? sshInventory.createHost;
   const setPassword = deps.setPassword ?? sshInventory.setPassword;
+
+  if (prevDisabled !== disabled) {
+    setPrevDisabled(disabled);
+    if (disabled) {
+      setOpen(false);
+    }
+  }
 
   // Ленивая загрузка списка хостов при первом открытии — синхронизация с
   // внешним хранилищем (~/.ssh/config), допустимое использование эффекта.
@@ -215,6 +232,7 @@ export function HostSelector({
         aria-label={t("hostSelector.open")}
         aria-haspopup="true"
         aria-expanded={open}
+        disabled={disabled}
         data-testid="host-selector-trigger"
         onClick={(e) => {
           e.stopPropagation();

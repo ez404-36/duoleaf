@@ -247,10 +247,7 @@ pub fn error_code(error: &NativeMtpError) -> FsErrorCode {
 #[must_use]
 pub fn usb_error_code(message: &str) -> FsErrorCode {
     let lower = message.to_lowercase();
-    if lower.contains("busy")
-        || lower.contains("access denied")
-        || lower.contains("exclusive")
-    {
+    if lower.contains("busy") || lower.contains("access denied") || lower.contains("exclusive") {
         FsErrorCode::MtpExclusiveAccess
     } else {
         FsErrorCode::Other
@@ -786,7 +783,9 @@ impl MtpPool {
                 None => match self.opener.open(&device.key).await {
                     Ok(device) => device,
                     Err(error) => {
-                        result.inaccessible.push(inaccessible_device(device, &error));
+                        result
+                            .inaccessible
+                            .push(inaccessible_device(device, &error));
                         continue;
                     }
                 },
@@ -974,10 +973,7 @@ mod tests {
             usb_error_code("interface is busy (errno 16)"),
             FsErrorCode::MtpExclusiveAccess
         );
-        assert_eq!(
-            usb_error_code("weird usb failure"),
-            FsErrorCode::Other
-        );
+        assert_eq!(usb_error_code("weird usb failure"), FsErrorCode::Other);
     }
 
     #[tokio::test]
@@ -996,9 +992,9 @@ mod tests {
             }
 
             async fn open(&self, _key: &DeviceKey) -> Result<Arc<dyn MtpDeviceOps>, MtpError> {
-                Err(MtpError::Device(NativeMtpError::Io(
-                    std::io::Error::other("Device or resource busy"),
-                )))
+                Err(MtpError::Device(NativeMtpError::Io(std::io::Error::other(
+                    "Device or resource busy",
+                ))))
             }
         }
 

@@ -11,6 +11,7 @@ import * as fs from "@/services/fs";
 import * as sshInventory from "@/services/sshInventory";
 import { fetchDeviceDir, fetchDeviceFile, listenDuoleafLinkEvents } from "@/services/duoleafLink";
 import { openFileWithDefaultApp } from "@/services/opener";
+import { openLocalTerminal } from "@/services/terminal";
 import type { DeviceDirSnapshot } from "@/types/duoleafLink";
 import { copyTextToClipboard } from "@/services/clipboard";
 import { joinPath } from "@/lib/fsPath";
@@ -312,7 +313,12 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
       if (source.kind === "mtp") {
         return fs.viewMtpFile(source, path);
       }
-      return Promise.reject(new Error("Просмотр remote-файлов подключается позже"));
+      if (source.kind === "remote") {
+        return fs.viewRemoteFile(source, path);
+      }
+      return Promise.reject(
+        new Error("Просмотр недоступен для расшаренных папок устройств"),
+      );
     },
     openFileWithDefault: (source, path) => {
       if (source.kind !== "local") {
@@ -322,6 +328,7 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
       }
       return openFileWithDefaultApp(path);
     },
+    openTerminal: (path) => openLocalTerminal(path),
     writeFile: (source, path, contents) => {
       if (source.kind === "local") {
         return fs.writeTextFile(path, contents);
@@ -360,7 +367,9 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
     disconnectMtpDevice: (deviceId) => fs.disconnectMtpDevice(deviceId),
     mountDisk: (device) => fs.mountDisk(device),
     unmountDisk: (device) => fs.unmountDisk(device),
-    connect: (alias, trustUnknown) => sshInventory.connect(alias, trustUnknown),
+    connect: (alias, trustUnknown, user, connectId) =>
+      sshInventory.connect(alias, trustUnknown, user, connectId),
+    cancelConnect: (connectId) => sshInventory.cancelConnect(connectId),
     setPassword: (alias, password) => sshInventory.setPassword(alias, password),
     remoteHomeDir: (alias) => fs.remoteHomeDir(alias),
     listenLinkEvents: listenDuoleafLinkEvents,

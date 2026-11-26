@@ -339,7 +339,12 @@ async fn try_agent(handle: &mut client::Handle<ClientHandler>, user: &str) -> bo
     let Ok(identities) = agent.request_identities().await else {
         return false;
     };
-    let hash = handle.best_supported_rsa_hash().await.ok().flatten().flatten();
+    let hash = handle
+        .best_supported_rsa_hash()
+        .await
+        .ok()
+        .flatten()
+        .flatten();
     for identity in identities {
         let public_key = identity.public_key().into_owned();
         if let Ok(result) = handle
@@ -362,7 +367,12 @@ async fn try_key_file(
 ) -> Result<bool, ConnectionError> {
     let key = russh::keys::load_secret_key(path, None)
         .map_err(|e| ConnectionError::KeyLoad(e.to_string()))?;
-    let hash = handle.best_supported_rsa_hash().await.ok().flatten().flatten();
+    let hash = handle
+        .best_supported_rsa_hash()
+        .await
+        .ok()
+        .flatten()
+        .flatten();
     let key_with_hash = russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key), hash);
     Ok(handle
         .authenticate_publickey(user, key_with_hash)
@@ -425,17 +435,32 @@ mod tests {
             fingerprint: "SHA256:abc".into(),
         })
         .to_string();
-        assert!(!unknown.contains("Unknown"), "утечка имени варианта: {unknown}");
-        assert!(!unknown.contains("fingerprint:"), "утечка имени поля: {unknown}");
-        assert!(unknown.contains("SHA256:abc"), "отпечаток сохранён: {unknown}");
+        assert!(
+            !unknown.contains("Unknown"),
+            "утечка имени варианта: {unknown}"
+        );
+        assert!(
+            !unknown.contains("fingerprint:"),
+            "утечка имени поля: {unknown}"
+        );
+        assert!(
+            unknown.contains("SHA256:abc"),
+            "отпечаток сохранён: {unknown}"
+        );
 
         let changed = ConnectionError::HostKeyRejected(HostKeyDecision::Changed {
             fingerprint: "SHA256:new".into(),
             known_key_type: "ssh-ed25519".into(),
         })
         .to_string();
-        assert!(!changed.contains("Changed"), "утечка имени варианта: {changed}");
-        assert!(!changed.contains("known_key_type"), "утечка имени поля: {changed}");
+        assert!(
+            !changed.contains("Changed"),
+            "утечка имени варианта: {changed}"
+        );
+        assert!(
+            !changed.contains("known_key_type"),
+            "утечка имени поля: {changed}"
+        );
         assert!(changed.contains("SHA256:new"));
         assert!(changed.contains("ssh-ed25519"));
     }
@@ -488,7 +513,10 @@ mod tests {
             fingerprint: "SHA256:abc".into(),
         });
         assert_eq!(
-            unknown.fs_error_params().get("fingerprint").map(String::as_str),
+            unknown
+                .fs_error_params()
+                .get("fingerprint")
+                .map(String::as_str),
             Some("SHA256:abc")
         );
 
@@ -497,7 +525,10 @@ mod tests {
             known_key_type: "ssh-ed25519".into(),
         });
         let params = changed.fs_error_params();
-        assert_eq!(params.get("fingerprint").map(String::as_str), Some("SHA256:new"));
+        assert_eq!(
+            params.get("fingerprint").map(String::as_str),
+            Some("SHA256:new")
+        );
         assert_eq!(
             params.get("knownKeyType").map(String::as_str),
             Some("ssh-ed25519")

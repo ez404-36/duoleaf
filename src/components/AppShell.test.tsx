@@ -112,18 +112,33 @@ describe("AppShell", () => {
     expect(button).not.toHaveTextContent("Настройки");
   });
 
-  it("звезда избранного стоит справа от названия и открывает HotlistDialog", async () => {
+  it("звезда избранного стоит справа от названия и открывает избранное", async () => {
     const user = userEvent.setup();
     renderWithProviders(
       <AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />,
     );
     const brand = screen.getByText("Duoleaf");
-    const star = screen.getByTestId("hotlist-button");
+    const star = screen.getByTestId("favorites-button");
     expect(brand.compareDocumentPosition(star)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(star).toBeInTheDocument();
     await screen.findByTestId("dual-panel");
     await user.click(star);
-    expect(await screen.findByTestId("hotlist-dialog")).toBeInTheDocument();
+    expect(await screen.findByTestId("favorites-dialog")).toBeInTheDocument();
+  });
+
+  it("иконка истории стоит справа от звезды и открывает историю", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />,
+    );
+    const star = screen.getByTestId("favorites-button");
+    const history = screen.getByTestId("history-button");
+    expect(star.compareDocumentPosition(history)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(history.querySelector("svg")).toBeInTheDocument();
+    await screen.findByTestId("dual-panel");
+    await user.click(history);
+    expect(await screen.findByTestId("history-dialog")).toBeInTheDocument();
+    expect(screen.queryByTestId("favorites-dialog")).not.toBeInTheDocument();
   });
 
   it("кнопка «Устройство» открывает диалог Duoleaf Link", async () => {

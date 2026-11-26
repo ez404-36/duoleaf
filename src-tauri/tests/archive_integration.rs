@@ -103,7 +103,10 @@ async fn remote_tree_archive_transit_roundtrip() {
     let out = work.join("out");
     archive::extract_local(&back, &out).expect("extract archive");
 
-    assert_eq!(std::fs::read(out.join("data").join("a.txt")).unwrap(), b"alpha");
+    assert_eq!(
+        std::fs::read(out.join("data").join("a.txt")).unwrap(),
+        b"alpha"
+    );
     assert_eq!(
         std::fs::read(out.join("data").join("sub").join("b.txt")).unwrap(),
         b"beta"

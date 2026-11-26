@@ -17,7 +17,5 @@ pub use auth::{AuthConfig, AuthMethodKind};
 pub use connection::{
     reject_unknown_policy, trust_all_policy, ConnectionError, SshConnection, TofuPolicy,
 };
-pub use known_hosts::{
-    HostKeyDecision, HostKeyVerifier, KnownHostsEntry, KnownHostsError,
-};
+pub use known_hosts::{HostKeyDecision, HostKeyVerifier, KnownHostsEntry, KnownHostsError};
 pub use pool::{PoolConfig, PoolError, SessionPool};

@@ -188,11 +188,7 @@ impl CommandError {
 
     /// Строит ошибку с кодом и параметрами подстановки шаблона.
     #[must_use]
-    pub fn with_params(
-        code: FsErrorCode,
-        params: ErrorParams,
-        message: impl Into<String>,
-    ) -> Self {
+    pub fn with_params(code: FsErrorCode, params: ErrorParams, message: impl Into<String>) -> Self {
         Self {
             code,
             params,
@@ -373,14 +369,35 @@ mod tests {
             (FsErrorCode::SshInvalidAlias, "\"sshInvalidAlias\""),
             (FsErrorCode::SshAliasExists, "\"sshAliasExists\""),
             (FsErrorCode::SshAliasNotFound, "\"sshAliasNotFound\""),
-            (FsErrorCode::ArchiveUnknownFormat, "\"archiveUnknownFormat\""),
-            (FsErrorCode::ArchiveSourceMissing, "\"archiveSourceMissing\""),
+            (
+                FsErrorCode::ArchiveUnknownFormat,
+                "\"archiveUnknownFormat\"",
+            ),
+            (
+                FsErrorCode::ArchiveSourceMissing,
+                "\"archiveSourceMissing\"",
+            ),
             (FsErrorCode::ArchiveUnsafeEntry, "\"archiveUnsafeEntry\""),
-            (FsErrorCode::SearchInvalidPattern, "\"searchInvalidPattern\""),
-            (FsErrorCode::DuoleafLinkAlreadyRunning, "\"duoleafLinkAlreadyRunning\""),
-            (FsErrorCode::DuoleafLinkNoNetwork, "\"duoleafLinkNoNetwork\""),
-            (FsErrorCode::DuoleafLinkStartFailed, "\"duoleafLinkStartFailed\""),
-            (FsErrorCode::DuoleafLinkPortInUse, "\"duoleafLinkPortInUse\""),
+            (
+                FsErrorCode::SearchInvalidPattern,
+                "\"searchInvalidPattern\"",
+            ),
+            (
+                FsErrorCode::DuoleafLinkAlreadyRunning,
+                "\"duoleafLinkAlreadyRunning\"",
+            ),
+            (
+                FsErrorCode::DuoleafLinkNoNetwork,
+                "\"duoleafLinkNoNetwork\"",
+            ),
+            (
+                FsErrorCode::DuoleafLinkStartFailed,
+                "\"duoleafLinkStartFailed\"",
+            ),
+            (
+                FsErrorCode::DuoleafLinkPortInUse,
+                "\"duoleafLinkPortInUse\"",
+            ),
             (FsErrorCode::MtpDeviceBusy, "\"mtpDeviceBusy\""),
             (FsErrorCode::MtpDeviceGone, "\"mtpDeviceGone\""),
             (FsErrorCode::MtpExclusiveAccess, "\"mtpExclusiveAccess\""),

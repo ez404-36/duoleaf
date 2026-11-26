@@ -1,0 +1,44 @@
+/*
+ * Та же геометрия/стиль, что кнопки `ViewModeToolbar`, — обе группы icon-only
+ * кнопок должны выглядеть единообразно (размер, ховер, фокус).
+ */
+.button {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+}
+
+/* Отдельный токен вместо warning: звезда — навигационный акцент, не ошибка. */
+.star {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-favorite);
+}
+
+/* История — нейтральный header-акцент; цвет берёт иконка из currentColor. */
+.headerIcon {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-muted);
+  /*
+   * Оптическое выравнивание пары «заливка/контур»: контурные часы без сдвига
+   * кажутся приподнятыми относительно массивной звезды. Полпикселя достаточно,
+   * чтобы выровнялись визуальные массы, но сетка кнопки не изменилась.
+   */
+  transform: translateY(0.5px);
+}
+
+/*
+ * Иконки — отдельные 16px блоки: SVG не наследует text baseline/line-height,
+ * поэтому звезда и часы центрируются в одной геометрии 28px-кнопки.
+ */
+.star svg,
+.headerIcon svg {
+  display: block;
+}

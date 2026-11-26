@@ -83,7 +83,11 @@ impl KnownHostsEntry {
 /// `known_key_type`) сериализуются в camelCase, как того ожидает зеркальный
 /// TS-тип `HostKeyDecision` (`src/types/hostKey.ts`, поле `knownKeyType`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "decision", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "decision",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
 pub enum HostKeyDecision {
     /// Ключ известен и совпадает — можно подключаться без вопросов.
     Trusted,
@@ -148,7 +152,10 @@ impl HostKeyVerifier {
     /// Парсит содержимое файла `known_hosts` в верификатор.
     #[must_use]
     pub fn parse(content: &str) -> Self {
-        let entries = content.lines().filter_map(KnownHostsEntry::parse_line).collect();
+        let entries = content
+            .lines()
+            .filter_map(KnownHostsEntry::parse_line)
+            .collect();
         Self { entries }
     }
 
@@ -188,8 +195,11 @@ impl HostKeyVerifier {
         presented_key_base64: &str,
         fingerprint: &str,
     ) -> HostKeyDecision {
-        let matching: Vec<&KnownHostsEntry> =
-            self.entries.iter().filter(|e| e.matches_host(host)).collect();
+        let matching: Vec<&KnownHostsEntry> = self
+            .entries
+            .iter()
+            .filter(|e| e.matches_host(host))
+            .collect();
 
         if matching.is_empty() {
             return HostKeyDecision::Unknown {
@@ -198,9 +208,9 @@ impl HostKeyVerifier {
         }
 
         // Есть запись для хоста: точное совпадение типа+ключа → доверяем.
-        let exact = matching.iter().any(|e| {
-            e.key_type == presented_key_type && e.key_base64 == presented_key_base64
-        });
+        let exact = matching
+            .iter()
+            .any(|e| e.key_type == presented_key_type && e.key_base64 == presented_key_base64);
         if exact {
             return HostKeyDecision::Trusted;
         }
@@ -313,7 +323,10 @@ mod tests {
     #[test]
     fn decide_trusted_on_exact_match() {
         let v = verifier_with("web", KEY_A);
-        assert_eq!(v.decide("web", ED25519, KEY_A, FP), HostKeyDecision::Trusted);
+        assert_eq!(
+            v.decide("web", ED25519, KEY_A, FP),
+            HostKeyDecision::Trusted
+        );
     }
 
     #[test]
@@ -387,7 +400,10 @@ mod tests {
             key_type: ED25519.into(),
             key_base64: KEY_A.into(),
         });
-        assert_eq!(v.decide("web", ED25519, KEY_A, FP), HostKeyDecision::Trusted);
+        assert_eq!(
+            v.decide("web", ED25519, KEY_A, FP),
+            HostKeyDecision::Trusted
+        );
     }
 
     #[test]
@@ -408,7 +424,10 @@ mod tests {
         };
         HostKeyVerifier::append_to_file(&path, &entry).unwrap();
         let v = HostKeyVerifier::load(&path).unwrap();
-        assert_eq!(v.decide("web", ED25519, KEY_A, FP), HostKeyDecision::Trusted);
+        assert_eq!(
+            v.decide("web", ED25519, KEY_A, FP),
+            HostKeyDecision::Trusted
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -211,7 +211,11 @@ mod tests {
         store.push(local("/a"), 100);
         store.push(local("/b"), 200);
         store.push(local("/a"), 300);
-        assert_eq!(store.len(), 2, "повторный визит не должен создавать дубликат");
+        assert_eq!(
+            store.len(),
+            2,
+            "повторный визит не должен создавать дубликат"
+        );
         let paths: Vec<&str> = store.list().iter().map(|e| e.target.path()).collect();
         assert_eq!(paths, ["/a", "/b"]);
         assert_eq!(store.list()[0].visited_at, 300);
@@ -222,7 +226,11 @@ mod tests {
         let mut store = HistoryStore::new();
         store.push(local("/data"), 1);
         store.push(remote("web", "/data"), 2);
-        assert_eq!(store.len(), 2, "local и remote с одним путём — разные записи");
+        assert_eq!(
+            store.len(),
+            2,
+            "local и remote с одним путём — разные записи"
+        );
     }
 
     #[test]

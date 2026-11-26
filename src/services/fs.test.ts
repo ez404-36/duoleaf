@@ -35,6 +35,7 @@ import {
   listMtpDevices,
   viewLocalFile,
   viewMtpFile,
+  viewRemoteFile,
 } from "./fs";
 
 const invokeMock = vi.mocked(invoke);
@@ -392,6 +393,37 @@ describe("viewLocalFile", () => {
   it("бросает при некорректном контенте", async () => {
     invokeMock.mockResolvedValueOnce({ kind: "weird" });
     await expect(viewLocalFile("/f")).rejects.toThrow("неожиданного формата");
+  });
+});
+
+describe("viewRemoteFile", () => {
+  it("вызывает fs_remote_view с alias/path/user", async () => {
+    invokeMock.mockResolvedValueOnce({ kind: "text", text: "hi" });
+    await expect(viewRemoteFile(remote, "/srv/f.txt")).resolves.toEqual({
+      kind: "text",
+      text: "hi",
+    });
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_view", {
+      alias: "web",
+      path: "/srv/f.txt",
+      user: null,
+    });
+  });
+
+  it("передаёт эффективного пользователя сессии", async () => {
+    invokeMock.mockResolvedValueOnce({ kind: "text", text: "x" });
+    const source: PanelSource = { kind: "remote", alias: "web", user: "deploy" };
+    await expect(viewRemoteFile(source, "/f")).resolves.toEqual({ kind: "text", text: "x" });
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_view", {
+      alias: "web",
+      path: "/f",
+      user: "deploy",
+    });
+  });
+
+  it("бросает при некорректном контенте", async () => {
+    invokeMock.mockResolvedValueOnce({ kind: "weird" });
+    await expect(viewRemoteFile(remote, "/f")).rejects.toThrow("неожиданного формата");
   });
 });
 

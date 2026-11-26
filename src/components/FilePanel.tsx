@@ -7,6 +7,8 @@ import type {
 } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FileEntry } from "@/types/sftp";
+import type { Bookmark, BookmarkTarget } from "@/types/bookmarks";
+import { findBookmarkForTarget, targetOf } from "@/types/bookmarks";
 import type { PanelController } from "@/hooks/usePanel";
 import type { DragEntry, DragPayload } from "@/lib/dragPayload";
 import { DRAG_MIME, decodeDragPayload, encodeDragPayload } from "@/lib/dragPayload";
@@ -14,7 +16,7 @@ import { isRoot, joinPath } from "@/lib/fsPath";
 import { fsErrorText } from "@/lib/fsErrorText";
 import { usePanelColumns } from "@/hooks/usePanelColumns";
 import { useColumnResize } from "@/hooks/useColumnResize";
-import type { ColumnKey } from "@/lib/columns";
+import type { ColumnKey, ToggleableColumnKey } from "@/lib/columns";
 import {
   gridTemplate,
   maxWidthForColumn,
@@ -24,6 +26,7 @@ import {
 } from "@/lib/columns";
 import { formatMtime, formatPermissions, formatSize } from "@/lib/fileSort";
 import { Button } from "@/ui/Button";
+import type { RemoteSource } from "@/types/panel";
 import { describeSource } from "@/types/panel";
 import type { RowHandlers } from "@/lib/panelRowHandlers";
 import { useSettings } from "@/settings/useSettings";
@@ -40,7 +43,7 @@ import { PathInput } from "./PathInput";
 import { PanelActionsBar } from "./PanelActionsBar";
 import type { PanelActions } from "./PanelActionsBar";
 import { ContextMenu } from "./ContextMenu";
-import type { ContextMenuItem } from "./ContextMenu";
+import type { ContextMenuEntry } from "./ContextMenu";
 import { FileTypeIcon } from "./fileIcon";
 import FolderIcon from "@/assets/icons/folder.svg?react";
 import iconStyles from "./fileIcon.module.css";
@@ -97,14 +100,14 @@ export interface FilePanelProps {
    * записи, не входящей в текущее выделение, сначала делает её единственным
    * выделением (как в проводниках ОС), затем строит меню для новой цели.
    */
-  readonly contextMenuItems?: (entry: FileEntry) => readonly ContextMenuItem[];
+  readonly contextMenuItems?: (entry: FileEntry) => readonly ContextMenuEntry[];
   /**
    * Пункты контекстного меню фона панели (ПКМ по пустой области списка, не по
    * записи) — обычно «Вставить» из буфера обмена. Если не задан или пуст,
    * фоновое меню не открывается. ПКМ по фону не меняет выделение (в отличие от
    * ПКМ по записи).
    */
-  readonly backgroundContextMenuItems?: readonly ContextMenuItem[];
+  readonly backgroundContextMenuItems?: readonly ContextMenuEntry[];
   /**
    * Имена записей, помеченных как «вырезанные» (cut) в буфере обмена — строки
    * затемняются до вставки. Пустое множество = ничего не затемнять. Задаётся
@@ -118,6 +121,20 @@ export interface FilePanelProps {
    * (не при листинге — см. `useDirCounts`).
    */
    readonly countDir?: CountDir;
+  /**
+   * Текущий снимок избранного (закладок), привязанный к источникам панелей.
+   * Нужен только в режиме списка: по нему колонка «Избранное» показывает
+   * состояние каждой строки. Если не задан — все кнопки считаются неактивными.
+   */
+  readonly favorites?: readonly Bookmark[];
+  /**
+   * Переключает избранное для целевого пути строки (добавляет/удаляет).
+   * Если не задан — кнопки в колонке не рендерятся (одиночный рендер/тесты).
+   */
+  readonly onToggleFavorite?: (
+    target: BookmarkTarget,
+    entryKind: "directory" | "file",
+  ) => void;
   /**
    * Загрузчик детей директории для режима «дерево» (привязан к источнику
    * панели) — используется и для корня ФС источника, и для любой
@@ -136,9 +153,26 @@ export interface FilePanelProps {
    * смысла (ошибка листинга локальной ФС не лечится переподключением).
    */
   readonly onReconnect?: () => void;
+
+  /**
+   * Remote-источник, к которому СЕЙЧАС идёт SSH-подключение этой панели
+   * (handshake `connect` ещё в полёте — источник панели ещё не сменён).
+   * `null`/`undefined` — подключения нет: панель показывает обычный листинг.
+   * Задаётся менеджером (`DualPanelManager`), который владеет флоу
+   * подключения; на время подключения контент панели заменяется лоадером —
+   * иначе пользователь видит старый листинг без каких-либо признаков
+   * активности и воспринимает долгий handshake как зависание приложения.
+   */
+  readonly connectingSource?: RemoteSource | null;
+  /**
+   * Отмена активной попытки подключения (кнопка в бейдже «Подключение к
+   * {alias}…»). Задаётся менеджером вместе с `connectingSource`; без него
+   * бейдж показывается без кнопки (DI-тесты/мягкая деградация).
+   */
+  readonly onCancelConnecting?: () => void;
 }
 
-const COLUMN_LABEL: Record<ColumnKey, MessageKey> = {
+const COLUMN_LABEL: Record<Exclude<ColumnKey, "favorites">, MessageKey> = {
   name: "column.name",
   size: "column.size",
   perms: "column.perms",
@@ -172,6 +206,8 @@ function cellValue(
       return formatPermissions(entry.permissions);
     case "mtime":
       return formatMtime(entry.mtime);
+    case "favorites":
+      return "";
   }
 }
 
@@ -189,8 +225,12 @@ export function FilePanel({
   backgroundContextMenuItems,
   cutNames,
   countDir,
+  favorites,
+  onToggleFavorite,
   loadChildren,
   onReconnect,
+  connectingSource,
+  onCancelConnecting,
 }: FilePanelProps): JSX.Element {
   const { t, viewMode } = useSettings();
   const columns = usePanelColumns(panel.source);
@@ -198,7 +238,7 @@ export function FilePanel({
   // рамками видимой области панели (нельзя растянуть колонку за край).
   const columnsRef = useRef<HTMLDivElement>(null);
   const resize = useCallback(
-    (col: Exclude<ColumnKey, "name">, px: number) => {
+    (col: ToggleableColumnKey, px: number) => {
       const el = columnsRef.current;
       // clientWidth включает padding контейнера — грид-треки заполняют только
       // content box, поэтому горизонтальный padding нужно вычесть (0, если
@@ -441,7 +481,7 @@ export function FilePanel({
   };
 
   // Пункты для текущего открытого меню: фона (entry === null) или записи.
-  const contextMenuItemsForOpen = (menuEntry: FileEntry | null): readonly ContextMenuItem[] =>
+  const contextMenuItemsForOpen = (menuEntry: FileEntry | null): readonly ContextMenuEntry[] =>
     menuEntry === null ? (backgroundContextMenuItems ?? []) : (contextMenuItems?.(menuEntry) ?? []);
 
   // --- Drag and drop (copy-only) -----------------------------------------
@@ -562,6 +602,11 @@ export function FilePanel({
             data-testid="panel-columns"
           >
             {cols.map((col, index) => {
+              if (col === "favorites") {
+                // Служебная колонка без заголовка: место резервирует только
+                // grid-трек, кнопка появляется на hover строки.
+                return <div key={col} className={styles.colCell} />;
+              }
               const sortKey = sortKeyForColumn(col);
               // Разделитель после `col` всегда ресайзит СЛЕДУЮЩУЮ колонку (не
               // саму `col`) со знаком -1: т.к. `name` — единственная гибкая
@@ -625,7 +670,25 @@ export function FilePanel({
         </div>
       )}
 
-      {panel.loading && panel.entries.length === 0 ? (
+      {connectingSource !== undefined && connectingSource !== null ? (
+        <div
+          className={styles.connecting}
+          role="status"
+          data-testid={`panel-connecting-${idSuffix ?? connectingSource.kind}`}
+        >
+          <span
+            className={styles.spinner}
+            aria-hidden="true"
+            data-testid={`panel-connecting-spinner-${idSuffix ?? connectingSource.kind}`}
+          />
+          <span>{t("hostSelector.connecting", { alias: connectingSource.alias })}</span>
+          {onCancelConnecting !== undefined && (
+            <Button size="sm" testId={`panel-connecting-cancel-${idSuffix ?? connectingSource.kind}`} onClick={onCancelConnecting}>
+              {t("hostSelector.cancel")}
+            </Button>
+          )}
+        </div>
+      ) : panel.loading && panel.entries.length === 0 ? (
         <div className={styles.loading}>{t("viewer.loading")}</div>
       ) : viewMode === "tree" ? (
         <FileTree
@@ -636,6 +699,7 @@ export function FilePanel({
           selected={panel.selected}
           {...(cutNames !== undefined ? { cutNames } : {})}
           handlers={rowHandlers}
+          onBackgroundContextMenu={hasBackgroundMenu ? onBackgroundContextMenu : undefined}
           onNavigate={(target) => void panel.navigateTo(target)}
           onSelectOutside={onTreeSelectOutside}
           onDropAt={onDropAtPath}
@@ -643,7 +707,13 @@ export function FilePanel({
         />
       ) : viewMode === "tilesSmall" || viewMode === "tilesLarge" ? (
         panel.sortedEntries.length === 0 && panel.error === null ? (
-          <div className={styles.empty}>{t("panel.empty")}</div>
+          <div
+            className={styles.empty}
+            onClick={onEmptyClick}
+            onContextMenu={hasBackgroundMenu ? onBackgroundContextMenu : undefined}
+          >
+            {t("panel.empty")}
+          </div>
         ) : (
           <FileTiles
             entries={panel.sortedEntries}
@@ -652,6 +722,7 @@ export function FilePanel({
             {...(cutNames !== undefined ? { cutNames } : {})}
             size={viewMode === "tilesLarge" ? "large" : "small"}
             handlers={rowHandlers}
+            onBackgroundContextMenu={hasBackgroundMenu ? onBackgroundContextMenu : undefined}
             idSuffix={idSuffix ?? panel.source.kind}
           />
         )
@@ -698,7 +769,11 @@ export function FilePanel({
                     <span className={cx(styles.name, styles.dirName)}>{UP_NAME}</span>
                   </span>
                 ) : (
-                  <span key={col} className={styles.mono} />
+                  col === "favorites" ? (
+                    <span key={col} className={styles.favoriteCell} />
+                  ) : (
+                    <span key={col} className={styles.mono} />
+                  )
                 ),
               )}
             </li>
@@ -757,6 +832,44 @@ export function FilePanel({
                       <span key={col} className={styles.nameCell}>
                         <FileTypeIcon entry={entry} />
                         <span className={cx(styles.name, isDir && styles.dirName)}>{value}</span>
+                      </span>
+                    );
+                  }
+                  const favoriteSupported =
+                    panel.source.kind === "local" || panel.source.kind === "remote";
+                  if (col === "favorites" && onToggleFavorite !== undefined && favoriteSupported) {
+                    const target = targetOf(panel.source, joinPath(panel.path, entry.name));
+                    const favorite = findBookmarkForTarget(favorites ?? [], target);
+                    const entryKind =
+                      favorite === undefined
+                        ? entry.kind === "directory"
+                          ? "directory"
+                          : "file"
+                        : (favorite.entryKind ?? "directory");
+                    const labelKey =
+                      favorite === undefined ? "favorite.add" : "favorite.remove";
+                    const label = t(labelKey, { name: entry.name });
+                    return (
+                      <span key={col} className={styles.favoriteCell}>
+                        <button
+                          type="button"
+                          className={cx(
+                            styles.favoriteButton,
+                            favorite !== undefined && styles.favoriteActive,
+                          )}
+                          aria-label={label}
+                          aria-pressed={favorite !== undefined}
+                          data-testid={`favorite-${entry.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            activate();
+                            onToggleFavorite(target, entryKind);
+                          }}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                          onDragStart={(e) => e.stopPropagation()}
+                        >
+                          <span aria-hidden="true" className={styles.favoriteIcon}>★</span>
+                        </button>
                       </span>
                     );
                   }

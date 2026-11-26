@@ -14,6 +14,7 @@ import {
   openUpdateDialog,
   type UpdateCheckResult,
 } from "@/update/updateStore";
+import { useAppVersion } from "@/update/useAppVersion";
 import { ToggleSwitch } from "@/ui/ToggleSwitch";
 import { Button } from "@/ui/Button";
 import { ShortcutCapture } from "./ShortcutCapture";
@@ -103,6 +104,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
   const [conflict, setConflict] = useState<string | null>(null);
   const [updateCheck, setUpdateCheck] = useState<UpdateCheckResult | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
+  const currentVersion = useAppVersion(true);
 
   // Назначение захваченной комбинации действию. Дубликат в том же действии —
   // no-op (не плодим одинаковые чипы). Конфликт с другим действием —
@@ -376,13 +378,23 @@ export function SettingsDialog({ onClose }: SettingsDialogProps): JSX.Element {
                 <section className={styles.section}>
                   <h3 className={styles.sectionTitle}>{t("settings.updates.title")}</h3>
                   <div className={styles.updateControls}>
-                    <Button
-                      disabled={updateBusy}
-                      onClick={() => void handleCheckForUpdate()}
-                      testId="settings-check-updates"
-                    >
-                      {updateBusy ? t("update.checking") : t("settings.updates.check")}
-                    </Button>
+                    <div className={styles.updateRow}>
+                      <Button
+                        disabled={updateBusy}
+                        onClick={() => void handleCheckForUpdate()}
+                        testId="settings-check-updates"
+                      >
+                        {updateBusy ? t("update.checking") : t("settings.updates.check")}
+                      </Button>
+                      <p
+                        className={styles.currentVersion}
+                        data-testid="settings-current-version"
+                      >
+                        {t("settings.updates.currentVersion", {
+                          version: currentVersion === null ? "—" : `v${currentVersion}`,
+                        })}
+                      </p>
+                    </div>
                     {updateCheck?.status === "up-to-date" && (
                       <p className={styles.updateStatusSuccess} role="status">
                         {t("settings.updates.upToDate")}

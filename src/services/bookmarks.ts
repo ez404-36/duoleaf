@@ -18,8 +18,13 @@ export async function listBookmarks(): Promise<Bookmark[]> {
 export async function addBookmark(
   target: BookmarkTarget,
   name?: string,
+  entryKind: "directory" | "file" = "directory",
 ): Promise<string> {
-  const result = await invoke("bookmarks_add", { target, name: name ?? null });
+  const result = await invoke("bookmarks_add", {
+    target,
+    name: name ?? null,
+    entryKind,
+  });
   if (typeof result !== "string") {
     throw new Error("bookmarks_add вернул данные неожиданного формата");
   }

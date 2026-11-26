@@ -10,7 +10,7 @@
 //! Remote-запись хранит `alias` + путь; local-запись — только путь (та же
 //! форма цели, что [`crate::storage::history::HistoryTarget`]). Дополнительно
 //! каждая запись хранит последнее действие ([`RecentFileAction`]):
-//! «открыт» (просмотр) или «изменён» (редактор).
+//! одна из: «открыт» (просмотр), «изменён» (редактор), «удалён», «перемещён».
 
 use std::fmt;
 
@@ -27,6 +27,10 @@ pub enum RecentFileAction {
     Opened,
     /// Файл изменён в редакторе (F4, сохранение).
     Edited,
+    /// Файл удалён (безвозвратно или в корзину).
+    Deleted,
+    /// Файл перемещён (F6 / вырезать-вставить).
+    Moved,
 }
 
 /// Цель записи: локальный путь или remote-путь (alias + путь). Та же форма,
@@ -230,7 +234,11 @@ mod tests {
         let mut store = RecentFileStore::new();
         store.push(local("/a.txt"), RecentFileAction::Opened, 100);
         store.push(local("/a.txt"), RecentFileAction::Edited, 200);
-        assert_eq!(store.len(), 1, "повторный доступ не должен создавать дубликат");
+        assert_eq!(
+            store.len(),
+            1,
+            "повторный доступ не должен создавать дубликат"
+        );
         assert_eq!(store.list()[0].action, RecentFileAction::Edited);
         assert_eq!(store.list()[0].accessed_at, 200);
     }
@@ -245,11 +253,24 @@ mod tests {
     }
 
     #[test]
+    fn accepts_deleted_and_moved_actions() {
+        let mut store = RecentFileStore::new();
+        store.push(local("/gone.txt"), RecentFileAction::Deleted, 100);
+        store.push(local("/moved.txt"), RecentFileAction::Moved, 200);
+        assert_eq!(store.list()[1].action, RecentFileAction::Deleted);
+        assert_eq!(store.list()[0].action, RecentFileAction::Moved);
+    }
+
+    #[test]
     fn push_distinguishes_local_and_remote_same_path() {
         let mut store = RecentFileStore::new();
         store.push(local("/data/app.log"), RecentFileAction::Opened, 1);
         store.push(remote("web", "/data/app.log"), RecentFileAction::Opened, 2);
-        assert_eq!(store.len(), 2, "local и remote с одним путём — разные записи");
+        assert_eq!(
+            store.len(),
+            2,
+            "local и remote с одним путём — разные записи"
+        );
     }
 
     #[test]
@@ -264,7 +285,11 @@ mod tests {
     fn push_truncates_tail_beyond_limit() {
         let mut store = RecentFileStore::new();
         for i in 0..(MAX_RECENT_FILES + 5) {
-            store.push(local(&format!("/p{i}.txt")), RecentFileAction::Opened, i as u64);
+            store.push(
+                local(&format!("/p{i}.txt")),
+                RecentFileAction::Opened,
+                i as u64,
+            );
         }
         assert_eq!(store.len(), MAX_RECENT_FILES);
         let paths: Vec<&str> = store.list().iter().map(|e| e.target.path()).collect();

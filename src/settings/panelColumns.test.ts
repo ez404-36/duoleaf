@@ -79,6 +79,20 @@ describe("panelColumns", () => {
     expect(loadColumnConfig(storage, LOCAL).widths.size).toBe(600);
   });
 
+  it("старый конфиг с сохраненной шириной избранного игнорирует это поле", () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      "duoleaf.columns.local",
+      JSON.stringify({
+        widths: { size: 90, perms: 100, mtime: 150, favorites: 600 },
+        visibility: { size: true, perms: true, mtime: false, favorites: false },
+      }),
+    );
+    const cfg = loadColumnConfig(storage, LOCAL);
+    expect(cfg.widths).toEqual({ size: 90, perms: 100, mtime: 150 });
+    expect(cfg.visibility).toEqual({ size: true, perms: true, mtime: false });
+  });
+
   it("сбой getItem деградирует к дефолту", () => {
     const storage = {
       getItem: vi.fn(() => {

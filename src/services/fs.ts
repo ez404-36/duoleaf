@@ -238,6 +238,22 @@ export async function viewMtpFile(
   return result;
 }
 
+/** Просмотр remote-файла по SSH (F3). */
+export async function viewRemoteFile(
+  source: Extract<PanelSource, { kind: "remote" }>,
+  path: string,
+): Promise<ViewContent> {
+  const result = await invokeCommand("fs_remote_view", {
+    alias: source.alias,
+    path,
+    user: source.user ?? null,
+  });
+  if (!isViewContent(result)) {
+    throw new Error("fs_remote_view вернул данные неожиданного формата");
+  }
+  return result;
+}
+
 /** Перечень телефонов, подключённых по USB в режиме MTP. */
 export interface MtpStorageInfo {
   readonly id: number;

@@ -70,7 +70,12 @@ mod tests {
         // Команды используют пользовательский путь; здесь проверяем ту же логику
         // на изолированном store, чтобы не трогать реальный конфиг пользователя.
         let mut store = HistoryStore::new();
-        store.push(HistoryTarget::Local { path: "/tmp".into() }, now_secs());
+        store.push(
+            HistoryTarget::Local {
+                path: "/tmp".into(),
+            },
+            now_secs(),
+        );
         assert_eq!(store.list().len(), 1);
     }
 }

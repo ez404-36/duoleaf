@@ -90,14 +90,22 @@ pub async fn dir_size_start(
     path: String,
 ) -> Result<(), String> {
     let cancel = CancellationToken::new();
-    state.dir_sizes.lock().await.insert(id.clone(), cancel.clone());
+    state
+        .dir_sizes
+        .lock()
+        .await
+        .insert(id.clone(), cancel.clone());
 
     let result = match source {
         DirSizeSource::Local => {
             let lister = LocalDirSizeLister;
             run_and_emit(&app, &id, &lister, &path, &cancel).await
         }
-        DirSizeSource::Remote { alias, trust_unknown, user } => {
+        DirSizeSource::Remote {
+            alias,
+            trust_unknown,
+            user,
+        } => {
             let policy = if trust_unknown {
                 trust_all_policy()
             } else {
@@ -167,7 +175,8 @@ where
         },
     };
 
-    app.emit("dirSize://done", done).map_err(|e| e.to_string())?;
+    app.emit("dirSize://done", done)
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -224,7 +233,11 @@ mod tests {
         let remote: DirSizeSource =
             serde_json::from_str(r#"{"kind":"remote","alias":"web","trustUnknown":true}"#).unwrap();
         match remote {
-            DirSizeSource::Remote { alias, trust_unknown, user } => {
+            DirSizeSource::Remote {
+                alias,
+                trust_unknown,
+                user,
+            } => {
                 assert_eq!(alias, "web");
                 assert!(trust_unknown);
                 assert_eq!(user, None);
@@ -235,7 +248,8 @@ mod tests {
 
     #[test]
     fn remote_source_defaults_trust_unknown_false() {
-        let remote: DirSizeSource = serde_json::from_str(r#"{"kind":"remote","alias":"web"}"#).unwrap();
+        let remote: DirSizeSource =
+            serde_json::from_str(r#"{"kind":"remote","alias":"web"}"#).unwrap();
         match remote {
             DirSizeSource::Remote { trust_unknown, .. } => assert!(!trust_unknown),
             DirSizeSource::Local => panic!("ожидался remote"),

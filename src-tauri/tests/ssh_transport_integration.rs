@@ -16,7 +16,7 @@ use duoleaf_lib::core::ssh_transport::{
     reject_unknown_policy, trust_all_policy, AuthConfig, AuthMethodKind, ConnectionError,
     HostKeyDecision, HostKeyVerifier, SshConnection,
 };
-use duoleaf_lib::core::transport_manager::{PasswordProvider, TransportManager};
+use duoleaf_lib::core::transport_manager::{ManagerError, PasswordProvider, TransportManager};
 use sshd_harness::TestSshd;
 use tokio_util::sync::CancellationToken;
 
@@ -110,10 +110,7 @@ async fn trusted_host_key_after_learning() {
     // Второе подключение с известным ключом → Trusted.
     let verifier = HostKeyVerifier::new(vec![learned]);
     let second = connect(&sshd, verifier).await;
-    assert_eq!(
-        second.host_key_decision(),
-        Some(&HostKeyDecision::Trusted)
-    );
+    assert_eq!(second.host_key_decision(), Some(&HostKeyDecision::Trusted));
     second.disconnect().await.ok();
 }
 
@@ -132,7 +129,9 @@ async fn sftp_list_mkdir_rename_remove_symlink() {
     // mkdir
     sftp.mkdir(&sub).await.expect("mkdir");
     let entries = sftp.list_dir(&base).await.expect("list_dir");
-    assert!(entries.iter().any(|e| e.name == "sftp_test_dir" && e.is_dir()));
+    assert!(entries
+        .iter()
+        .any(|e| e.name == "sftp_test_dir" && e.is_dir()));
 
     // rename
     let renamed = format!("{base}/renamed_dir");
@@ -181,10 +180,11 @@ async fn remove_dir_all_deletes_tree_but_not_symlink_target() {
     let tree = format!("{base}/tree_to_remove");
     sftp.mkdir(&tree).await.expect("mkdir tree");
     std::fs::write(format!("{tree}/top.txt"), b"top").unwrap();
-    sftp.mkdir(&format!("{tree}/nested")).await.expect("mkdir nested");
+    sftp.mkdir(&format!("{tree}/nested"))
+        .await
+        .expect("mkdir nested");
     std::fs::write(format!("{tree}/nested/deep.txt"), b"deep").unwrap();
-    sftp
-        .symlink(&external, &format!("{tree}/link_to_external"))
+    sftp.symlink(&external, &format!("{tree}/link_to_external"))
         .await
         .expect("symlink inside tree");
 
@@ -340,14 +340,9 @@ async fn upload_and_download_round_trip_with_progress() {
     let progress_cl = Arc::clone(&progress_seen);
     let cancel = CancellationToken::new();
 
-    let uploaded = transfer::upload(
-        &sftp,
-        &local_src,
-        &remote,
-        Some(0o644),
-        &cancel,
-        move |p| progress_cl.lock().unwrap().push(p.transferred),
-    )
+    let uploaded = transfer::upload(&sftp, &local_src, &remote, Some(0o644), &cancel, move |p| {
+        progress_cl.lock().unwrap().push(p.transferred)
+    })
     .await
     .expect("upload");
     assert_eq!(uploaded, payload.len() as u64);
@@ -366,7 +361,11 @@ async fn upload_and_download_round_trip_with_progress() {
 
 /// Строит `~/.ssh/config`-подобный файл, описывающий тестовый sshd как хост
 /// `alias`, во временной директории `dir`.
-fn write_inventory_config(dir: &std::path::Path, alias: &str, sshd: &TestSshd) -> std::path::PathBuf {
+fn write_inventory_config(
+    dir: &std::path::Path,
+    alias: &str,
+    sshd: &TestSshd,
+) -> std::path::PathBuf {
     let config_path = dir.join("ssh_config");
     let content = format!(
         "Host {alias}\n    HostName 127.0.0.1\n    Port {port}\n    User {user}\n    IdentityFile {key}\n",
@@ -417,7 +416,8 @@ async fn transport_manager_connect_persists_tofu_key_to_known_hosts() {
     ));
 
     // Ключ должен быть записан в known_hosts после успешного TOFU-подтверждения.
-    let content = std::fs::read_to_string(&known_hosts_path).expect("known_hosts должен быть создан");
+    let content =
+        std::fs::read_to_string(&known_hosts_path).expect("known_hosts должен быть создан");
     assert!(content.contains("testhost"));
 
     // Второй connect на новом менеджере (свежий verifier из файла) с
@@ -441,6 +441,55 @@ async fn transport_manager_connect_persists_tofu_key_to_known_hosts() {
 }
 
 #[tokio::test]
+async fn transport_manager_connect_cancellable() {
+    // Кнопка «Отмена» в бейдже подключения: токен до старта попытки не даёт
+    // connect'у даже начать handshake и не оставляет сессию в пуле; после
+    // сброса токена подключение проходит как обычно.
+    let Some(sshd) = TestSshd::try_start() else {
+        eprintln!("SKIP: sshd недоступен");
+        return;
+    };
+
+    let dir = std::env::temp_dir().join(format!(
+        "duoleaf-mgr-cancel-{}-{}",
+        std::process::id(),
+        sshd.port
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = write_inventory_config(&dir, "testhost", &sshd);
+
+    let mgr = TransportManager::new(InventoryService::new(config_path), None);
+    let provider: PasswordProvider = Arc::new(|_| None);
+
+    // 1. Отмена до старта: cancelled() уже готов — biased-ветка выбирается
+    // сразу, handshake не начинается, сессия в пул не попадает.
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let result = mgr
+        .connect_cancellable("testhost", None, trust_all_policy(), &provider, &cancel)
+        .await;
+    assert!(matches!(result, Err(ManagerError::Cancelled)));
+    assert_eq!(mgr.session_count().await, 0);
+
+    // 2. Без отмены подключение проходит и кладёт сессию в пул (регрессия:
+    // обёртка не ломает обычный путь).
+    let session = mgr
+        .connect_cancellable(
+            "testhost",
+            None,
+            trust_all_policy(),
+            &provider,
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("connect без отмены должен пройти");
+    assert_eq!(mgr.session_count().await, 1);
+    drop(session);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
 async fn download_is_cancellable() {
     let Some(sshd) = TestSshd::try_start() else {
         eprintln!("SKIP: sshd недоступен");
@@ -458,10 +507,7 @@ async fn download_is_cancellable() {
     cancel.cancel(); // отменяем заранее
 
     let result = transfer::download(&sftp, &remote, &local_dst, &cancel, |_| {}).await;
-    assert!(matches!(
-        result,
-        Err(transfer::TransferError::Cancelled)
-    ));
+    assert!(matches!(result, Err(transfer::TransferError::Cancelled)));
 
     conn.disconnect().await.ok();
 }

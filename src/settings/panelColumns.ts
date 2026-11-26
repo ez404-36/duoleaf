@@ -7,7 +7,12 @@
  * при недоступности хранилища). Логика чистая — принимает `Storage`.
  */
 import type { PanelSource } from "@/types/panel";
-import type { ColumnConfig, ColumnVisibility, ColumnWidths } from "@/lib/columns";
+import type {
+  ColumnConfig,
+  ColumnVisibility,
+  ColumnWidths,
+  ToggleableColumnKey,
+} from "@/lib/columns";
 import {
   DEFAULT_COLUMN_CONFIG,
   DEFAULT_VISIBILITY,
@@ -20,7 +25,7 @@ function storageKey(source: PanelSource): string {
   return `duoleaf.columns.${source.kind}`;
 }
 
-const FIXED_KEYS = ["size", "perms", "mtime"] as const;
+const CONFIG_KEYS = ["size", "perms", "mtime"] as const;
 
 /** Дефолт для конкретного источника: MTP не передаёт POSIX-права. */
 function defaultColumnConfig(source: PanelSource): ColumnConfig {
@@ -42,8 +47,8 @@ function parseWidths(raw: unknown): ColumnWidths {
     return DEFAULT_WIDTHS;
   }
   const obj = raw as Record<string, unknown>;
-  const widths: Record<(typeof FIXED_KEYS)[number], number> = { ...DEFAULT_WIDTHS };
-  for (const key of FIXED_KEYS) {
+  const widths: Record<ToggleableColumnKey, number> = { ...DEFAULT_WIDTHS };
+  for (const key of CONFIG_KEYS) {
     const value = obj[key];
     if (typeof value === "number" && Number.isFinite(value)) {
       widths[key] = clampWidth(value);
@@ -58,8 +63,8 @@ function parseVisibility(raw: unknown): ColumnVisibility {
     return DEFAULT_VISIBILITY;
   }
   const obj = raw as Record<string, unknown>;
-  const visibility: Record<(typeof FIXED_KEYS)[number], boolean> = { ...DEFAULT_VISIBILITY };
-  for (const key of FIXED_KEYS) {
+  const visibility: Record<ToggleableColumnKey, boolean> = { ...DEFAULT_VISIBILITY };
+  for (const key of CONFIG_KEYS) {
     const value = obj[key];
     if (typeof value === "boolean") {
       visibility[key] = value;

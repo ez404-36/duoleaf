@@ -20,6 +20,31 @@ function makeDeps(overrides?: Partial<HostSelectorDeps>): HostSelectorDeps {
 }
 
 describe("HostSelector", () => {
+  it("disabled блокирует триггер и не открывает меню", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    renderWithProviders(
+      <HostSelector source={{ kind: "local" }} disabled onSelect={vi.fn()} deps={deps} />,
+    );
+    await user.click(screen.getByTestId("host-selector-trigger"));
+    expect(screen.getByTestId("host-selector-trigger")).toBeDisabled();
+    expect(screen.queryByTestId("host-selector-menu")).not.toBeInTheDocument();
+    expect(deps.listHosts).not.toHaveBeenCalled();
+  });
+
+  it("переход в disabled закрывает уже открытый popover", async () => {
+    const { rerender } = renderWithProviders(
+      <HostSelector source={{ kind: "local" }} onSelect={vi.fn()} deps={makeDeps()} />,
+    );
+    await userEvent.setup().click(screen.getByTestId("host-selector-trigger"));
+    expect(screen.getByTestId("host-selector-menu")).toBeInTheDocument();
+    rerender(
+      <HostSelector source={{ kind: "local" }} disabled onSelect={vi.fn()} deps={makeDeps()} />,
+    );
+    expect(screen.getByTestId("host-selector-trigger")).toBeDisabled();
+    expect(screen.queryByTestId("host-selector-menu")).not.toBeInTheDocument();
+  });
+
   it("показывает текущий источник на триггере (local)", () => {
     renderWithProviders(
       <HostSelector source={{ kind: "local" }} onSelect={vi.fn()} deps={makeDeps()} />,

@@ -4,12 +4,14 @@ import type { SshHost } from "@/types/sshHost";
 import { FsError } from "@/types/fsError";
 import {
   checkReachability,
+  cancelConnect,
   connect,
   createHost,
   deleteHost,
   deletePassword,
   editHost,
   listHosts,
+  newConnectOperationId,
   renameHost,
   setPassword,
 } from "./sshInventory";
@@ -137,7 +139,39 @@ describe("connect", () => {
       alias: "web",
       trustUnknown: true,
       userOverride: null,
+      connectId: null,
     });
+  });
+
+  it("передаёт connectId попытки для реестра отмены", async () => {
+    invokeMock.mockResolvedValueOnce({
+      connected: true,
+      hostKeyDecision: null,
+      needsPassword: false,
+    });
+    await connect("web", false, undefined, "connect-1");
+    expect(invokeMock).toHaveBeenCalledWith("ssh_connect", {
+      alias: "web",
+      trustUnknown: false,
+      userOverride: null,
+      connectId: "connect-1",
+    });
+  });
+
+  it("cancelConnect вызывает ssh_connect_cancel и возвращает boolean", async () => {
+    invokeMock.mockResolvedValueOnce(true);
+    await expect(cancelConnect("connect-1")).resolves.toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith("ssh_connect_cancel", { connectId: "connect-1" });
+
+    invokeMock.mockResolvedValueOnce(false);
+    await expect(cancelConnect("connect-2")).resolves.toBe(false);
+  });
+
+  it("newConnectOperationId генерирует уникальные id", () => {
+    const a = newConnectOperationId();
+    const b = newConnectOperationId();
+    expect(a).toMatch(/^connect-\d+-\d+$/);
+    expect(a).not.toBe(b);
   });
 
   it("host-key требует подтверждения — connected: false, decision unknown", async () => {

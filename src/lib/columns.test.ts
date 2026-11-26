@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_COLUMN_CONFIG,
+  FAVORITES_COLUMN_WIDTH,
   MAX_COLUMN_WIDTH,
   MIN_COLUMN_WIDTH,
   MIN_NAME_WIDTH,
@@ -31,6 +32,7 @@ describe("sortKeyForColumn", () => {
   it("маппит колонку в одноимённый ключ сортировки", () => {
     expect(sortKeyForColumn("name")).toBe("name");
     expect(sortKeyForColumn("perms")).toBe("perms");
+    expect(sortKeyForColumn("favorites")).toBeUndefined();
   });
 });
 
@@ -42,33 +44,41 @@ describe("isToggleable", () => {
     expect(isToggleable("size")).toBe(true);
     expect(isToggleable("perms")).toBe(true);
     expect(isToggleable("mtime")).toBe(true);
+    expect(isToggleable("favorites")).toBe(false);
   });
 });
 
 describe("visibleColumns", () => {
   it("по умолчанию все видимы", () => {
-    expect(visibleColumns(DEFAULT_COLUMN_CONFIG)).toEqual(["name", "size", "perms", "mtime"]);
+    expect(visibleColumns(DEFAULT_COLUMN_CONFIG)).toEqual([
+      "name",
+      "size",
+      "perms",
+      "mtime",
+      "favorites",
+    ]);
   });
   it("name остаётся даже при скрытой видимости всех прочих", () => {
     const cfg = {
       widths: DEFAULT_COLUMN_CONFIG.widths,
       visibility: { size: false, perms: false, mtime: false },
     };
-    expect(visibleColumns(cfg)).toEqual(["name"]);
+    // «Избранное» — обязательная служебная колонка, как и `name`.
+    expect(visibleColumns(cfg)).toEqual(["name", "favorites"]);
   });
   it("сохраняет порядок при частичной видимости", () => {
     const cfg = {
       widths: DEFAULT_COLUMN_CONFIG.widths,
       visibility: { size: false, perms: true, mtime: false },
     };
-    expect(visibleColumns(cfg)).toEqual(["name", "perms"]);
+    expect(visibleColumns(cfg)).toEqual(["name", "perms", "favorites"]);
   });
 });
 
 describe("gridTemplate", () => {
   it("name — гибкая, фиксированные — в px", () => {
     expect(gridTemplate(DEFAULT_COLUMN_CONFIG)).toBe(
-      `minmax(${MIN_NAME_WIDTH}px, 1fr) 100px 110px 170px`,
+      `minmax(${MIN_NAME_WIDTH}px, 1fr) 100px 110px 170px ${FAVORITES_COLUMN_WIDTH}px`,
     );
   });
   it("отражает скрытые колонки", () => {
@@ -76,7 +86,9 @@ describe("gridTemplate", () => {
       widths: DEFAULT_COLUMN_CONFIG.widths,
       visibility: { size: false, perms: true, mtime: false },
     };
-    expect(gridTemplate(cfg)).toBe(`minmax(${MIN_NAME_WIDTH}px, 1fr) 110px`);
+    expect(gridTemplate(cfg)).toBe(
+      `minmax(${MIN_NAME_WIDTH}px, 1fr) 110px ${FAVORITES_COLUMN_WIDTH}px`,
+    );
   });
 });
 
@@ -97,35 +109,38 @@ describe("setColumnWidth", () => {
 });
 
 describe("maxWidthForColumn", () => {
-  // DEFAULT_COLUMN_CONFIG: size=100, perms=110, mtime=170, все видимы.
+  // DEFAULT_COLUMN_CONFIG: size=100, perms=110, mtime=170; favorites=24 всегда.
   it("резервирует место под остальные фиксированные колонки и минимум name", () => {
-    // Резерв под size(100)+perms(110)+MIN_NAME_WIDTH(40) = 250.
-    expect(maxWidthForColumn(DEFAULT_COLUMN_CONFIG, "mtime", 600)).toBe(350);
+    // Резерв под size(100)+perms(110)+favorites(24)+MIN_NAME_WIDTH(40) = 274.
+    expect(maxWidthForColumn(DEFAULT_COLUMN_CONFIG, "mtime", 600)).toBe(326);
   });
   it("не опускается ниже минимума колонки при недостатке места", () => {
     expect(maxWidthForColumn(DEFAULT_COLUMN_CONFIG, "mtime", 10)).toBe(MIN_COLUMN_WIDTH);
   });
-  it("игнорирует скрытые колонки при подсчёте резерва", () => {
+  it("скрытые настраиваемые колонки не резервируются, а favorites резервируется", () => {
     const cfg = {
       widths: DEFAULT_COLUMN_CONFIG.widths,
       visibility: { size: false, perms: true, mtime: true },
     };
-    // Резерв под perms(110)+MIN_NAME_WIDTH(40) = 150 (size скрыт — не резервируется).
-    expect(maxWidthForColumn(cfg, "mtime", 600)).toBe(450);
+    // Резерв под perms(110)+favorites(24)+MIN_NAME_WIDTH(40) = 174
+    // (size скрыт — не резервируется).
+    expect(maxWidthForColumn(cfg, "mtime", 600)).toBe(426);
   });
 });
 
 describe("resizeHandleTarget", () => {
-  const cols = visibleColumns(DEFAULT_COLUMN_CONFIG); // ["name", "size", "perms", "mtime"]
+  const cols = visibleColumns(DEFAULT_COLUMN_CONFIG); // ["name", "size", "perms", "mtime", "favorites"]
 
   it("разделитель всегда ресайзит СЛЕДУЮЩУЮ колонку, а не текущую", () => {
     expect(resizeHandleTarget(cols, 0)).toBe("size"); // после name → size
     expect(resizeHandleTarget(cols, 1)).toBe("perms"); // после size → perms
     expect(resizeHandleTarget(cols, 2)).toBe("mtime"); // после perms → mtime
+    // «favorites» — фиксированная служебная колонка: resize-целью быть не может.
+    expect(resizeHandleTarget(cols, 3)).toBeUndefined();
   });
 
   it("для последней видимой колонки (нет следующей) — undefined", () => {
-    expect(resizeHandleTarget(cols, 3)).toBeUndefined(); // после mtime — конец
+    expect(resizeHandleTarget(cols, 4)).toBeUndefined(); // после favorites — конец
     expect(resizeHandleTarget(["name"], 0)).toBeUndefined();
   });
 

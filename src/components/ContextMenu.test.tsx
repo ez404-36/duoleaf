@@ -30,6 +30,22 @@ describe("ContextMenu", () => {
     ]);
   });
 
+  it("рендерит разделитель смысловых групп без роли menuitem", () => {
+    render(
+      <ContextMenu
+        x={0}
+        y={0}
+        items={[...items(), { key: "beforeInfo", separator: true }]}
+        onClose={vi.fn()}
+      />,
+    );
+    const separator = screen.getByTestId("context-menu-separator-beforeInfo");
+
+    expect(separator).toHaveAttribute("role", "separator");
+    expect(separator).not.toHaveAttribute("role", "menuitem");
+    expect(screen.getAllByRole("menuitem")).toHaveLength(4);
+  });
+
   it("рендерит переданную декоративную иконку пункта", () => {
     render(
       <ContextMenu

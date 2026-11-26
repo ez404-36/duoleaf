@@ -23,8 +23,16 @@ describe("listRecentFiles", () => {
     await expect(listRecentFiles()).rejects.toThrow("неожиданного формата");
   });
 
+  it("принимает действия deleted и moved", async () => {
+    invokeMock.mockResolvedValueOnce([
+      { kind: "local", path: "/gone", action: "deleted", accessedAt: 1 },
+      { kind: "remote", alias: "web", path: "/moved", action: "moved", accessedAt: 2 },
+    ]);
+    await expect(listRecentFiles()).resolves.toHaveLength(2);
+  });
+
   it("бросает при невалидном действии", async () => {
-    invokeMock.mockResolvedValueOnce([{ kind: "local", path: "/x", action: "deleted", accessedAt: 1 }]);
+    invokeMock.mockResolvedValueOnce([{ kind: "local", path: "/x", action: "renamed", accessedAt: 1 }]);
     await expect(listRecentFiles()).rejects.toThrow("неожиданного формата");
   });
 
@@ -50,6 +58,20 @@ describe("pushRecentFile", () => {
     expect(invokeMock).toHaveBeenCalledWith("recent_files_push", {
       target: { kind: "remote", alias: "web", path: "/srv/cfg" },
       action: "edited",
+    });
+  });
+
+  it("передаёт действия deleted и moved", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await pushRecentFile({ kind: "local", path: "/gone" }, "deleted");
+    await pushRecentFile({ kind: "remote", alias: "web", path: "/new/path" }, "moved");
+    expect(invokeMock).toHaveBeenNthCalledWith(1, "recent_files_push", {
+      target: { kind: "local", path: "/gone" },
+      action: "deleted",
+    });
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "recent_files_push", {
+      target: { kind: "remote", alias: "web", path: "/new/path" },
+      action: "moved",
     });
   });
 });

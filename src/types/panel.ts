@@ -33,6 +33,9 @@ export const DEVICE_SOURCE: PanelSource = { kind: "device" };
 /** Тип после исключения device-источника (для сужения в fs-операциях). */
 export type LocalOrRemoteSource = Exclude<PanelSource, { readonly kind: "device" }>;
 
+/** Remote-вариант {@link PanelSource} (после сужения `kind === "remote"`). */
+export type RemoteSource = Extract<PanelSource, { readonly kind: "remote" }>;
+
 /**
  * Guard для функций, работающих только с local/remote ФС: device-источник
  * read-only и обслуживается через Duoleaf Link (`services/duoleafLink`).

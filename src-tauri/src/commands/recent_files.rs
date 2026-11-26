@@ -73,7 +73,9 @@ mod tests {
         // на изолированном store, чтобы не трогать реальный конфиг пользователя.
         let mut store = RecentFileStore::new();
         store.push(
-            RecentFileTarget::Local { path: "/tmp/x.txt".into() },
+            RecentFileTarget::Local {
+                path: "/tmp/x.txt".into(),
+            },
             RecentFileAction::Opened,
             now_secs(),
         );

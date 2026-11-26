@@ -113,10 +113,7 @@ where
     let mut transferred: u64 = 0;
 
     // Сообщаем стартовый прогресс (0), чтобы UI показал шкалу сразу.
-    on_progress(Progress {
-        transferred,
-        total,
-    });
+    on_progress(Progress { transferred, total });
 
     loop {
         if cancel.is_cancelled() {
@@ -129,10 +126,7 @@ where
         }
         writer.write_all(&buf[..n]).await?;
         transferred += n as u64;
-        on_progress(Progress {
-            transferred,
-            total,
-        });
+        on_progress(Progress { transferred, total });
     }
 
     writer.flush().await?;
