@@ -55,6 +55,13 @@ export const MAX_COLUMN_WIDTH = 600;
 export const MIN_NAME_WIDTH = 40;
 
 /**
+ * На сколько px сужается панель при открытом сайдбаре дефолтных папок.
+ * Должен совпадать с шириной `.sidebar` в `PanelSidebar.module.css` (там —
+ * литерал в CSS, здесь — константа для расчёта компактного грида).
+ */
+export const SIDEBAR_OPEN_WIDTH = 180;
+
+/**
  * Ширины настраиваемых фиксированных колонок (px). `name` — гибкая, а
  * `favorites` имеет константную ширину и в конфигурацию не входит.
  */
@@ -105,16 +112,33 @@ export function visibleColumns(config: ColumnConfig): ColumnKey[] {
 /**
  * Строит `grid-template-columns` для видимых колонок. `name` — гибкая
  * (`minmax(MIN_NAME_WIDTH, 1fr)`), фиксированные — в px.
+ *
+ * `compact` (сайдбар панели открыт): сжимается ПОСЛЕДНЯЯ видимая
+ * фиксированная колонка, а не имя — ширина последней уменьшается ровно на
+ * {@link SIDEBAR_OPEN_WIDTH} (с клампом до {@link MIN_COLUMN_WIDTH}), при этом
+ * name сохраняет прежний размер, пока дефицита хватает; не влезающий остаток
+ * по-прежнему поглощает гибкое имя. Если ни одна фиксированная колонка не
+ * видна, компактный режим неотличим от обычного (имя absorбирует как раньше).
  */
-export function gridTemplate(config: ColumnConfig): string {
-  return visibleColumns(config)
-    .map((col) =>
-      col === "name"
-        ? `minmax(${MIN_NAME_WIDTH}px, 1fr)`
-        : col === "favorites"
-          ? `${FAVORITES_COLUMN_WIDTH}px`
-          : `${config.widths[col]}px`,
-    )
+export function gridTemplate(config: ColumnConfig, compact = false): string {
+  const cols = visibleColumns(config);
+  const lastToggleable = [...cols]
+    .reverse()
+    .find((c): c is ToggleableColumnKey => isToggleable(c));
+  return cols
+    .map((col) => {
+      if (col === "name") {
+        return `minmax(${MIN_NAME_WIDTH}px, 1fr)`;
+      }
+      if (col === "favorites") {
+        return `${FAVORITES_COLUMN_WIDTH}px`;
+      }
+      const width =
+        compact && col === lastToggleable
+          ? Math.max(MIN_COLUMN_WIDTH, config.widths[col] - SIDEBAR_OPEN_WIDTH)
+          : config.widths[col];
+      return `${width}px`;
+    })
     .join(" ");
 }
 

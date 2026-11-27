@@ -65,6 +65,7 @@ import { PanelTabsBar } from "./PanelTabsBar";
 import { HostSelector } from "./HostSelector";
 import { UserSelector } from "./UserSelector";
 import { DiskSelector } from "./DiskSelector";
+import { PanelSidebar } from "./PanelSidebar";
 import { ViewModeToolbar } from "./ViewModeToolbar";
 import { StatusBar } from "./StatusBar";
 import { FavoritesDialog } from "./FavoritesDialog";
@@ -90,6 +91,11 @@ import {
   type ContextMenuSeparator,
 } from "./ContextMenu";
 import styles from "./DualPanelManager.module.css";
+
+/** Сайдбар дефолтных папок имеет смысл только у источников с home (local/SSH). */
+function sidebarSupported(source: PanelSource): boolean {
+  return source.kind === "local" || source.kind === "remote";
+}
 
 /** Ожидающий ответа prompt-запрос (Promise-мост к {@link PromptDialog}). */
 interface PendingPrompt {
@@ -320,6 +326,12 @@ export interface DualPanelDeps {
    * прежнем пути (текущее поведение для DI-тестов без реального backend).
    */
   readonly remoteHomeDir?: (alias: string, user?: string) => Promise<string>;
+  /**
+   * Домашняя директория локального пользователя — для сайдбара панели
+   * ({@link PanelSidebar}). Необязателен: без него local-сайдбар пуст
+   * (DI-тесты/среда без backend).
+   */
+  readonly localHomeDir?: () => Promise<string | null>;
   /**
    * Подписка на события канала Duoleaf Link (`duoleafLink://event`). Нужна
    * менеджеру для живого обновления панелей на device-источнике: событие
@@ -720,6 +732,19 @@ export function DualPanelManager({
     recordHistory,
   );
   const [activeId, setActiveId] = useState<PanelId>("left");
+  /**
+   * Видимость сайдбара дефолтных папок ({@link PanelSidebar}) — своя на каждую
+   * панель. Кнопка-переключатель — в тулбаре каждой панели ({@link FilePanel},
+   * левее «Назад»/«Вперёд») и управляет сайдбаром только своей панели.
+   * Не персистится — это UI-преференс сессии, как и состояние других тулбаров.
+   */
+  const [sidebarOpen, setSidebarOpen] = useState<Record<PanelId, boolean>>({
+    left: false,
+    right: false,
+  });
+  const toggleSidebar = useCallback((id: PanelId): void => {
+    setSidebarOpen((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
   const [activeTransfer, setActiveTransfer] = useState<ActiveTransfer | null>(null);
   const [viewer, setViewer] = useState<ViewerState | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
@@ -3159,27 +3184,50 @@ export function DualPanelManager({
           }}
           idSuffix="left"
         />
-        <FilePanel
-          panel={left}
-          active={activeId === "left"}
-          onActivate={() => setActiveId("left")}
-          onOpenFile={(entry) => void openFileFrom(left, entry)}
-          onOpenInNewTab={openInNewTabFor("left")}
-          listDir={(dir) => deps.loadDir(left.source, dir)}
-          loadChildren={(dir) => deps.loadDir(left.source, dir)}
-          idSuffix="left"
-          actions={leftActions}
-          onDropEntries={(dir, payload) => dropInto("left", dir, payload)}
-          contextMenuItems={contextMenuItemsFor("left")}
-          backgroundContextMenuItems={backgroundContextMenuItemsFor("left")}
-          cutNames={leftCutNames}
-          {...(leftCountDir !== undefined ? { countDir: leftCountDir } : {})}
-          favorites={bookmarks}
-          onToggleFavorite={toggleFavoriteForEntry}
-          onReconnect={() => retryConnection("left")}
-          connectingSource={connecting.left?.source ?? null}
-          {...(connecting.left !== null ? { onCancelConnecting: () => cancelConnecting("left") } : {})}
-        />
+        <div className={styles.panelBody}>
+          {sidebarSupported(left.source) && (
+            <PanelSidebar
+              open={sidebarOpen.left}
+              source={left.source}
+              currentPath={left.path}
+              onNavigate={(path) => {
+                setActiveId("left");
+                void left.navigateTo(path);
+              }}
+              idSuffix="left"
+              {...(deps.localHomeDir !== undefined ? { localHome: deps.localHomeDir } : {})}
+              {...(deps.remoteHomeDir !== undefined ? { remoteHome: deps.remoteHomeDir } : {})}
+              statPath={deps.statPath}
+              listDir={deps.loadDir}
+              onClose={() => toggleSidebar("left")}
+            />
+          )}
+          <FilePanel
+            panel={left}
+            active={activeId === "left"}
+            onActivate={() => setActiveId("left")}
+            onOpenFile={(entry) => void openFileFrom(left, entry)}
+            onOpenInNewTab={openInNewTabFor("left")}
+            listDir={(dir) => deps.loadDir(left.source, dir)}
+            loadChildren={(dir) => deps.loadDir(left.source, dir)}
+            idSuffix="left"
+            actions={leftActions}
+            sidebarOpen={sidebarOpen.left}
+            {...(sidebarSupported(left.source)
+              ? { onToggleSidebar: () => toggleSidebar("left") }
+              : {})}
+            onDropEntries={(dir, payload) => dropInto("left", dir, payload)}
+            contextMenuItems={contextMenuItemsFor("left")}
+            backgroundContextMenuItems={backgroundContextMenuItemsFor("left")}
+            cutNames={leftCutNames}
+            {...(leftCountDir !== undefined ? { countDir: leftCountDir } : {})}
+            favorites={bookmarks}
+            onToggleFavorite={toggleFavoriteForEntry}
+            onReconnect={() => retryConnection("left")}
+            connectingSource={connecting.left?.source ?? null}
+            {...(connecting.left !== null ? { onCancelConnecting: () => cancelConnecting("left") } : {})}
+          />
+        </div>
       </div>
       <div className={styles.panelColumn}>
         <div className={styles.topBar}>
@@ -3245,29 +3293,52 @@ export function DualPanelManager({
           }}
           idSuffix="right"
         />
-        <FilePanel
-          panel={right}
-          active={activeId === "right"}
-          onActivate={() => setActiveId("right")}
-          onOpenFile={(entry) => void openFileFrom(right, entry)}
-          onOpenInNewTab={openInNewTabFor("right")}
-          listDir={(dir) => deps.loadDir(right.source, dir)}
-          loadChildren={(dir) => deps.loadDir(right.source, dir)}
-          idSuffix="right"
-          actions={rightActions}
-          onDropEntries={(dir, payload) => dropInto("right", dir, payload)}
-          contextMenuItems={contextMenuItemsFor("right")}
-          backgroundContextMenuItems={backgroundContextMenuItemsFor("right")}
-          cutNames={rightCutNames}
-          {...(rightCountDir !== undefined ? { countDir: rightCountDir } : {})}
-          favorites={bookmarks}
-          onToggleFavorite={toggleFavoriteForEntry}
-          onReconnect={() => retryConnection("right")}
-          connectingSource={connecting.right?.source ?? null}
-          {...(connecting.right !== null
-            ? { onCancelConnecting: () => cancelConnecting("right") }
-            : {})}
-        />
+        <div className={styles.panelBody}>
+          {sidebarSupported(right.source) && (
+            <PanelSidebar
+              open={sidebarOpen.right}
+              source={right.source}
+              currentPath={right.path}
+              onNavigate={(path) => {
+                setActiveId("right");
+                void right.navigateTo(path);
+              }}
+              idSuffix="right"
+              {...(deps.localHomeDir !== undefined ? { localHome: deps.localHomeDir } : {})}
+              {...(deps.remoteHomeDir !== undefined ? { remoteHome: deps.remoteHomeDir } : {})}
+              statPath={deps.statPath}
+              listDir={deps.loadDir}
+              onClose={() => toggleSidebar("right")}
+            />
+          )}
+          <FilePanel
+            panel={right}
+            active={activeId === "right"}
+            onActivate={() => setActiveId("right")}
+            onOpenFile={(entry) => void openFileFrom(right, entry)}
+            onOpenInNewTab={openInNewTabFor("right")}
+            listDir={(dir) => deps.loadDir(right.source, dir)}
+            loadChildren={(dir) => deps.loadDir(right.source, dir)}
+            idSuffix="right"
+            actions={rightActions}
+            sidebarOpen={sidebarOpen.right}
+            {...(sidebarSupported(right.source)
+              ? { onToggleSidebar: () => toggleSidebar("right") }
+              : {})}
+            onDropEntries={(dir, payload) => dropInto("right", dir, payload)}
+            contextMenuItems={contextMenuItemsFor("right")}
+            backgroundContextMenuItems={backgroundContextMenuItemsFor("right")}
+            cutNames={rightCutNames}
+            {...(rightCountDir !== undefined ? { countDir: rightCountDir } : {})}
+            favorites={bookmarks}
+            onToggleFavorite={toggleFavoriteForEntry}
+            onReconnect={() => retryConnection("right")}
+            connectingSource={connecting.right?.source ?? null}
+            {...(connecting.right !== null
+              ? { onCancelConnecting: () => cancelConnecting("right") }
+              : {})}
+          />
+        </div>
       </div>
       <div className={styles.functionKeys}>
         {showFunctionKeyBar && (

@@ -423,6 +423,14 @@ describe("makeDefaultPanelDeps", () => {
     });
   });
 
+  it("localHomeDir делегирует в fs_home_dir", async () => {
+    invokeMock.mockResolvedValueOnce("/home/e.zenkin");
+    const deps = makeDefaultPanelDeps();
+    expect(deps.localHomeDir).toBeDefined();
+    await expect(deps.localHomeDir!()).resolves.toBe("/home/e.zenkin");
+    expect(invokeMock).toHaveBeenCalledWith("fs_home_dir");
+  });
+
   it("copyToClipboard делегирует в системный буфер обмена (writeText)", async () => {
     writeTextMock.mockResolvedValueOnce(undefined);
     const deps = makeDefaultPanelDeps();

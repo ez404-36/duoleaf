@@ -28,6 +28,25 @@
   font-size: var(--font-size-sm);
 }
 
+/*
+ * Icon-only переключатель сайдбара дефолтных папок — первый элемент тулбара
+ * панели (левее «Назад»/«Вперёд»). Та же геометрия 28px-кнопок PanelActionsBar;
+ * иконка — отдельный 16px блок (SVG не наследует text baseline/line-height),
+ * нейтральный header-акцент.
+ */
+.sidebarIcon {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-muted);
+}
+
+.sidebarIcon svg {
+  display: block;
+}
+
 .filterBar {
   display: flex;
   align-items: center;

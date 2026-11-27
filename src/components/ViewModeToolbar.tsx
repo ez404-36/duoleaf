@@ -27,7 +27,9 @@ const GLYPH: Record<ViewMode, string> = {
  * Total Commander): один горизонтальный ряд кнопок над панелями, охватывающий
  * обе стороны. Режим общий на обе панели — берётся и меняется через настройки
  * ({@link useSettings}), поэтому тулбар самодостаточен и рендерится один раз в
- * {@link DualPanelManager}.
+ * {@link DualPanelManager}. (Переключатель сайдбара дефолтных папок — не режим
+ * отображения: он пер-панельный и живёт в тулбаре каждой панели, см.
+ * `FilePanel`.)
  */
 export function ViewModeToolbar(): JSX.Element {
   const { t, viewMode, setViewMode } = useSettings();

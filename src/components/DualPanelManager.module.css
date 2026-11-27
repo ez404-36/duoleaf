@@ -58,6 +58,24 @@
   white-space: nowrap;
 }
 
+/*
+ * Тело панели: сайдбар дефолтных папок (PanelSidebar, если открыт) + FilePanel
+ * в ряд. Файловая панель забирает весь остаток ширины; min-width:0 обрывает
+ * распространение intrinsic-ширины её колонок на соседей (та же защита, что у
+ * самой FilePanel — см. комментарий в FilePanel.module.css).
+ */
+.panelBody {
+  display: flex;
+  align-items: stretch;
+  min-height: 0;
+  min-width: 0;
+}
+
+.panelBody > section {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .functionKeys {
   grid-column: 1 / -1;
 }

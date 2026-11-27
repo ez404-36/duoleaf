@@ -91,6 +91,20 @@ function makeController(overrides?: Partial<PanelController>): PanelController {
 }
 
 describe("FilePanel", () => {
+  it("при открытом сайдбаре компактный грид: сжата последняя колонка, не имя", () => {
+    renderWithProviders(
+      <FilePanel panel={makeController()} active onActivate={vi.fn()} sidebarOpen />,
+    );
+    const header = screen.getByTestId("panel-columns");
+    // mtime 170 − 180 → кламп до 48px; имя остаётся гибким.
+    expect(header.style.gridTemplateColumns).toContain("48px");
+    expect(header.style.gridTemplateColumns).toContain("100px");
+    expect(header.style.gridTemplateColumns).toContain("110px");
+    expect(header.style.gridTemplateColumns).toContain(
+      `minmax(40px, 1fr)`,
+    );
+  });
+
   beforeEach(() => {
     localStorage.clear();
   });

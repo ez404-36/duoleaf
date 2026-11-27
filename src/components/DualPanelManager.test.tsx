@@ -4624,3 +4624,98 @@ describe("DualPanelManager — Phone Link", () => {
     });
   });
 });
+
+describe("DualPanelManager — сайдбар дефолтных папок", () => {
+  function dirStat(_source: PanelSource, path: string): Promise<FileEntry> {
+    return Promise.resolve(file(path.split("/").pop() ?? path, "directory"));
+  }
+
+  function sidebarDeps(): DualPanelDeps {
+    return makeDeps({
+      localHomeDir: () => Promise.resolve("/home"),
+      statPath: vi.fn(dirStat),
+    });
+  }
+
+  it("у каждой панели своя кнопка сайдбара в её тулбаре", async () => {
+    const user = userEvent.setup();
+    await renderReady(sidebarDeps());
+    expect(screen.getByTestId("sidebar-toggle-left")).toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-toggle-right")).toBeInTheDocument();
+    // Сайдбар смонтирован всегда (для анимации сворачивания), но закрыт:
+    // контейнер есть, пунктов нет (закрытый не ходит в ФС), класс-модификатор.
+    expect(screen.getByTestId("panel-sidebar-left")).toBeInTheDocument();
+    expect(screen.getByTestId("panel-sidebar-right")).toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-item-left-home")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-item-right-home")).not.toBeInTheDocument();
+    expect(screen.getByTestId("panel-sidebar-left").className).toMatch(/sidebarClosed/);
+    expect(screen.getByTestId("panel-sidebar-right").className).toMatch(/sidebarClosed/);
+
+    await user.click(screen.getByTestId("sidebar-toggle-left"));
+    expect(await screen.findByTestId("sidebar-item-left-home")).toBeInTheDocument();
+    expect(screen.getByTestId("panel-sidebar-left").className).not.toMatch(/sidebarClosed/);
+    // Сайдбары независимы: правый остаётся закрытым.
+    expect(screen.getByTestId("panel-sidebar-right").className).toMatch(/sidebarClosed/);
+    expect(screen.queryByTestId("sidebar-item-right-home")).not.toBeInTheDocument();
+
+    // Кнопка правой панели открывает её сайдбар, не трогая левый.
+    await user.click(screen.getByTestId("sidebar-toggle-right"));
+    expect(await screen.findByTestId("sidebar-item-right-home")).toBeInTheDocument();
+    expect(screen.getByTestId("panel-sidebar-right").className).not.toMatch(/sidebarClosed/);
+    expect(screen.getByTestId("panel-sidebar-left").className).not.toMatch(/sidebarClosed/);
+
+    // В РАЗВЁНУТОМ виде кнопка скрытия живёт ВНУТРИ сайдбара (шапка сверху),
+    // а кнопки в тулбарах исчезают (не дублируем управление).
+    expect(screen.queryByTestId("sidebar-toggle-left")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-toggle-right")).not.toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-close-left")).toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-close-right")).toBeInTheDocument();
+
+    // Внутренняя кнопка правого сайдбара закрывает только его.
+    await user.click(screen.getByTestId("sidebar-close-right"));
+    await waitFor(() =>
+      expect(screen.getByTestId("panel-sidebar-right").className).toMatch(/sidebarClosed/),
+    );
+    expect(screen.getByTestId("panel-sidebar-left")).toBeInTheDocument();
+    expect(screen.getByTestId("panel-sidebar-left").className).not.toMatch(/sidebarClosed/);
+    expect(screen.getByTestId("sidebar-item-left-home")).toBeInTheDocument();
+    // Левый сайдбар закрываем его же внутренней кнопкой.
+    await user.click(screen.getByTestId("sidebar-close-left"));
+    await waitFor(() =>
+      expect(screen.getByTestId("panel-sidebar-left").className).toMatch(/sidebarClosed/),
+    );
+    // Обе панели снова закрыты: кнопки открытия вернулись в тулбары.
+    expect(screen.getByTestId("sidebar-toggle-left")).toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-toggle-right")).toBeInTheDocument();
+    // Внутренние кнопки скрытия остаются в DOM (сайдбар смонтирован для
+    // анимации), но закрытый сайдбар inert — subtree недоступен.
+    expect(screen.getByTestId("panel-sidebar-left")).toHaveAttribute("inert");
+    expect(screen.getByTestId("panel-sidebar-right")).toHaveAttribute("inert");
+  });
+
+  it("клик по дефолтной папке навигирует свою панель на её путь", async () => {
+    const user = userEvent.setup();
+    // Локаций сайдбара: конфиг user-dirs в тестовой среде нет (readTextFile
+    // не задан → дефолт падает → null), поэтому fallback-листинг home должен
+    // содержать известную папку (русское имя, как на локализованных системах).
+    const loadDir = vi.fn((_source: PanelSource, path: string) =>
+      Promise.resolve(
+        path === "/home"
+          ? [file("a.txt"), file("Документы", "directory")]
+          : [file("a.txt")],
+      ),
+    );
+    const deps = makeDeps({
+      loadDir,
+      localHomeDir: () => Promise.resolve("/home"),
+      statPath: vi.fn(dirStat),
+    });
+    await renderReady(deps);
+
+    await user.click(screen.getByTestId("sidebar-toggle-left"));
+    await user.click(await screen.findByTestId("sidebar-item-left-documents"));
+    await waitFor(() =>
+      expect(loadDir).toHaveBeenCalledWith({ kind: "local" }, "/home/Документы"),
+    );
+  });
+});

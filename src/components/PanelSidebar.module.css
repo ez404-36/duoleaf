@@ -1,0 +1,118 @@
+/*
+ * Вертикальный сайдбар одной панели (дефолтные папки, стиль Nautilus).
+ * Колонка слева от списка файлов: сжимает файловую область, а не перекрывает
+ * её (перекрытие скрыло бы строки под собой). `flex: none` — ширина фиксирована,
+ * файловая панель забирает остаток (см. `.panelBody > section` в
+ * DualPanelManager.module.css).
+ */
+.sidebar {
+  flex: none;
+  /* ЛИТЕРАЛЬНАЯ ширина (не var()): анимация не должна зависеть от разрешения
+     custom-свойств движком — при любом сбое var() width стал бы auto и
+     «открытый» сайдбар сжался бы до содержимого (0 + бордер = 1px). Список
+     ниже повторяет ту же ширину, чтобы пункты не переформатались при анимации
+     (контейнер обрезает их через overflow: hidden без reflow). */
+  width: 180px;
+  min-height: 0;
+  /* Горизонталь — hidden (обрезка при анимации), вертикаль — auto: при низком
+     окне пунктов больше высоты панели, и они должны прокручиваться. */
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-1);
+  background: var(--color-bg-panel);
+  border-right: 1px solid var(--color-border);
+  /*
+   * Скрытие/раскрытие — transition ТОЛЬКО ширины и толщины бордера, литеральные
+   * duration/timing (никаких var() и visibility в переходах: застрявший
+   * visibility делал сайдбар «открытым, но невидимым» в WebKitGTK). Скрытие из
+   * a11y-дерева/tab-порядка делает атрибут inert (компонент, React 19):
+   * мгновенно и без переходов — застревать нечему.
+   */
+  transition-property: width, border-right-width;
+  transition-duration: 140ms, 140ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+.sidebarClosed {
+  width: 0px;
+  /* Ширина бордера тоже анимируется: width: 0 при border-box не может
+     сжать 1px-бордер — закрытый сайдбар оставался бы полоской в 1px. */
+  padding: 0;
+  border-right-width: 0px;
+  border-right-color: transparent;
+  transition-property: width, border-right-width;
+  transition-duration: 140ms, 140ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/*
+ * Внутренний контейнер фиксированной ширины: во время анимации сворачивания
+ * шапка и пункты не переформатируются (нет «прыжка» ellipsis-подписей) —
+ * контейнер просто обрезается через overflow навигации.
+ */
+.inner {
+  width: 180px;
+}
+
+/* Шапка сайдбара: кнопка скрытия прижата к правому краю (как «×» панелей). */
+.headerRow {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--space-1);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.item:hover {
+  background: var(--color-bg-hover);
+}
+
+.active,
+.active:hover {
+  background: var(--color-bg-selected);
+}
+
+.icon {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-muted);
+}
+
+.icon svg {
+  display: block;
+}
+
+.label {
+  overflow: hidden;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

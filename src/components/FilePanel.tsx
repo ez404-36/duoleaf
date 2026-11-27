@@ -37,6 +37,9 @@ import { useDirCounts } from "@/hooks/useDirCounts";
 import type { LoadChildren } from "@/hooks/useFileTree";
 import { useFileTree } from "@/hooks/useFileTree";
 import { ColumnMenu } from "./ColumnMenu";
+import SidebarIcon from "@/assets/icons/sidebar.svg?react";
+import { Tooltip } from "@/ui/Tooltip";
+import { IconButton } from "@/ui/IconButton";
 import { FileTiles } from "./FileTiles";
 import { FileTree } from "./FileTree";
 import { PathInput } from "./PathInput";
@@ -88,6 +91,18 @@ export interface FilePanelProps {
    * стороне. Если не заданы — тулбар не рендерится (одиночный рендер/тесты).
    */
   readonly actions?: PanelActions;
+  /**
+   * Открыт ли сайдбар дефолтных папок этой панели (состояние живёт в
+   * менеджере, кнопка — слева в тулбаре панели). Подсветка кнопки (aria-pressed).
+   */
+  readonly sidebarOpen?: boolean;
+  /**
+   * Переключить (открыть) сайдбар этой панели. Кнопка в тулбаре рендерится
+   * только при ЗАКРЫТОМ сайдбаре: в открытом кнопку скрытия показывает сам
+   * сайдбар (шапка сверху, см. `PanelSidebar`). Задаётся менеджером только для
+   * источников с home (local/remote).
+   */
+  readonly onToggleSidebar?: () => void;
   /**
    * Копирование перетащенных записей в директорию `targetDir` этой панели
    * (drop-приёмник). Если не задан — DnD-приём отключён. Возвращается менеджером
@@ -220,6 +235,8 @@ export function FilePanel({
   listDir,
   idSuffix,
   actions,
+  sidebarOpen,
+  onToggleSidebar,
   onDropEntries,
   contextMenuItems,
   backgroundContextMenuItems,
@@ -272,7 +289,11 @@ export function FilePanel({
   } | null>(null);
 
   const cols = visibleColumns(columns.config);
-  const gridStyle: CSSProperties = { gridTemplateColumns: gridTemplate(columns.config) };
+  // Компактный грид при открытом сайдбаре: дефицит ширины (180px) забирает
+  // последняя видимая фиксированная колонка, а не гибкое имя (см. gridTemplate).
+  const gridStyle: CSSProperties = {
+    gridTemplateColumns: gridTemplate(columns.config, sidebarOpen ?? false),
+  };
   const dndEnabled = onDropEntries !== undefined;
 
   // Дерево директорий (режим `tree`). Хук вызывается всегда (правила хуков), но
@@ -571,6 +592,24 @@ export function FilePanel({
       onClick={activate}
     >
       <div className={styles.header}>
+        {onToggleSidebar !== undefined && !sidebarOpen && (
+          <Tooltip label={t("sidebar.toggle")}>
+            <IconButton
+              label={t("sidebar.toggle")}
+              size="sm"
+              active={sidebarOpen ?? false}
+              testId={`sidebar-toggle-${idSuffix ?? panel.source.kind}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSidebar();
+              }}
+            >
+              <span aria-hidden="true" className={styles.sidebarIcon}>
+                <SidebarIcon />
+              </span>
+            </IconButton>
+          </Tooltip>
+        )}
         {actions !== undefined && <PanelActionsBar actions={actions} />}
         <input
           ref={filterInputRef}

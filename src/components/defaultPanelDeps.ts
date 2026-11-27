@@ -372,6 +372,7 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
     cancelConnect: (connectId) => sshInventory.cancelConnect(connectId),
     setPassword: (alias, password) => sshInventory.setPassword(alias, password),
     remoteHomeDir: (alias) => fs.remoteHomeDir(alias),
+    localHomeDir: () => fs.homeDir(),
     listenLinkEvents: listenDuoleafLinkEvents,
     copyToClipboard: (text) => copyTextToClipboard(text),
   };

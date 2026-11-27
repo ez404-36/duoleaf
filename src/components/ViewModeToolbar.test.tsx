@@ -30,4 +30,5 @@ describe("ViewModeToolbar", () => {
     );
     expect(screen.getByTestId("view-mode-toolbar-list")).toHaveAttribute("aria-pressed", "false");
   });
+
 });

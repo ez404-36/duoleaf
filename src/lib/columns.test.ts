@@ -90,6 +90,37 @@ describe("gridTemplate", () => {
       `minmax(${MIN_NAME_WIDTH}px, 1fr) 110px ${FAVORITES_COLUMN_WIDTH}px`,
     );
   });
+  it("compact: последняя видимая фиксированная колонка сжимается на ширину сайдбара", () => {
+    // mtime 170 − 180 → кламп до MIN_COLUMN_WIDTH (48); остальные не трогаются.
+    expect(gridTemplate(DEFAULT_COLUMN_CONFIG, true)).toBe(
+      `minmax(${MIN_NAME_WIDTH}px, 1fr) 100px 110px ${MIN_COLUMN_WIDTH}px ${FAVORITES_COLUMN_WIDTH}px`,
+    );
+  });
+  it("compact: если колонка шире дефицита, отрезается ровно дефицит", () => {
+    const cfg = {
+      widths: { ...DEFAULT_COLUMN_CONFIG.widths, mtime: 400 },
+      visibility: DEFAULT_COLUMN_CONFIG.visibility,
+    };
+    expect(gridTemplate(cfg, true)).toBe(
+      `minmax(${MIN_NAME_WIDTH}px, 1fr) 100px 110px ${400 - 180}px ${FAVORITES_COLUMN_WIDTH}px`,
+    );
+  });
+  it("compact: последняя видимая — не обязательно mtime", () => {
+    const cfg = {
+      widths: DEFAULT_COLUMN_CONFIG.widths,
+      visibility: { size: false, perms: true, mtime: false },
+    };
+    expect(gridTemplate(cfg, true)).toBe(
+      `minmax(${MIN_NAME_WIDTH}px, 1fr) ${MIN_COLUMN_WIDTH}px ${FAVORITES_COLUMN_WIDTH}px`,
+    );
+  });
+  it("compact без фиксированных колонок не отличается от обычного", () => {
+    const cfg = {
+      widths: DEFAULT_COLUMN_CONFIG.widths,
+      visibility: { size: false, perms: false, mtime: false },
+    };
+    expect(gridTemplate(cfg, true)).toBe(gridTemplate(cfg, false));
+  });
 });
 
 describe("toggleColumn", () => {

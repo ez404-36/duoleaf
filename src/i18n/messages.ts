@@ -414,6 +414,17 @@ export const ru = {
   "hostSelector.connectError": "Не удалось подключиться к {alias}: {message}",
   "hostSelector.connectSsh": "Подключиться по SSH",
 
+  // Сайдбар панели (дефолтные папки, стиль проводника Linux)
+  "sidebar.label": "Дефолтные папки",
+  "sidebar.toggle": "Показать/скрыть боковую панель",
+  "sidebar.hide": "Скрыть боковую панель",
+  "sidebar.home": "Домашняя папка",
+  "sidebar.documents": "Документы",
+  "sidebar.downloads": "Загрузки",
+  "sidebar.music": "Музыка",
+  "sidebar.pictures": "Изображения",
+  "sidebar.videos": "Видео",
+
   "sshConnect.title": "Подключиться по SSH",
   "sshConnect.user": "Пользователь",
   "sshConnect.host": "IP или адрес",
@@ -862,6 +873,17 @@ export const en: Record<MessageKey, string> = {
   "hostSelector.cancel": "Cancel",
   "hostSelector.connectError": "Failed to connect to {alias}: {message}",
   "hostSelector.connectSsh": "Connect via SSH",
+
+  // Panel sidebar (default folders, Linux file-manager style)
+  "sidebar.label": "Default folders",
+  "sidebar.toggle": "Show/hide sidebar",
+  "sidebar.hide": "Hide sidebar",
+  "sidebar.home": "Home Folder",
+  "sidebar.documents": "Documents",
+  "sidebar.downloads": "Downloads",
+  "sidebar.music": "Music",
+  "sidebar.pictures": "Pictures",
+  "sidebar.videos": "Videos",
 
   "sshConnect.title": "Connect via SSH",
   "sshConnect.user": "User",
