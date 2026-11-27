@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Terminal integration and quick access workflow
-- **Ui:** Быстрое SSH-подключение и иконки контекстного меню
-- **Path-input:** Tab-автодополнение пути с циклическим листанием подсказок
+- Terminal integration and quick access workflow.
+- **UI:** Quick SSH connection and context menu icons.
+- **Path input:** Tab path autocompletion with cycling suggestions.
 
 ## [0.1.0] - 2026-11-24
 
