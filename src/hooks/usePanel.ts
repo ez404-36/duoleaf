@@ -69,6 +69,14 @@ export interface PanelController {
   /** Текущая строка inline-фильтра списка (по подстроке имени). Пустая = без фильтра. */
   readonly filter: string;
   /**
+   * Монотонный счётчик явных обновлений панели ({@link reload} — F2/кнопка
+   * «Обновить»). Растёт при каждом вызове, даже если листинг той же директории
+   * не изменился. Потребители кэшей, производных от листинга (напр. счётчики
+   * объектов в `useDirCounts`), используют его как сигнал сброса: «Обновить»
+   * означает «перечитай данные», а не «переиспользуй закэшированное».
+   */
+  readonly reloadGeneration: number;
+  /**
    * Счётчик запросов на фокус поля фильтра. Растёт при каждом
    * {@link requestFilterFocus}; `FilePanel` реагирует на изменение, фокусируя
    * input (мост фокуса без императивных ref через границы компонентов).
@@ -229,6 +237,10 @@ export function usePanel(
   // Счётчик-сигнал запроса фокуса поля фильтра (FilePanel фокусирует input при
   // изменении). Мост фокуса через границу компонентов без императивного ref.
   const [filterFocusRequest, setFilterFocusRequest] = useState(0);
+  // Счётчик явных обновлений (F2/«Обновить») — сигнал сброса производных
+  // кэшей (см. reloadGeneration в PanelController). Отдельное состояние, а не
+  // ref: потребители должны перерендериться при его изменении.
+  const [reloadGeneration, setReloadGeneration] = useState(0);
   /** Якорь для Shift-диапазона (последняя точка одиночного выбора). */
   const anchorRef = useRef<string | null>(null);
   /**
@@ -320,6 +332,7 @@ export function usePanel(
   /* eslint-enable react-hooks/exhaustive-deps, react-hooks/set-state-in-effect */
 
   const reload = useCallback(async (): Promise<void> => {
+    setReloadGeneration((generation) => generation + 1);
     await loadPath(path);
   }, [loadPath, path]);
 
@@ -628,6 +641,7 @@ export function usePanel(
     cursor,
     filter,
     filterFocusRequest,
+    reloadGeneration,
     canGoBack: backStack.length > 0,
     canGoForward: forwardStack.length > 0,
     reload,

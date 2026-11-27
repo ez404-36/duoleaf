@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **UI:** Quick SSH connection and context menu icons.
 - **Path input:** Tab path autocompletion with cycling suggestions.
 
+### Fixed
+
+- **Panels:** Directory item counts («Размер» column) no longer go stale — a directory's own listing overrides the cached count after its contents change (e.g. after deleting everything inside), and «Обновить» (F2) now re-counts visible directories instead of reusing the cache.
+
 ## [0.1.0] - 2026-11-24
 
 ### Added

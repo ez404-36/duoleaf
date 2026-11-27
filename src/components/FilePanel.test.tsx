@@ -39,7 +39,7 @@ function makeController(overrides?: Partial<PanelController>): PanelController {
   const entries = overrides?.entries ?? [file("a.txt"), file("dir", "directory")];
   return {
     source: { kind: "local" },
-    path: "/home",
+    path: overrides?.path ?? "/home",
     entries,
     sortedEntries: overrides?.sortedEntries ?? entries,
     sort: { key: "name", dir: "asc" },
@@ -49,6 +49,7 @@ function makeController(overrides?: Partial<PanelController>): PanelController {
     cursor: overrides?.cursor ?? null,
     filter: overrides?.filter ?? "",
     filterFocusRequest: overrides?.filterFocusRequest ?? 0,
+    reloadGeneration: 0,
     canGoBack: false,
     canGoForward: false,
     reload: vi.fn(() => Promise.resolve()),
@@ -235,6 +236,44 @@ describe("FilePanel", () => {
     );
     await screen.findByText("0 объектов");
     expect(countDir).not.toHaveBeenCalledWith("/home/a.txt");
+  });
+
+  it("после удаления содержимого папки родитель показывает свежий счётчик (без «Обновить»)", async () => {
+    // Воспроизведение бага: посчитали /parent/folder, вошли внутрь, удалили
+    // всё, вернулись наверх — колонка «Размер» не должна показывать старое
+    // значение: листинг самой папки (0 записей) перекрывает кэш.
+    const countDir = vi.fn((path: string) =>
+      path === "/parent/folder" ? Promise.resolve(5) : Promise.resolve(0),
+    );
+    const dirEntry = file("folder", "directory");
+    const inParent = makeController({
+      path: "/parent",
+      entries: [dirEntry],
+      sortedEntries: [dirEntry],
+    });
+    const insideEmpty = makeController({
+      path: "/parent/folder",
+      entries: [],
+      sortedEntries: [],
+    });
+    const backInParent = makeController({
+      path: "/parent",
+      entries: [dirEntry],
+      sortedEntries: [dirEntry],
+    });
+    const { rerender } = renderWithProviders(
+      <FilePanel panel={inParent} active onActivate={vi.fn()} countDir={countDir} />,
+    );
+    expect(await screen.findByText("5 объектов")).toBeInTheDocument();
+
+    // Вошли в опустевшую папку (успешный листинг: 0 записей).
+    rerender(<FilePanel panel={insideEmpty} active onActivate={vi.fn()} countDir={countDir} />);
+
+    // Вернулись наверх: 0, а не закэшированная «пятёрка»; повторного запроса
+    // не потребовалось — значение взято из листинга самой папки.
+    rerender(<FilePanel panel={backInParent} active onActivate={vi.fn()} countDir={countDir} />);
+    expect(await screen.findByText("0 объектов")).toBeInTheDocument();
+    expect(countDir).toHaveBeenCalledTimes(1);
   });
 
   it("пустое состояние", () => {

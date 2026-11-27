@@ -309,10 +309,20 @@ export function FilePanel({
   );
 
   // Ленивый подсчёт числа объектов для видимых директорий (колонка «Размер»).
+  // Актуализация кэша: завершённый успешный листинг панели (не loading, без
+  // ошибки — иначе entries пустой заглушки закэшировал бы неверный ноль) —
+  // авторитетное число записей текущей директории (полный листинг включает
+  // скрытые, как и счётчик backend'а); явное обновление (reloadGeneration)
+  // сбрасывает кэш целиком — «Обновить» обязано перечитать данные, а не
+  // показать закэшированные.
   const visibleDirNames = cols.includes("size")
     ? panel.sortedEntries.filter((e) => e.kind === "directory").map((e) => e.name)
     : [];
-  const dirCounts = useDirCounts(countDir, panel.path, visibleDirNames);
+  const dirCounts = useDirCounts(countDir, panel.path, visibleDirNames, {
+    selfEntryCount:
+      !panel.loading && panel.error === null ? panel.entries.length : undefined,
+    resetKey: panel.reloadGeneration,
+  });
   const itemCountLabel = (count: number): string => t("column.itemCount", { count });
 
   // Поле inline-фильтра: фокусируется по запросу из менеджера (Ctrl+F). Мост

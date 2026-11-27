@@ -502,10 +502,14 @@ describe("usePanel", () => {
     const load = makeLoader({ "/home": [file("a")] });
     const { result } = renderHook(() => usePanel(local, "/home", load));
     await waitFor(() => expect(result.current.entries).toHaveLength(1));
+    expect(result.current.reloadGeneration).toBe(0);
     await act(async () => {
       await result.current.reload();
     });
     expect(load).toHaveBeenCalledTimes(2);
+    // Каждый явный «Обновить» растит счётчик даже для той же директории —
+    // сигнал сброса производных кэшей (напр. счётчиков объектов useDirCounts).
+    expect(result.current.reloadGeneration).toBe(1);
   });
 
   describe("история навигации (назад/вперёд)", () => {

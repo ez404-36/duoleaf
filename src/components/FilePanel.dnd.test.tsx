@@ -52,6 +52,7 @@ function makeController(over?: Partial<PanelController>): PanelController {
     cursor: over?.cursor ?? null,
     filter: over?.filter ?? "",
     filterFocusRequest: over?.filterFocusRequest ?? 0,
+    reloadGeneration: 0,
     canGoBack: false,
     canGoForward: false,
     reload: vi.fn(() => Promise.resolve()),
