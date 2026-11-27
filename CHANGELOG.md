@@ -5,6 +5,14 @@ All notable changes to Duoleaf are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-11-27
+
+### Added
+
+- Terminal integration and quick access workflow
+- **Ui:** Быстрое SSH-подключение и иконки контекстного меню
+- **Path-input:** Tab-автодополнение пути с циклическим листанием подсказок
+
 ## [0.1.0] - 2026-11-24
 
 ### Added
