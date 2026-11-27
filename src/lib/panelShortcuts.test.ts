@@ -69,9 +69,16 @@ describe("actionForEvent", () => {
     // Не конфликтуют с Ctrl+A / Ctrl+F.
     expect(act("a", false, false, true)).toBe("selectAll");
     expect(act("f", false, false, true)).toBe("filter");
-    // Без Ctrl — не привязаны (Tab без модификаторов — не nextTab).
+    // Без Ctrl — t не привязана; Tab — переключение панели (switchPanel),
+    // nextTab остаётся только на Ctrl+Tab.
     expect(act("t", false, false, false)).toBeNull();
-    expect(act("Tab", false, false, false)).toBeNull();
+    expect(act("Tab", false, false, false)).toBe("switchPanel");
+    // Ctrl+стрелки — направленный переход между панелями.
+    expect(act("ArrowLeft", false, false, true)).toBe("focusLeftPanel");
+    expect(act("ArrowRight", false, false, true)).toBe("focusRightPanel");
+    // Без Ctrl стрелки не привязаны (навигация курсором, не keymap).
+    expect(act("ArrowLeft", false, false, false)).toBeNull();
+    expect(act("ArrowRight", false, false, false)).toBeNull();
     // Ctrl+Alt+T — Alt-ветка, не newTab.
     expect(act("t", true, false, true)).toBeNull();
   });

@@ -388,6 +388,20 @@ describe("FilePanel", () => {
     expect(panel.navigateUp).toHaveBeenCalled();
   });
 
+  it("курсор на «..» подсвечивает строку «..»", () => {
+    renderWithProviders(
+      <FilePanel
+        panel={makeController({ path: "/home", cursor: ".." })}
+        active
+        onActivate={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("panel-row-..").className).toMatch(/cursorRow/);
+    // Заливка как у строки под курсором (обводка + заливка, как в TC).
+    expect(screen.getByTestId("panel-row-..").className).toMatch(/selectedRow/);
+    expect(screen.getByTestId("panel-row-a.txt").className).not.toMatch(/cursorRow/);
+  });
+
   it("двойной клик по строке «..» вызывает navigateUp", async () => {
     const user = userEvent.setup();
     const panel = makeController({ path: "/home" });

@@ -94,7 +94,8 @@ export function keyFromEvent(key: string, code: string | undefined): string {
  * F3 view, F5 copy, F6 move, Shift+F6 rename, F7 mkdir, F8 delete, Delete trash,
  * Shift+Delete delete, Backspace up, F2 refresh, Alt+Enter properties,
  * Alt+F7 search, Alt+F5 archive, Alt+F9 extract, Ctrl+A selectAll, Ctrl+F filter,
- * Ctrl+T newTab, Ctrl+W closeTab, Ctrl+Tab nextTab, Ctrl+M multiRename,
+ * Ctrl+T newTab, Ctrl+W closeTab, Ctrl+Tab nextTab, Tab switchPanel,
+ * Ctrl+Left focusLeftPanel, Ctrl+Right focusRightPanel, Ctrl+M multiRename,
  * Ctrl+C clipCopy, Ctrl+X clipCut, Ctrl+V clipPaste, Ctrl+D hotlist.
  */
 export const DEFAULT_KEYMAP: Keymap = {
@@ -117,6 +118,9 @@ export const DEFAULT_KEYMAP: Keymap = {
   newTab: [combo("t", { ctrl: true })],
   closeTab: [combo("w", { ctrl: true })],
   nextTab: [combo("Tab", { ctrl: true })],
+  switchPanel: [combo("Tab")],
+  focusLeftPanel: [combo("ArrowLeft", { ctrl: true })],
+  focusRightPanel: [combo("ArrowRight", { ctrl: true })],
   multiRename: [combo("m", { ctrl: true })],
   clipCopy: [combo("c", { ctrl: true })],
   clipCut: [combo("x", { ctrl: true })],

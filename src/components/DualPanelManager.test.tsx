@@ -156,6 +156,39 @@ describe("DualPanelManager", () => {
     expect(await screen.findByTestId("viewer-text")).toHaveTextContent("содержимое");
   });
 
+  it("Enter на директории навигирует внутрь", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      loadDir: vi.fn((_s, path) =>
+        Promise.resolve(
+          path === "/home/dir" ? [file("inner")] : [file("a.txt"), file("dir", "directory")],
+        ),
+      ),
+    });
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-dir")[0]!);
+    fireEvent.keyDown(window, { key: "Enter" });
+    await waitFor(() => expect(deps.loadDir).toHaveBeenCalledWith(expect.anything(), "/home/dir"));
+    expect(await screen.findByTestId("panel-row-inner")).toBeInTheDocument();
+  });
+
+  it("Enter на строке «..» переходит на уровень вверх", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    await user.click(screen.getAllByTestId("panel-row-..")[0]!);
+    fireEvent.keyDown(window, { key: "Enter" });
+    await waitFor(() => expect(deps.loadDir).toHaveBeenCalledWith(expect.anything(), "/"));
+  });
+
+  it("Enter на файле открывает просмотрщик (эквивалент двойного клика)", async () => {
+    const user = userEvent.setup();
+    await renderReady(makeDeps());
+    await user.click(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(await screen.findByTestId("file-viewer")).toBeInTheDocument();
+  });
+
   it("двойной клик по local-файлу открывает системное приложение по умолчанию", async () => {
     const user = userEvent.setup();
     const openFileWithDefault = vi.fn(() => Promise.resolve());
@@ -544,6 +577,89 @@ describe("DualPanelManager", () => {
     await user.click(screen.getAllByTestId("panel-row-a.txt")[1]!);
     await user.keyboard("{Control>}f{/Control}");
     await waitFor(() => expect(screen.getByTestId("panel-filter-right")).toHaveFocus());
+  });
+
+  it("Tab переключает активную панель", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.keyDown(window, { key: "Tab" });
+    // Активная панель теперь правая: Ctrl+F фокусирует её фильтр.
+    await user.keyboard("{Control>}f{/Control}");
+    await waitFor(() => expect(screen.getByTestId("panel-filter-right")).toHaveFocus());
+    // Escape снимает фокус с поля фильтра — Tab снова работает глобально.
+    await user.keyboard("{Escape}");
+    fireEvent.keyDown(window, { key: "Tab" });
+    await user.keyboard("{Control>}f{/Control}");
+    await waitFor(() => expect(screen.getByTestId("panel-filter-left")).toHaveFocus());
+  });
+
+  it("Ctrl+ArrowRight/Ctrl+ArrowLeft фокусируют правую/левую панель", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.keyDown(window, { key: "ArrowRight", ctrlKey: true });
+    await user.keyboard("{Control>}f{/Control}");
+    await waitFor(() => expect(screen.getByTestId("panel-filter-right")).toHaveFocus());
+    // В поле фильтра Ctrl+стрелка не перехватывается (прыжок по словам) —
+    // возвращаем фокус списку через Escape.
+    await user.keyboard("{Escape}");
+    fireEvent.keyDown(window, { key: "ArrowLeft", ctrlKey: true });
+    await user.keyboard("{Control>}f{/Control}");
+    await waitFor(() => expect(screen.getByTestId("panel-filter-left")).toHaveFocus());
+  });
+
+  it("Tab подсвечивает «..» в панели без выделения", async () => {
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.keyDown(window, { key: "Tab" });
+    // Правая панель не имела ни выделения, ни курсора — курсор встал на «..».
+    const rowUpRight = screen.getAllByTestId("panel-row-..")[1]!;
+    expect(rowUpRight.className).toMatch(/cursorRow/);
+    // Заливка как у строки под курсором, хотя в выделении «..» не участвует.
+    expect(rowUpRight.className).toMatch(/selectedRow/);
+  });
+
+  it("Tab сохраняет курсор панели и восстанавливает заливку под курсором", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    // Выделяем запись в правой панели, Tab → влево (там подсветится «..»).
+    // Переключение сбрасывает выделение неактивной панели — справа остаётся
+    // «голый» курсор. Tab обратно → курсор на месте и снова с заливкой.
+    const rowARight = screen.getAllByTestId("panel-row-a.txt")[1]!;
+    await user.click(rowARight);
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(screen.getAllByTestId("panel-row-..")[0]!.className).toMatch(/cursorRow/);
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(rowARight.className).toMatch(/cursorRow/);
+    expect(rowARight.className).toMatch(/selectedRow/);
+    expect(screen.getAllByTestId("panel-row-..")[1]!.className).not.toMatch(/cursorRow/);
+  });
+
+  it("Ctrl+стрелка на панель с «голым» курсором закрашивает объект под курсором", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    // Курсор + выделение в правой панели, затем Tab: выделение правой
+    // сбрасывается (неактивная), курсор остаётся — «голая» обводка.
+    const rowARight = screen.getAllByTestId("panel-row-a.txt")[1]!;
+    await user.click(rowARight);
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(rowARight.className).toMatch(/cursorRow/);
+    expect(rowARight.className).not.toMatch(/selectedRow/);
+    // Ctrl+ArrowRight возвращает фокус вправо — объект под курсором закрашен.
+    fireEvent.keyDown(window, { key: "ArrowRight", ctrlKey: true });
+    expect(rowARight.className).toMatch(/cursorRow/);
+    expect(rowARight.className).toMatch(/selectedRow/);
+  });
+
+  it("Ctrl+ArrowRight подсвечивает «..» в правой панели", async () => {
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.keyDown(window, { key: "ArrowRight", ctrlKey: true });
+    const rowUpRight = screen.getAllByTestId("panel-row-..")[1]!;
+    expect(rowUpRight.className).toMatch(/cursorRow/);
   });
 
   it("F5 копирует выделенное в другую панель", async () => {
@@ -3757,6 +3873,21 @@ describe("DualPanelManager — навигация стрелками в режи
     fireEvent.keyDown(window, { key: "ArrowRight" });
     expect(rowA.className).toMatch(/cursorRow/);
     expect(screen.getAllByTestId("panel-row-dir")[0]!.className).not.toMatch(/cursorRow/);
+  });
+
+  it("ArrowUp с первой записи ставит курсор на строку «..», ArrowDown возвращает", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    const rowDir = screen.getAllByTestId("panel-row-dir")[0]!;
+    const rowUp = screen.getAllByTestId("panel-row-..")[0]!;
+    await user.click(rowDir);
+    fireEvent.keyDown(window, { key: "ArrowUp" });
+    expect(rowUp.className).toMatch(/cursorRow/);
+    expect(rowDir.className).not.toMatch(/cursorRow/);
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(rowDir.className).toMatch(/cursorRow/);
+    expect(rowUp.className).not.toMatch(/cursorRow/);
   });
 });
 

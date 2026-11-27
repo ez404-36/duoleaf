@@ -15,6 +15,14 @@
 /** Совпадение вида `C:` в начале строки (буква диска Windows). */
 const DRIVE_LETTER_RE = /^[A-Za-z]:/;
 
+/**
+ * Отображаемое имя служебной строки «на уровень вверх» (`..`) в списке панели.
+ * Это виртуальный ряд: он не приходит из листинга (`entries`), поэтому имя
+ * хранится в одном месте и используется и рендером (`FilePanel`), и навигацией
+ * курсора (`usePanel.moveCursor`).
+ */
+export const PARENT_DIR_NAME = "..";
+
 /** Является ли путь Windows-путём (буква диска или UNC `\\`). */
 export function isWindowsPath(path: string): boolean {
   return DRIVE_LETTER_RE.test(path) || path.startsWith("\\\\");

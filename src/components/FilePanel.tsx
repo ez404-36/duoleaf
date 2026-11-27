@@ -12,7 +12,7 @@ import { findBookmarkForTarget, targetOf } from "@/types/bookmarks";
 import type { PanelController } from "@/hooks/usePanel";
 import type { DragEntry, DragPayload } from "@/lib/dragPayload";
 import { DRAG_MIME, decodeDragPayload, encodeDragPayload } from "@/lib/dragPayload";
-import { isRoot, joinPath } from "@/lib/fsPath";
+import { isRoot, joinPath, PARENT_DIR_NAME } from "@/lib/fsPath";
 import { fsErrorText } from "@/lib/fsErrorText";
 import { usePanelColumns } from "@/hooks/usePanelColumns";
 import { useColumnResize } from "@/hooks/useColumnResize";
@@ -194,9 +194,6 @@ const COLUMN_LABEL: Record<Exclude<ColumnKey, "favorites">, MessageKey> = {
   mtime: "column.mtime",
 };
 
-/** Имя строки «Вверх» (`..`) — переход в родительскую директорию. */
-const UP_NAME = "..";
-
 /**
  * Значение ячейки строки для заданной колонки. Для колонки «Размер» у
  * директории показывает количество объектов внутри (если уже посчитано
@@ -339,8 +336,21 @@ export function FilePanel({
   // одну строку так, чтобы курсор оказался предпоследним видимым элементом, а
   // не вплотную к краю — так виден «следующий» элемент по ходу движения.
   const cursorName = panel.cursor;
-  const cursorIndex = cursorName === null ? -1 : panel.sortedEntries.findIndex((e) => e.name === cursorName);
-  const entryCount = panel.sortedEntries.length;
+  // Виртуальные координаты курсора в списке: 0 — служебная строка «..»,
+  // 1..n — записи panel.sortedEntries; -1 — курсора нет или его строка не
+  // отрисована (напр. «..» при переходе в корень, где строки «..» нет).
+  const hasUpRow =
+    !isRoot(panel.path) && !panel.sortedEntries.some((e) => e.name === PARENT_DIR_NAME);
+  const cursorIndex =
+    cursorName === null
+      ? -1
+      : cursorName === PARENT_DIR_NAME && hasUpRow
+        ? 0
+        : (() => {
+            const entryIdx = panel.sortedEntries.findIndex((e) => e.name === cursorName);
+            return entryIdx === -1 ? -1 : entryIdx + 1;
+          })();
+  const entryCount = panel.sortedEntries.length + (hasUpRow ? 1 : 0);
   useEffect(() => {
     const list = listRef.current;
     if (list === null || cursorName === null || cursorIndex === -1) {
@@ -786,9 +796,17 @@ export function FilePanel({
         >
           {!isRoot(panel.path) && (
             <li
-              className={styles.row}
+              // «..» не участвует в выделении (в Set его нет), но под курсором
+              // выглядит как обычная строка: и обводка курсора, и заливка.
+              // Иначе переход по Tab на панель без выделения даёт «голую»
+              // обводку без заливки.
+              className={cx(
+                styles.row,
+                panel.cursor === PARENT_DIR_NAME && styles.cursorRow,
+                panel.cursor === PARENT_DIR_NAME && styles.selectedRow,
+              )}
               style={gridStyle}
-              data-testid={`panel-row-${UP_NAME}`}
+              data-testid={`panel-row-${PARENT_DIR_NAME}`}
               onClick={(e) => {
                 e.stopPropagation();
                 activate();
@@ -805,7 +823,7 @@ export function FilePanel({
                     <span className={iconStyles.icon} aria-hidden="true">
                       <FolderIcon />
                     </span>
-                    <span className={cx(styles.name, styles.dirName)}>{UP_NAME}</span>
+                    <span className={cx(styles.name, styles.dirName)}>{PARENT_DIR_NAME}</span>
                   </span>
                 ) : (
                   col === "favorites" ? (

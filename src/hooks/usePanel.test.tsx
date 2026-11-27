@@ -411,6 +411,91 @@ describe("usePanel", () => {
       act(() => result.current.moveCursor("down", false));
       expect(result.current.cursor).toBe("b");
     });
+
+    // Строка «..» (переход вверх) — виртуальный ряд перед записями, который
+    // отрисовывается только в режиме списка: includeParentRow=true эмулирует
+    // именно этот случай (плитки/дерево её не показывают).
+    describe("строка «..» (includeParentRow)", () => {
+      it("ArrowUp с первой записи ставит курсор на «..» и снимает выделение", async () => {
+        const load = makeLoader({ "/home": [file("a"), file("b")] });
+        const { result } = renderHook(() => usePanel(local, "/home", load));
+        await waitFor(() => expect(result.current.entries).toHaveLength(2));
+        act(() => result.current.setCursor("a"));
+        act(() => result.current.selectOnly("a"));
+        act(() => result.current.moveCursor("up", false, 1, true));
+        expect(result.current.cursor).toBe("..");
+        expect(result.current.selected.size).toBe(0);
+        // «..» не входит в выделение — операции (F5/F6/F8) по ней невозможны.
+        expect(result.current.selectedEntries()).toHaveLength(0);
+      });
+
+      it("ArrowDown с «..» ставит курсор на первую запись и выделяет её", async () => {
+        const load = makeLoader({ "/home": [file("a"), file("b")] });
+        const { result } = renderHook(() => usePanel(local, "/home", load));
+        await waitFor(() => expect(result.current.entries).toHaveLength(2));
+        act(() => result.current.setCursor(".."));
+        act(() => result.current.moveCursor("down", false, 1, true));
+        expect(result.current.cursor).toBe("a");
+        expect([...result.current.selected]).toEqual(["a"]);
+      });
+
+      it("курсор на «..» упирается в верх без переноса по кругу", async () => {
+        const load = makeLoader({ "/home": [file("a")] });
+        const { result } = renderHook(() => usePanel(local, "/home", load));
+        await waitFor(() => expect(result.current.entries).toHaveLength(1));
+        act(() => result.current.setCursor(".."));
+        act(() => result.current.moveCursor("up", false, 1, true));
+        expect(result.current.cursor).toBe("..");
+      });
+
+      it("в пустой директории стрелка ставит курсор на «..»", async () => {
+        const load = makeLoader({ "/home": [] });
+        const { result } = renderHook(() => usePanel(local, "/home", load));
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        act(() => result.current.moveCursor("down", false, 1, true));
+        expect(result.current.cursor).toBe("..");
+        act(() => result.current.moveCursor("down", false, 1, true));
+        expect(result.current.cursor).toBe("..");
+      });
+
+      it("в корне строки «..» нет — вверх от первой записи не двигает курсор", async () => {
+        const load = makeLoader({ "/": [file("a")] });
+        const { result } = renderHook(() => usePanel(local, "/", load));
+        await waitFor(() => expect(result.current.entries).toHaveLength(1));
+        act(() => result.current.setCursor("a"));
+        act(() => result.current.selectOnly("a"));
+        act(() => result.current.moveCursor("up", false, 1, true));
+        expect(result.current.cursor).toBe("a");
+        expect([...result.current.selected]).toEqual(["a"]);
+      });
+
+      it("Shift+ArrowUp на «..» двигает курсор, выделение и якорь не трогает", async () => {
+        const load = makeLoader({ "/home": [file("a"), file("b"), file("c")] });
+        const { result } = renderHook(() => usePanel(local, "/home", load));
+        await waitFor(() => expect(result.current.entries).toHaveLength(3));
+        act(() => result.current.setCursor("a"));
+        act(() => result.current.selectOnly("a")); // якорь = a
+        act(() => result.current.moveCursor("down", true));
+        act(() => result.current.moveCursor("up", true));
+        act(() => result.current.moveCursor("up", true, 1, true));
+        expect(result.current.cursor).toBe("..");
+        // Выделение расширения на «..» не происходит — остаётся как было.
+        expect([...result.current.selected].sort()).toEqual(["a"]);
+        // Возврат Shift+ArrowDown продолжает диапазон от прежнего якоря.
+        act(() => result.current.moveCursor("down", true, 1, true));
+        expect(result.current.cursor).toBe("a");
+        expect([...result.current.selected]).toEqual(["a"]);
+      });
+
+      it("без курсора первая стрелка вниз ставит первую запись, а не «..»", async () => {
+        const load = makeLoader({ "/home": [file("a"), file("b")] });
+        const { result } = renderHook(() => usePanel(local, "/home", load));
+        await waitFor(() => expect(result.current.entries).toHaveLength(2));
+        act(() => result.current.moveCursor("down", false, 1, true));
+        expect(result.current.cursor).toBe("a");
+        expect([...result.current.selected]).toEqual(["a"]);
+      });
+    });
   });
 
   it("reload перезагружает текущий путь", async () => {

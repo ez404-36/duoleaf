@@ -7,7 +7,7 @@ import type { FileEntry } from "@/types/sftp";
 import type { PanelSource } from "@/types/panel";
 import type { SortKey, SortState } from "@/lib/fileSort";
 import { filterEntries, filterHidden, sortEntries, toggleSort } from "@/lib/fileSort";
-import { isRoot, joinPath, parentPath } from "@/lib/fsPath";
+import { isRoot, joinPath, PARENT_DIR_NAME, parentPath } from "@/lib/fsPath";
 import type { FsError } from "@/types/fsError";
 import { toFsError } from "@/types/fsError";
 
@@ -141,7 +141,18 @@ export interface PanelController {
    * (первую при движении вперёд — `"down"`/`"right"`, последнюю при движении
    * назад — `"up"`/`"left"`).
    */
-  moveCursor: (direction: "up" | "down" | "left" | "right", extend: boolean, columns?: number) => void;
+  /**
+   * Перемещает курсор стрелками. `includeParentRow` — учитывать служебную
+   * строку «..» ({@link PARENT_DIR_NAME}) как виртуальный первый ряд: он
+   * отрисован только в режимах «список» (плитки/дерево строку «..» не
+   * показывают), поэтому флаг задаёт вызывающий (`DualPanelManager`).
+   */
+  moveCursor: (
+    direction: "up" | "down" | "left" | "right",
+    extend: boolean,
+    columns?: number,
+    includeParentRow?: boolean,
+  ) => void;
   /** Задаёт строку inline-фильтра списка (сужает {@link sortedEntries}). */
   setFilter: (value: string) => void;
   /** Сбрасывает inline-фильтр (эквивалент `setFilter("")`). */
@@ -521,30 +532,61 @@ export function usePanel(
   // Shift+стрелки расширяют диапазон от якоря (как Shift+клик, якорь не
   // двигается).
   const moveCursor = useCallback(
-    (direction: "up" | "down" | "left" | "right", extend: boolean, columns = 1) => {
+    (
+      direction: "up" | "down" | "left" | "right",
+      extend: boolean,
+      columns = 1,
+      includeParentRow = false,
+    ) => {
       const names = sortedEntries.map((e) => e.name);
-      if (names.length === 0) {
+      // Строка «..» — виртуальный ряд перед записями: в `entries` её нет, и
+      // курсор может на неё встать, только если она реально отрисована (режим
+      // списка, путь не корень) и имя «..» не занято реальной записью.
+      const hasParentRow = includeParentRow && !isRoot(path) && !names.includes(PARENT_DIR_NAME);
+      if (names.length === 0 && !hasParentRow) {
         return;
       }
       const forward = direction === "down" || direction === "right";
       const rowStep = direction === "up" || direction === "down" ? columns : 1;
       const step = forward ? rowStep : -rowStep;
-      const curIdx = cursor === null ? -1 : names.indexOf(cursor);
+      // Виртуальный индекс: 0 — строка «..», 1..names.length — записи;
+      // -1 — курсора нет (или он указывает на неотрисованную строку).
+      const entryIdx = cursor === null ? -1 : names.indexOf(cursor);
+      const curIdx =
+        hasParentRow && cursor === PARENT_DIR_NAME
+          ? 0
+          : entryIdx === -1
+            ? -1
+            : entryIdx + 1;
       let nextIdx: number;
       if (curIdx === -1) {
-        // Курсора нет: первый шаг ставит его на крайнюю запись по направлению.
-        nextIdx = forward ? 0 : names.length - 1;
+        // Курсора нет: первый шаг ставит его на крайнюю запись по направлению;
+        // в пустой директории со строкой «..» — на саму «..».
+        nextIdx = names.length === 0 ? 0 : forward ? 1 : names.length;
       } else {
-        nextIdx = Math.min(Math.max(curIdx + step, 0), names.length - 1);
+        const minIdx = hasParentRow ? 0 : 1;
+        nextIdx = Math.min(Math.max(curIdx + step, minIdx), names.length);
       }
-      const next = names[nextIdx];
+      const next = nextIdx === 0 ? PARENT_DIR_NAME : names[nextIdx - 1];
       if (next === undefined) {
         return;
       }
       setCursor(next);
       if (!extend) {
+        if (next === PARENT_DIR_NAME) {
+          // «..» — служебная строка, в выделение не входит: курсор на ней
+          // снимает выделение (аналог selectOnly для невыбираемой строки).
+          setSelected(new Set());
+          anchorRef.current = null;
+          return;
+        }
         setSelected(new Set([next]));
         anchorRef.current = next;
+        return;
+      }
+      if (next === PARENT_DIR_NAME) {
+        // Shift+стрелка на «..»: строка не выбирается — курсор двигается,
+        // а выделение и якорь диапазона остаются без изменений.
         return;
       }
       // Shift+стрелки: диапазон от якоря (или текущего курсора, если якоря нет)
@@ -556,10 +598,13 @@ export function usePanel(
         setSelected(new Set([next]));
         return;
       }
-      const [from, to] = anchorIdx <= nextIdx ? [anchorIdx, nextIdx] : [nextIdx, anchorIdx];
+      // nextIdx здесь — виртуальный индекс; в names записи идут с 0.
+      const targetIdx = nextIdx - 1;
+      const [from, to] =
+        anchorIdx <= targetIdx ? [anchorIdx, targetIdx] : [targetIdx, anchorIdx];
       setSelected(new Set(names.slice(from, to + 1)));
     },
-    [sortedEntries, cursor],
+    [sortedEntries, cursor, path],
   );
 
   const selectedEntries = useCallback(

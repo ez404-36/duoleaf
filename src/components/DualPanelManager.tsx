@@ -23,7 +23,7 @@ import {
 } from "@/lib/panelShortcuts";
 import { canModifyEntries } from "@/lib/writeAccess";
 import { columnsForTileGrid } from "@/lib/gridColumns";
-import { baseName, joinPath, parentPath } from "@/lib/fsPath";
+import { baseName, isRoot, joinPath, PARENT_DIR_NAME, parentPath } from "@/lib/fsPath";
 import { fsErrorText } from "@/lib/fsErrorText";
 import { formatSize } from "@/lib/fileSort";
 import { canEditInApp, canViewInApp, type EditableFileRef } from "@/lib/viewableFile";
@@ -2203,6 +2203,65 @@ export function DualPanelManager({
   );
   const runClipPaste = useCallback(() => pasteInto(activeId), [pasteInto, activeId]);
 
+  /**
+   * Восстановление «полной» подсветки панели при смене фокуса (Tab/Ctrl+
+   * стрелки). Панель может остаться с «голым» курсором (обводка без заливки):
+   * выделение неактивной панели сбрасывается при переключении, а после
+   * навигации loadPath очищает выделение, сохраняя курсор. Панель с выделением
+   * не трогаем; курсор без выделения заполняем; без видимого курсора —
+   * первая видимая строка: «..» в режиме списка (путь не корень), иначе
+   * первая запись.
+   */
+  const ensureFocusCursor = useCallback(
+    (target: PanelController): void => {
+      if (target.selected.size > 0) {
+        return;
+      }
+      const hasUpRow =
+        viewMode === "list" &&
+        !isRoot(target.path) &&
+        !target.sortedEntries.some((e) => e.name === PARENT_DIR_NAME);
+      const cursor = target.cursor;
+      const cursorVisible =
+        cursor !== null &&
+        (cursor === PARENT_DIR_NAME ? hasUpRow : target.sortedEntries.some((e) => e.name === cursor));
+      if (cursorVisible) {
+        // Курсор уже на видимой строке — сохраняем позицию и добавляем заливку
+        // (в Set выделения «..» не попадает, ей заливку даёт сам ряд).
+        if (cursor === PARENT_DIR_NAME) {
+          target.clearSelection();
+        } else {
+          target.selectOnly(cursor);
+        }
+        return;
+      }
+      const first = hasUpRow ? PARENT_DIR_NAME : target.sortedEntries[0]?.name;
+      if (first === undefined) {
+        return;
+      }
+      target.setCursor(first);
+      if (first === PARENT_DIR_NAME) {
+        // «..» не выбирается (как и при стрелочной навигации на неё) — только
+        // подсветка курсора, выделение не трогаем.
+        target.clearSelection();
+      } else {
+        target.selectOnly(first);
+      }
+    },
+    [viewMode],
+  );
+
+  // Переключение фокуса на другую панель (Tab и кнопка/шорткат switchPanel):
+  // активируем её и подсвечиваем первую строку, если там нечего подсвечивать.
+  const switchPanelFocus = useCallback(
+    () => {
+      const target = activeId === "left" ? right : left;
+      setActiveId(activeId === "left" ? "right" : "left");
+      ensureFocusCursor(target);
+    },
+    [activeId, left, right, ensureFocusCursor],
+  );
+
   const runView = useCallback(async () => {
     const entries = targetsOf();
     const file = entries.find((e) => e.kind !== "directory");
@@ -2415,7 +2474,35 @@ export function DualPanelManager({
               document.querySelector<HTMLElement>(`[data-testid="panel-tiles-${activeId}"]`),
             )
           : 1;
-        activePanel.moveCursor(direction, e.shiftKey, columns);
+        // Строка «..» отрисована только в режиме списка (плитки/дерево её не
+        // показывают), поэтому курсор может вставать на неё только там.
+        activePanel.moveCursor(direction, e.shiftKey, columns, !isTiles);
+        return;
+      }
+      // Enter — активация записи под курсором (эквивалент двойного клика):
+      // «..» — на уровень вверх, директория — переход внутрь, файл — открытие
+      // (системное приложение или встроенный просмотрщик). Только обычный
+      // Enter: Alt+Enter — «Свойства» (keymap), модифицированные Enter не
+      // перехватываем.
+      if (e.key === "Enter" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        const cursor = activePanel.cursor;
+        if (cursor === null) {
+          return;
+        }
+        e.preventDefault();
+        if (cursor === PARENT_DIR_NAME && !isRoot(activePanel.path)) {
+          void activePanel.navigateUp();
+          return;
+        }
+        const entry = activePanel.entries.find((x) => x.name === cursor);
+        if (entry === undefined) {
+          return;
+        }
+        if (entry.kind === "directory") {
+          void activePanel.navigateInto(entry);
+        } else {
+          void openFileFrom(activePanel, entry);
+        }
         return;
       }
       const action = actionForEvent(
@@ -2522,6 +2609,20 @@ export function DualPanelManager({
           // Ctrl+Tab — следующая вкладка активной панели по кругу.
           tabsOf(activeId).nextTab();
           break;
+        case "switchPanel":
+          // Tab — переключить фокус на другую панель (стандарт TC/FAR/MC).
+          switchPanelFocus();
+          break;
+        case "focusLeftPanel":
+          // Ctrl+Left — направленный переход в левую панель.
+          setActiveId("left");
+          ensureFocusCursor(left);
+          break;
+        case "focusRightPanel":
+          // Ctrl+Right — направленный переход в правую панель.
+          setActiveId("right");
+          ensureFocusCursor(right);
+          break;
         case "multiRename":
           // Ctrl+M — групповое переименование (Multi-Rename Tool) для цели
           // активной панели.
@@ -2575,7 +2676,12 @@ export function DualPanelManager({
     runClipCopy,
     runClipCut,
     runClipPaste,
+    openFileFrom,
     activePanel,
+    left,
+    right,
+    switchPanelFocus,
+    ensureFocusCursor,
     tabsOf,
     activeId,
     viewMode,
@@ -2662,6 +2768,9 @@ export function DualPanelManager({
     newTab: () => tabsOf(activeId).newTab(),
     closeTab: () => tabsOf(activeId).closeTab(tabsOf(activeId).activeTabId),
     nextTab: () => tabsOf(activeId).nextTab(),
+    switchPanel: switchPanelFocus,
+    focusLeftPanel: () => setActiveId("left"),
+    focusRightPanel: () => setActiveId("right"),
     multiRename: () => runOpenMultiRename(),
     clipCopy: () => runClipCopy(),
     clipCut: () => runClipCut(),

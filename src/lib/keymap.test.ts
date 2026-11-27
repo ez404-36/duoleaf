@@ -65,6 +65,18 @@ describe("DEFAULT_KEYMAP", () => {
     ]);
   });
 
+  it("переключение панелей: Tab, Ctrl+Left и Ctrl+Right", () => {
+    expect(DEFAULT_KEYMAP.switchPanel).toEqual([
+      { key: "Tab", alt: false, shift: false, ctrl: false },
+    ]);
+    expect(DEFAULT_KEYMAP.focusLeftPanel).toEqual([
+      { key: "ArrowLeft", alt: false, shift: false, ctrl: true },
+    ]);
+    expect(DEFAULT_KEYMAP.focusRightPanel).toEqual([
+      { key: "ArrowRight", alt: false, shift: false, ctrl: true },
+    ]);
+  });
+
   it("ни одна дефолтная комбинация не назначена двум действиям (нет внутренних конфликтов)", () => {
     for (const action of PANEL_ACTIONS) {
       for (const c of DEFAULT_KEYMAP[action]) {
