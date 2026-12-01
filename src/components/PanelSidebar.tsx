@@ -7,7 +7,6 @@ import { useSettings } from "@/settings/useSettings";
 import type { MessageKey } from "@/i18n";
 import * as fs from "@/services/fs";
 import SidebarIcon from "@/assets/icons/sidebar.svg?react";
-import { Tooltip } from "@/ui/Tooltip";
 import { IconButton } from "@/ui/IconButton";
 import {
   ROLE_ORDER,
@@ -297,21 +296,19 @@ export function PanelSidebar({
       <div className={styles.inner}>
         {onClose !== undefined && (
           <div className={styles.headerRow}>
-            <Tooltip label={t("sidebar.hide")}>
-              <IconButton
-                label={t("sidebar.hide")}
-                size="sm"
-                testId={`sidebar-close-${idSuffix}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onClose();
-                }}
-              >
-                <span aria-hidden="true" className={styles.icon}>
-                  <SidebarIcon />
-                </span>
-              </IconButton>
-            </Tooltip>
+            <IconButton
+              label={t("sidebar.hide")}
+              size="sm"
+              testId={`sidebar-close-${idSuffix}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose();
+              }}
+            >
+              <span aria-hidden="true" className={styles.icon}>
+                <SidebarIcon />
+              </span>
+            </IconButton>
           </div>
         )}
         <ul className={styles.list}>
