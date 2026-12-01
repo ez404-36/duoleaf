@@ -5,6 +5,18 @@ All notable changes to Duoleaf are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-02
+
+### Added
+
+- **Duoleaf Link:** Header quick toggle, persisted port/autostart settings, recent target-folder history, the absolute destination path shown to the device, an activity log, and expanded on-device instructions.
+- **Device transfers:** Uploaded files now queue before sending, so files can be removed from the queue before upload and cleared progressively as each transfer starts.
+- **Device transfers:** Active upload and download transfers can be canceled from the device page.
+
+### Changed
+
+- **Duoleaf Link:** Simplified the channel as an inherently LAN-based service and removed the redundant network-scope toggle.
+
 ## [0.3.0] - 2026-12-01
 
 ### Added
