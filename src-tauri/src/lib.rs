@@ -26,6 +26,18 @@ fn app_version_command() -> String {
 /// # Panics
 /// Паникует, если Tauri-рантайм не удалось инициализировать.
 pub fn run() {
+    // На Linux приложение работает через XWayland: бэкенд Wayland в
+    // WebKitGTK ломает drag-and-drop — keymap клавиатуры замерзает во время
+    // переноса (модификаторы не видны), dragover при стационарном курсоре не
+    // приходит, а drag с зажатым до клика Shift вообще не стартует. X11-бэкенд
+    // (XWayland) свободен от всех трёх проблем; явная переменная окружения
+    // пользователя имеет приоритет. Переменная должна быть выставлена до
+    // инициализации GTK в билдере.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("GDK_BACKEND").is_none() {
+        std::env::set_var("GDK_BACKEND", "x11");
+    }
+
     let mut builder = tauri::Builder::default();
 
     // Управляемое состояние: менеджер remote-сессий. Если home недоступен —
@@ -77,7 +89,6 @@ pub fn run() {
             commands::fs::fs_local_read_link,
             commands::fs::fs_remote_list,
             commands::fs::fs_remote_lstat,
-            commands::fs::fs_remote_home_dir,
             commands::fs::fs_remote_count_entries,
             commands::fs::fs_remote_disk_usage,
             commands::fs::fs_remote_mkdir,
@@ -121,6 +132,7 @@ pub fn run() {
             commands::duoleaf_link::duoleaf_link_set_root,
             commands::duoleaf_link::duoleaf_link_device_dir,
             commands::duoleaf_link::duoleaf_link_fetch_device_file,
+            commands::fs::fs_symlink_create,
         ])
         .run(tauri::generate_context!())
         .expect("ошибка запуска Tauri-приложения");

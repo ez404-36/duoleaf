@@ -1,0 +1,25 @@
+/* Ряд кнопок выбора: ширина по контенту, но без вплотную — равные промежутки
+   и минимальные отступы, чтобы «Создать ссылку» не переносилась. */
+.actions {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-start;
+}
+
+.actions > * {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* Целевая директория: тот же размер шрифта, что и у вопроса; путь выделен
+   полужирным акцентным цветом, длинные пути переносятся. */
+.targetDir {
+  margin: 0;
+  color: var(--color-text-muted);
+  word-break: break-all;
+}
+
+.targetDirPath {
+  color: var(--color-accent);
+  font-weight: 600;
+}

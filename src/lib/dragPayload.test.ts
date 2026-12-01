@@ -43,6 +43,9 @@ describe("encode/decodeDragPayload", () => {
     expect(
       decodeDragPayload(JSON.stringify({ source: { kind: "local" }, dir: "/x" })),
     ).toBeNull();
+    expect(
+      decodeDragPayload(JSON.stringify({ source: { kind: "local" }, dir: "/x", entries: [] })),
+    ).toBeNull();
   });
 
   it("пустой список записей → null", () => {

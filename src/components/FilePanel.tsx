@@ -223,6 +223,32 @@ function cellValue(
   }
 }
 
+/** Единственный экземпляр прозрачного drag-image (гасит нативный призрак). */
+let emptyDragImage: HTMLElement | null = null;
+
+/**
+ * Гасит нативный drag-призрак (снимок исходной строки): drag-image задаётся
+ * прозрачным пикселем — единственной видимой «плашкой» остаётся drop-hint
+ * у курсора (DropHint, обновляется в реальном времени). Пиксель — fixed
+ * вне потока: в потоке он раздувал body на 1px и окно получало
+ * нескрывающийся скролл. В документе (не detached) — иначе часть движков
+ * не сделает снимок.
+ */
+function hideNativeDragImage(dt: Pick<DataTransfer, "setDragImage">): void {
+  if (emptyDragImage === null) {
+    const pixel = document.createElement("div");
+    pixel.style.width = "1px";
+    pixel.style.height = "1px";
+    pixel.style.opacity = "0";
+    pixel.style.position = "fixed";
+    pixel.style.top = "0";
+    pixel.style.left = "0";
+    document.body.appendChild(pixel);
+    emptyDragImage = pixel;
+  }
+  dt.setDragImage(emptyDragImage, 0, 0);
+}
+
 export function FilePanel({
   panel,
   active,
@@ -276,6 +302,8 @@ export function FilePanel({
   const { onResizeStart } = useColumnResize(resize);
   // Имя директории под курсором при перетаскивании (для подсветки drop-таргета).
   // `null` = таргет — тело списка (текущая директория панели).
+  // Drop-таргет под курсором при перетаскивании: имя директории или `null`
+  // (тело списка), `undefined` — вне цели.
   const [dropTarget, setDropTarget] = useState<string | null | undefined>(undefined);
   // Открытое контекстное меню (координаты + цель). `entry: null` = меню фона
   // панели (ПКМ по пустой области). `null` = меню закрыто.
@@ -540,11 +568,11 @@ export function FilePanel({
       panel.setCursor(entry.name);
     }
     const payload: DragPayload = { source: panel.source, dir: panel.path, entries: dragged };
-    e.dataTransfer.effectAllowed = "copy";
+    e.dataTransfer.effectAllowed = "copyMove";
     e.dataTransfer.setData(DRAG_MIME, encodeDragPayload(payload));
-    if (e.currentTarget instanceof HTMLElement) {
-      e.dataTransfer.setDragImage(e.currentTarget, 16, 16);
-    }
+    // Нативный drag-призрак (снимок строки) гасим прозрачным пикселем —
+    // единственной видимым «плашкой» остаётся drop-hint у курсора (DropHint).
+    hideNativeDragImage(e.dataTransfer);
   };
 
   // Разрешает drop только для нашего MIME; copy-only.

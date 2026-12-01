@@ -200,6 +200,49 @@ pub fn fs_local_create_file(path: String) -> Result<(), CommandError> {
     local_fs::create_file(&PathBuf::from(path)).map_err(CommandError::from_err)
 }
 
+/// Создаёт символическую ссылку `link_path`, указывающую на `source_path`.
+///
+/// Ссылка на директорию создаётся как ссылка на директорию (Windows
+/// требует различать типы; на Unix тип ссылки не различается). Цель
+/// `source_path` может не существовать — ядро допускает «висячие» ссылки,
+/// но проверка выполняется, чтобы опечатки в пути давали явную ошибку, а не
+/// молча создали битую ссылку.
+#[tauri::command]
+pub fn fs_symlink_create(source_path: String, link_path: String) -> Result<(), CommandError> {
+    let source = PathBuf::from(&source_path);
+    let link = PathBuf::from(&link_path);
+    if link.exists() {
+        return Err(CommandError::other(format!(
+            "Ссылка уже существует: {link_path}"
+        )));
+    }
+    // Явная ошибка на несуществующую цель — иначе опечатка в пути создаст
+    // молча битую ссылку.
+    source
+        .symlink_metadata()
+        .map_err(|e| {
+            CommandError::other(format!("Цель ссылки недоступна: {source_path}: {e}"))
+        })?;
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&source, &link).map_err(CommandError::from_err)
+    }
+    #[cfg(windows)]
+    {
+        // Windows различает типы ссылок — по метаданным цели (без следования
+        // по самой ссылке).
+        let target_is_dir = source
+            .symlink_metadata()
+            .map(|m| m.is_dir())
+            .unwrap_or(false);
+        if target_is_dir {
+            std::os::windows::fs::symlink_dir(&source, &link).map_err(CommandError::from_err)
+        } else {
+            std::os::windows::fs::symlink_file(&source, &link).map_err(CommandError::from_err)
+        }
+    }
+}
+
 /// Атомарно записывает текстовое содержимое в локальный файл (сохранение из
 /// редактора F4). Перезаписывает существующий файл через temp + rename, сохраняя
 /// его права (см. `local_fs::write_text`).
@@ -1247,6 +1290,43 @@ mod tests {
     fn local_username_command() {
         // Может быть None в экзотическом окружении — не считаем провалом.
         let _ = fs_local_username();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_create_and_errors() {
+        let td = TempDir::new("symlink-create");
+        let target = td.path.join("orig.txt");
+        std::fs::write(&target, b"data").unwrap();
+        let link = td.path.join("link.txt");
+
+        fs_symlink_create(
+            target.to_string_lossy().into_owned(),
+            link.to_string_lossy().into_owned(),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_link(&link).unwrap(), target);
+
+        // Повторное создание по занятому пути — явная ошибка.
+        let err = fs_symlink_create(
+            target.to_string_lossy().into_owned(),
+            link.to_string_lossy().into_owned(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("уже существует"));
+
+        // Несуществующая цель — явная ошибка (не молча битая ссылка).
+        let err2 = fs_symlink_create(
+            td.path.join("missing").to_string_lossy().into_owned(),
+            td.path.join("link2.txt").to_string_lossy().into_owned(),
+        )
+        .unwrap_err();
+        let msg = err2.to_string().to_lowercase();
+        assert!(
+            msg.contains("недоступна") || msg.contains("no such file"),
+            "неожиданное сообщение: {msg}"
+        );
+        assert!(!td.path.join("link2.txt").exists());
     }
 
     #[cfg(unix)]

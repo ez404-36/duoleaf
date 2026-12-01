@@ -108,7 +108,6 @@ describe("FilePanel — drag-and-drop", () => {
     );
     const dt = fakeDataTransfer();
     fireEvent.dragStart(screen.getByTestId("panel-row-a.txt"), { dataTransfer: dt });
-    expect(dt.effectAllowed).toBe("copy");
     const payload = decodeDragPayload(dt.getData(DRAG_MIME));
     expect(payload).toEqual({
       source: { kind: "local" },
@@ -137,7 +136,7 @@ describe("FilePanel — drag-and-drop", () => {
     expect(payload?.entries).toHaveLength(2);
   });
 
-  it("drop на директорию копирует в неё (targetDir = путь папки)", () => {
+  it("drop на директорию передаёт targetDir = путь папки (действие выберет модал)", () => {
     const onDropEntries = vi.fn();
     renderWithProviders(
       <FilePanel
@@ -157,10 +156,13 @@ describe("FilePanel — drag-and-drop", () => {
     const dirRow = screen.getByTestId("panel-row-dir");
     fireEvent.dragOver(dirRow, { dataTransfer: dt });
     fireEvent.drop(dirRow, { dataTransfer: dt });
-    expect(onDropEntries).toHaveBeenCalledWith("/home/dir", expect.objectContaining({ dir: "/other" }));
+    expect(onDropEntries).toHaveBeenCalledWith(
+      "/home/dir",
+      expect.objectContaining({ dir: "/other" }),
+    );
   });
 
-  it("drop на тело списка копирует в текущую директорию панели", () => {
+  it("drop на тело списка передаёт текущую директорию панели", () => {
     const onDropEntries = vi.fn();
     renderWithProviders(
       <FilePanel
@@ -180,7 +182,7 @@ describe("FilePanel — drag-and-drop", () => {
     const list = screen.getByTestId("panel-list-right");
     fireEvent.dragOver(list, { dataTransfer: dt });
     fireEvent.drop(list, { dataTransfer: dt });
-    expect(onDropEntries).toHaveBeenCalledWith("/home", expect.anything());
+    expect(onDropEntries).toHaveBeenCalledWith("/home", expect.objectContaining({ dir: "/other" }));
   });
 
   it("чужой MIME игнорируется (drop не срабатывает)", () => {

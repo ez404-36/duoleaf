@@ -10,6 +10,7 @@
 }
 
 .dialog {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: min(420px, 94vw);
@@ -26,6 +27,11 @@
 .md {
   width: min(520px, 92vw);
 }
+
+.lg {
+  width: min(640px, 94vw);
+}
+
 
 .title {
   margin: 0;
@@ -64,4 +70,27 @@
   justify-content: flex-end;
   gap: var(--space-3);
   padding: 0 var(--space-6) var(--space-6);
+}
+
+/* Кнопка-крестик закрытия (опционально, для модалов выбора действия). */
+.closeButton {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.closeButton:hover {
+  color: var(--color-text);
+  background: var(--color-bg-hover);
 }

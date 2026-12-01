@@ -26,11 +26,11 @@ export interface RowHandlers {
   readonly onAuxClick: (entry: FileEntry, e: ReactMouseEvent) => void;
   /** ПКМ: контекстное меню записи (если задано). */
   readonly onContextMenu: (entry: FileEntry, e: ReactMouseEvent) => void;
-  /** Старт перетаскивания записи (copy-only DnD). */
+  /** Старт перетаскивания записи (DnD: в панели — move, между — copy, Shift — переключение). */
   readonly onDragStart: (entry: FileEntry, e: ReactDragEvent) => void;
   /** Включён ли DnD-приём (drop на директории). */
   readonly dndEnabled: boolean;
-  /** Разрешает drop нашего MIME (copy-only); возвращает `true`, если принят. */
+  /** Разрешает drop нашего MIME; `true` — принят. Операцию отражает dropEffect. */
   readonly allowDrop: (e: ReactDragEvent) => boolean;
   /** Выполняет drop перетащенных записей в директорию `entry`. */
   readonly onDropOnDir: (entry: FileEntry, e: ReactDragEvent) => void;

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode } from "react";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders as render } from "@/test/renderWithProviders";
 import { invoke } from "@tauri-apps/api/core";
@@ -40,6 +40,7 @@ function makeDeps(overrides?: Partial<DualPanelDeps>): DualPanelDeps {
     deletePath: vi.fn(() => Promise.resolve()),
     trashPath: vi.fn(() => Promise.resolve()),
     renamePath: vi.fn(() => Promise.resolve()),
+    createSymlink: vi.fn(() => Promise.resolve()),
     copyEntries: vi.fn(() => Promise.resolve()),
     setAttrs: vi.fn(() => Promise.resolve()),
     readLink: vi.fn(() => Promise.resolve("/target")),
@@ -1300,19 +1301,38 @@ describe("DualPanelManager — drag-and-drop между панелями", () =>
     };
   }
 
-  it("drop из левой панели на директорию правой копирует (copy-only) и релоадит правую", async () => {
+  /**
+   * drag-событие с модификатором: jsdom не умеет конструктор DragEvent
+   * (событие строится как plain Event), поэтому shiftKey выставляем на
+   * нативное событие вручную — React читает его из nativeEvent.
+   */
+  function fireDrag(
+    node: HTMLElement,
+    type: "dragOver" | "drop",
+    dt: ReturnType<typeof fakeDataTransfer>,
+    shift = false,
+  ): void {
+    const event = createEvent[type](node, { dataTransfer: dt });
+    if (shift) {
+      Object.assign(event, { shiftKey: true });
+    }
+    fireEvent(node, event);
+  }
+
+  it("drop между панелями открывает модал; «Копировать» → copyEntries(false)", async () => {
     const deps = makeDeps();
     render(<DualPanelManager deps={deps} initialPath="/home" />);
     await screen.findAllByTestId("panel-row-a.txt");
-    // Тащим из левой (эмулируем dragstart, чтобы получить payload).
     const dtStart = fakeDataTransfer();
     fireEvent.dragStart(screen.getAllByTestId("panel-row-a.txt")[0]!, { dataTransfer: dtStart });
     const raw = dtStart.getData(DRAG_MIME);
-    // Дропаем на директорию `dir` правой панели → targetDir=/home/dir (≠ /home).
     const dtDrop = fakeDataTransfer({ [DRAG_MIME]: raw });
-    const rightDir = screen.getAllByTestId("panel-row-dir")[1]!; // правая панель
+    const rightDir = screen.getAllByTestId("panel-row-dir")[1]!;
     fireEvent.dragOver(rightDir, { dataTransfer: dtDrop });
     fireEvent.drop(rightDir, { dataTransfer: dtDrop });
+    // Модал выбора действия появился вместо немедленной операции.
+    expect(screen.getByTestId("drop-action-dialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("drop-action-copy"));
     await waitFor(() =>
       expect(deps.copyEntries).toHaveBeenCalledWith(
         { kind: "local" },
@@ -1324,6 +1344,50 @@ describe("DualPanelManager — drag-and-drop между панелями", () =>
         expect.anything(),
       ),
     );
+  });
+
+  it("drop в той же панели открывает модал; «Переместить» → copyEntries(true)", async () => {
+    const deps = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    const dtStart = fakeDataTransfer();
+    fireEvent.dragStart(screen.getAllByTestId("panel-row-a.txt")[0]!, { dataTransfer: dtStart });
+    const raw = dtStart.getData(DRAG_MIME);
+    const dtDrop = fakeDataTransfer({ [DRAG_MIME]: raw });
+    const leftDir = screen.getAllByTestId("panel-row-dir")[0]!;
+    fireDrag(leftDir, "dragOver", dtDrop);
+    fireDrag(leftDir, "drop", dtDrop);
+    expect(screen.getByTestId("drop-action-dialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("drop-action-move"));
+    await waitFor(() =>
+      expect(deps.copyEntries).toHaveBeenCalledWith(
+        { kind: "local" },
+        { kind: "local" },
+        "/home",
+        "/home/dir",
+        expect.arrayContaining([expect.objectContaining({ name: "a.txt" })]),
+        true,
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("отмена в модале — операция не выполняется", async () => {
+    const deps = makeDeps();
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    const dtStart = fakeDataTransfer();
+    fireEvent.dragStart(screen.getAllByTestId("panel-row-a.txt")[0]!, { dataTransfer: dtStart });
+    const raw = dtStart.getData(DRAG_MIME);
+    const dtDrop = fakeDataTransfer({ [DRAG_MIME]: raw });
+    const leftDir = screen.getAllByTestId("panel-row-dir")[0]!;
+    fireDrag(leftDir, "dragOver", dtDrop);
+    fireEvent.drop(leftDir, { dataTransfer: dtDrop });
+    expect(screen.getByTestId("drop-action-dialog")).toBeInTheDocument();
+    // Отмена — Escape (у модала больше нет кнопки «Отмена»).
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(deps.copyEntries).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("drop-action-dialog")).not.toBeInTheDocument();
   });
 
   it("drop в ту же директорию того же источника — no-op", async () => {

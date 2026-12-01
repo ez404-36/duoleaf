@@ -350,6 +350,7 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
       return Promise.reject(new Error("Корзина недоступна для remote-источников"));
     },
     renamePath: (source, from, to) => fs.renamePath(source, from, to),
+    createSymlink: fs.createSymlink,
     copyEntries,
     setAttrs: (source, path, change) => fs.setAttrs(source, path, change),
     readLink: (source, path) => fs.readLink(source, path),

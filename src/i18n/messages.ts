@@ -156,6 +156,20 @@ export const ru = {
   "transfer.progress": "{transferred} из {total}",
   "transfer.transferred": "Передано: {transferred}",
   "transfer.cancel": "Отменить",
+  // Плашка над целью drag-and-drop: действие + цель, чип Shift — альтернатива.
+  "dnd.title": "Выбор действия",
+  "dnd.targetDirPrefix": "В папку:",
+  "dnd.fileOne": "файл",
+  "dnd.fileFew": "файла",
+  "dnd.fileMany": "файлов",
+  "dnd.fileOther": "файла",
+  "dnd.folderOne": "папка",
+  "dnd.folderFew": "папки",
+  "dnd.folderMany": "папок",
+  "dnd.folderOther": "папок",
+  "dnd.copy": "Копировать",
+  "dnd.move": "Переместить",
+  "dnd.link": "Создать ссылку",
 
   // Телефон по USB (MTP)
   "mtp.devices": "Устройства",
@@ -230,6 +244,7 @@ export const ru = {
   // Диалоги prompt/confirm
   "dialog.ok": "ОК",
   "dialog.cancel": "Отмена",
+  "dialog.close": "Закрыть",
   "dialog.delete": "Удалить",
   "dialog.rename": "Переименовать",
   "dialog.prompt.label": "Значение",
@@ -641,6 +656,20 @@ export const en: Record<MessageKey, string> = {
   "transfer.progress": "{transferred} of {total}",
   "transfer.transferred": "Transferred: {transferred}",
   "transfer.cancel": "Cancel",
+  // Drop-hint plate: action + target, Shift chip is the alternative action.
+  "dnd.title": "Choose action",
+  "dnd.targetDirPrefix": "Into folder:",
+  "dnd.fileOne": "file",
+  "dnd.fileFew": "files",
+  "dnd.fileMany": "files",
+  "dnd.fileOther": "files",
+  "dnd.folderOne": "folder",
+  "dnd.folderFew": "folders",
+  "dnd.folderMany": "folders",
+  "dnd.folderOther": "folders",
+  "dnd.copy": "Copy",
+  "dnd.move": "Move",
+  "dnd.link": "Create link",
 
   "mtp.devices": "Devices",
   "mtp.extract": "Eject",
@@ -707,6 +736,7 @@ export const en: Record<MessageKey, string> = {
 
   "dialog.ok": "OK",
   "dialog.cancel": "Cancel",
+  "dialog.close": "Close",
   "dialog.delete": "Delete",
   "dialog.rename": "Rename",
   "dialog.prompt.label": "Value",

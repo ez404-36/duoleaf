@@ -212,10 +212,13 @@
   background: var(--color-bg-selected);
 }
 
+/* Подсветка тела списка как drop-таргета (drop в текущую директорию панели). */
 .dropBody {
   outline: 2px dashed var(--color-accent);
   outline-offset: -2px;
 }
+
+
 
 /* Запись, помеченная как «вырезанная» (cut) в буфере обмена — затемняется до вставки. */
 .cutRow {

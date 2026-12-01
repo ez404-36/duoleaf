@@ -28,6 +28,8 @@ import { fsErrorText } from "@/lib/fsErrorText";
 import { formatSize } from "@/lib/fileSort";
 import { canEditInApp, canViewInApp, type EditableFileRef } from "@/lib/viewableFile";
 import type { DragPayload } from "@/lib/dragPayload";
+import { sameDisk } from "@/lib/sameDisk";
+import { DropActionDialog, type DropAction } from "./DropActionDialog";
 import { isSameLocation } from "@/lib/dragPayload";
 import { useSettings } from "@/settings/useSettings";
 import type { SearchHit } from "@/types/search";
@@ -199,6 +201,8 @@ export interface DualPanelDeps {
   readonly trashPath: (source: PanelSource, path: string) => Promise<void>;
   /** Переименовывает запись (from → to, оба абсолютные пути). */
   readonly renamePath: (source: PanelSource, from: string, to: string) => Promise<void>;
+  /** Создаёт символическую ссылку linkPath → sourcePath (только локальная ФС). */
+  readonly createSymlink: (sourcePath: string, linkPath: string) => Promise<void>;
   readonly copyEntries: (
     from: PanelSource,
     to: PanelSource,
@@ -854,6 +858,15 @@ export function DualPanelManager({
   const connectingInProgress = connecting.left !== null || connecting.right !== null;
   // Внутренний файловый буфер обмена (Ctrl+C/X/V). `null` — буфер пуст.
   const [clipboard, setClipboard] = useState<Clipboard | null>(null);
+  // Ожидающий выбор действия drop (модал после отпускания мыши).
+  const [dropAction, setDropAction] = useState<{
+    readonly source: PanelSource;
+    readonly fromDir: string;
+    readonly targetId: PanelId;
+    readonly targetDir: string;
+    readonly entries: FileEntry[];
+    readonly linkAvailable: boolean;
+  } | null>(null);
 
   const activePanel = activeId === "left" ? left : right;
 
@@ -3138,9 +3151,90 @@ export function DualPanelManager({
     ],
   );
 
-  // Приём drop в панель `targetId`: копирование перетащенных записей из
-  // источника payload в `targetDir`. DnD — всегда copy (источник не трогаем).
-  // Копирование в ту же директорию того же источника игнорируется.
+  // Приём drop в панель `targetId`: операцию (move/copy — в панели перенос,
+  // между панелями копирование; Shift переключает) вычисляет FilePanel и
+  // передаёт флагом. Путь тот же `deps.copyEntries`, что F5/F6. Drop в ту же
+  // директорию того же источника игнорируется. При move перечитываются и
+  // панели, чей вид совпадает с источником (записи оттуда исчезли) — как при
+  // вставке cut.
+  const applyDropAction = useCallback(
+    (action: DropAction): void => {
+      const pending = dropAction;
+      if (pending === null) {
+        return;
+      }
+      setDropAction(null);
+      const to = panelOf(pending.targetId);
+      const entries = pending.entries;
+      void (async () => {
+        try {
+          if (action === "copy") {
+            await deps.copyEntries(
+              pending.source,
+              to.source,
+              pending.fromDir,
+              pending.targetDir,
+              entries,
+              false,
+              transferHandlers,
+            );
+          } else if (action === "move") {
+            await deps.copyEntries(
+              pending.source,
+              to.source,
+              pending.fromDir,
+              pending.targetDir,
+              entries,
+              true,
+              transferHandlers,
+            );
+            for (const entry of entries) {
+              if (entry.kind !== "directory") {
+                recordRecentFile(to.source, joinPath(to.path, entry.name), "moved");
+              }
+            }
+          } else {
+            // Ссылка: на каждый объект — симлинк в целевой папке.
+            for (const entry of entries) {
+              await deps.createSymlink(
+                joinPath(pending.fromDir, entry.name),
+                joinPath(pending.targetDir, entry.name),
+              );
+            }
+          }
+          await to.reload();
+          if (action === "move") {
+            for (const panel of [left, right]) {
+              if (
+                panel !== to &&
+                sameSource(panel.source, pending.source) &&
+                panel.path === pending.fromDir
+              ) {
+                await panel.reload();
+              }
+            }
+          }
+        } catch (e) {
+          reportError(e);
+        }
+      })();
+    },
+    [
+      dropAction,
+      panelOf,
+      deps,
+      transferHandlers,
+      recordRecentFile,
+      left,
+      right,
+      reportError,
+    ],
+  );
+
+  const cancelDropAction = useCallback((): void => {
+    setDropAction(null);
+  }, []);
+
   const dropInto = useCallback(
     (targetId: PanelId, targetDir: string, payload: DragPayload): void => {
       const to = panelOf(targetId);
@@ -3158,24 +3252,30 @@ export function DualPanelManager({
         mtime: null,
         birthtime: null,
       }));
+      // Действие выбирает пользователь в модале после отпускания мыши
+      // (модификаторы клавиатуры в drag-событиях WebKitGTK ненадёжны).
+      setDropAction({
+        source: payload.source,
+        fromDir: payload.dir,
+        targetId,
+        targetDir,
+        entries,
+        linkAvailable: false,
+      });
       void (async () => {
-        try {
-          await deps.copyEntries(
-          payload.source,
-          to.source,
-          payload.dir,
-          targetDir,
-          entries,
-          false,
-          transferHandlers,
-        );
-          await to.reload();
-        } catch (e) {
-          reportError(e);
+        // «Ссылка» — только локальные источник и цель на одном диске.
+        if (payload.source.kind !== "local" || to.source.kind !== "local") {
+          return;
         }
+        const disks = await (deps.listDisks ?? (() => Promise.resolve([])))();
+        setDropAction((current) =>
+          current === null
+            ? current
+            : { ...current, linkAvailable: sameDisk(payload.dir, targetDir, disks) },
+        );
       })();
     },
-    [deps, panelOf, reportError, transferHandlers],
+    [panelOf, deps],
   );
 
   return (
@@ -3225,6 +3325,16 @@ export function DualPanelManager({
             </Button>
           </div>
         </div>
+      )}
+      {dropAction !== null && (
+        <DropActionDialog
+          filesCount={dropAction.entries.filter((e) => e.kind !== "directory").length}
+          foldersCount={dropAction.entries.filter((e) => e.kind === "directory").length}
+          targetDir={dropAction.targetDir}
+          linkAvailable={dropAction.linkAvailable}
+          onChoose={applyDropAction}
+          onCancel={cancelDropAction}
+        />
       )}
       <div className={styles.viewModeBar}>
         <ViewModeToolbar />

@@ -89,3 +89,21 @@ describe("Dialog", () => {
     expect(last).toHaveFocus();
   });
 });
+
+describe("Dialog — ширина lg", () => {
+  it("маппит width=lg на класс .lg (ряды из нескольких действий)", () => {
+    render(
+      <Dialog
+        ariaLabel="test"
+        title="test"
+        testId="dialog-lg"
+        width="lg"
+        onClose={() => {}}
+        footer={null}
+      >
+        <p>content</p>
+      </Dialog>,
+    );
+    expect(screen.getByTestId("dialog-lg").className).toContain("_lg_");
+  });
+});

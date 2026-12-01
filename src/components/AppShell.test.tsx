@@ -31,6 +31,7 @@ function makeDeps(): DualPanelDeps {
     deletePath: vi.fn(() => Promise.resolve()),
     trashPath: vi.fn(() => Promise.resolve()),
     renamePath: vi.fn(() => Promise.resolve()),
+    createSymlink: vi.fn(() => Promise.resolve()),
     copyEntries: vi.fn(() => Promise.resolve()),
     setAttrs: vi.fn(() => Promise.resolve()),
     readLink: vi.fn(() => Promise.resolve("/target")),

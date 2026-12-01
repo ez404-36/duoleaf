@@ -532,6 +532,15 @@ function isMountPoint(value: unknown): value is MountPoint {
  * UDisks2, `mounted: false`); прочие Unix — корень `/`. Валидация массива на
  * границе (как в {@link listDir}).
  */
+/**
+ * Создаёт символическую ссылку `linkPath`, указывающую на `sourcePath`
+ * (только локальная ФС). Валидация ответа на границе минимальна: пустой
+ * ответ об успехе.
+ */
+export async function createSymlink(sourcePath: string, linkPath: string): Promise<void> {
+  await invokeCommand("fs_symlink_create", { sourcePath, linkPath });
+}
+
 export async function localDisks(): Promise<MountPoint[]> {
   const result = await invokeCommand("fs_local_disks");
   if (!Array.isArray(result) || !result.every(isMountPoint)) {

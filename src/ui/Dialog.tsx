@@ -1,10 +1,11 @@
 import type { JSX, KeyboardEvent, ReactNode, RefObject } from "react";
 import { useEffect, useRef } from "react";
+import CloseIcon from "@/assets/icons/close.svg?react";
 import styles from "./Dialog.module.css";
 
 export type DialogRole = "dialog" | "alertdialog";
 
-export type DialogWidth = "sm" | "md";
+export type DialogWidth = "sm" | "md" | "lg";
 
 export type DialogTitleTone = "default" | "danger";
 
@@ -23,12 +24,17 @@ export interface DialogProps {
   readonly footer?: ReactNode;
   /** `dialog` для ввода, `alertdialog` для подтверждений и безопасности. */
   readonly role?: DialogRole;
-  /** Ширина: `sm` — короткие вопросы и ввод, `md` — юридические/security-диалоги. */
+  /** Ширина: `sm` — короткие вопросы и ввод, `md` — юридические/security-диалоги,
+   * `lg` — ряды из нескольких действий (drop-выбор и т.п.). */
   readonly width?: DialogWidth;
   /** Стабильный тестовый идентификатор контейнера диалога. */
   readonly testId: string;
   /** Элемент, который получает фокус при открытии; иначе фокусируется диалог. */
   readonly initialFocusRef?: RefObject<HTMLElement | null>;
+  /** Кнопка-крестик закрытия в правом верхнем углу (для модалов выбора). */
+  readonly showCloseButton?: boolean;
+  /** aria-label крестика (локализация на стороне вызывающего). */
+  readonly closeButtonLabel?: string;
 }
 
 const FOCUSABLE_SELECTOR = [
@@ -56,6 +62,8 @@ export function Dialog({
   width = "sm",
   testId,
   initialFocusRef,
+  showCloseButton = false,
+  closeButtonLabel = "Закрыть",
 }: DialogProps): JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = `duoleaf-dialog-title-${testId}`;
@@ -129,6 +137,17 @@ export function Dialog({
           >
             {title}
           </h2>
+        )}
+        {showCloseButton && (
+          <button
+            type="button"
+            className={styles.closeButton}
+            aria-label={closeButtonLabel}
+            data-testid={`${testId}-close`}
+            onClick={onClose}
+          >
+            <CloseIcon aria-hidden="true" />
+          </button>
         )}
         <div className={styles.body}>{children}</div>
         {footer !== undefined && <div className={styles.footer}>{footer}</div>}
