@@ -245,9 +245,11 @@
 
 - **Компонент:** `src/ui/ToggleSwitch.tsx` (+ `ToggleSwitch.module.css`)
 - **Назначение:** булевы настройки и быстрые переключатели состояния.
-- **Пропсы / варианты:** `checked`, `onChange`, `label`, `disabled?`, `testId?`.
-- **Правила:** семантика — нативный input с `role="switch"`; фокус виден на треке. Не
-  заменять чекбокс/switch самодельным `<button aria-pressed>` без полной клавиатурной модели.
+- **Пропсы / варианты:** `checked`, `onChange`, `label`, `hideLabel?`, `disabled?`, `testId?`.
+- **Правила:** семантика — нативный input с `role="switch"`; фокус виден на треке. Подпись
+  по умолчанию видимая; `hideLabel` — исключение для icon-only/header-вариантов и требует
+  явного доступного имени из `label`. Не заменять чекбокс/switch самодельным
+  `<button aria-pressed>` без полной клавиатурной модели.
 - **Пример:** `<ToggleSwitch checked={value} onChange={setValue} label="Показать скрытые" />`.
 
 ### App-shell

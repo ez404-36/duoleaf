@@ -45,14 +45,20 @@ describe("startDuoleafLink", () => {
     invokeMock.mockResolvedValueOnce(runningStatus);
     const status = await startDuoleafLink("/home/user");
     // Порт не задан → null → backend Option=None → bind на 0 (ОС сама).
-    expect(invokeMock).toHaveBeenCalledWith("duoleaf_link_start", { root: "/home/user", port: null });
+    expect(invokeMock).toHaveBeenCalledWith("duoleaf_link_start", {
+      root: "/home/user",
+      port: null,
+    });
     expect(status).toEqual(runningStatus);
   });
 
   it("передаёт явный порт в duoleaf_link_start", async () => {
     invokeMock.mockResolvedValueOnce(runningStatus);
     await startDuoleafLink("/home/user", 46000);
-    expect(invokeMock).toHaveBeenCalledWith("duoleaf_link_start", { root: "/home/user", port: 46000 });
+    expect(invokeMock).toHaveBeenCalledWith("duoleaf_link_start", {
+      root: "/home/user",
+      port: 46000,
+    });
   });
 
   it("нормализует реджект в FsError", async () => {

@@ -57,6 +57,13 @@
     border-radius: var(--radius); padding: 14px;
   }
   h2 { font-size: 14px; margin: 0 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .target {
+    display: grid; gap: 4px; margin-bottom: 10px;
+    padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--bg);
+  }
+  .target .targetLabel { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .target .targetPath { color: var(--text); font: 14px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
   .drop {
     border: 2px dashed var(--line); border-radius: var(--radius);
     padding: 22px 14px; text-align: center; color: var(--muted);
@@ -76,11 +83,32 @@
   .xfer .row { font-size: 14px; }
   .xfer .row .nm { display: flex; justify-content: space-between; gap: 8px; }
   .xfer .row .nm span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .barRow { display: flex; align-items: center; gap: 8px; }
+  .barRow progress { flex: 1; }
+  .barRow .cancel {
+    flex: none; background: transparent; border: 1px solid var(--line);
+    color: var(--muted); padding: 3px 10px; font-size: 13px;
+  }
+  .barRow .cancel:hover { color: var(--error); border-color: var(--error); }
   progress { width: 100%; height: 6px; appearance: none; }
   progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
   progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
   .row.done progress::-webkit-progress-value { background: transparent; }
   .row.fail { color: var(--error); }
+  .row.cancelled { color: var(--muted); }
+  .pending { list-style: none; margin: 12px 0 0; padding: 0; }
+  .pending li {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 0; border-bottom: 1px solid var(--line);
+  }
+  .pending li:last-child { border-bottom: none; }
+  .pending .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pending .sz { color: var(--muted); font-size: 13px; flex: none; }
+  .pending .rm {
+    background: transparent; border: none; color: var(--muted);
+    padding: 2px 8px; cursor: pointer;
+  }
+  .pending .rm:hover { color: var(--error); }
   .crumbs { display: flex; flex-wrap: wrap; gap: 4px; font-size: 14px; margin-bottom: 8px; }
   .crumbs a { color: var(--accent); text-decoration: none; }
   .crumbs span.sep { color: var(--muted); }
@@ -159,7 +187,19 @@
         <button id="pickCamera" class="ghost" type="button"></button>
       </div>
     </div>
-    <div class="hint" id="t-upTarget"></div>
+    <div class="target" id="targetBox" hidden>
+      <span class="targetLabel" id="t-targetLabel"></span>
+      <code class="targetPath" id="t-upTarget"></code>
+    </div>
+    <div id="pendingBox" hidden>
+      <h2 id="t-pendingTitle">Выбранные файлы</h2>
+      <ul class="pending" id="pending"></ul>
+      <div class="empty" id="t-pendingEmpty" style="display:none"></div>
+      <div class="actions">
+        <button id="sendSelected" type="button" disabled></button>
+        <button id="clearSelected" type="button" class="ghost" disabled></button>
+      </div>
+    </div>
     <div class="xfer" id="xfer"></div>
   </section>
 
@@ -209,7 +249,7 @@
       files: "Файлы компьютера", pick: "Выбрать файлы", camera: "Камера",
       empty: "Папка пуста", dlOne: "Скачать выбранное", dlZip: "Скачать ZIP",
       root: "Компьютер", hint: "Общая папка задаётся на компьютере в диалоге Duoleaf.",
-      upTarget: function (rel) { return "→ " + (rel === "" ? "корень песочницы" : rel); },
+      targetLabel: "Папка на ПК", targetUnavailable: "Папка недоступна на ПК",
       connected: "связь ок", offline: "нет связи",
       stale: "ссылка устарела",
       staleHint: "Канал перезапускался — токен в этой ссылке устарел. Откройте свежую ссылку из приложения: диалог «Duoleaf Link» → QR-код.", dir: "папка",
@@ -223,6 +263,11 @@
       shareUnsupported: "Браузер не поддерживает выбор папки (нужен Chrome/Edge/Safari в HTTPS).",
       shareDenied: "Доступ к папке не выдан.",
       shareReadErr: "Ошибка чтения папки: ",
+      pendingTitle: "Выбранные файлы", pendingEmpty: "Файлы не выбраны",
+      sendSelected: function (n) { return "Отправить (" + n + ")"; },
+      clearSelected: "Очистить",
+      removeFile: function (name) { return "Убрать из очереди: " + name; },
+      cancelTransfer: "Отмена", cancelled: "отменено",
       netErr: "ошибка сети"
     },
     en: {
@@ -230,7 +275,7 @@
       files: "Computer files", pick: "Pick files", camera: "Camera",
       empty: "Folder is empty", dlOne: "Download selected", dlZip: "Download ZIP",
       root: "Computer", hint: "The shared folder is set on the computer in the Duoleaf dialog.",
-      upTarget: function (rel) { return "→ " + (rel === "" ? "sandbox root" : rel); },
+      targetLabel: "Folder on PC", targetUnavailable: "Folder is unavailable on the PC",
       connected: "online", offline: "offline",
       stale: "link is stale",
       staleHint: "The channel was restarted — the token in this link has expired. Open the fresh link from the app: Duoleaf Link dialog → QR code.", dir: "folder",
@@ -244,6 +289,11 @@
       shareUnsupported: "Browser does not support folder picking (Chrome/Edge/Safari over HTTPS required).",
       shareDenied: "Folder access denied.",
       shareReadErr: "Folder read error: ",
+      pendingTitle: "Selected files", pendingEmpty: "No files selected",
+      sendSelected: function (n) { return "Send (" + n + ")"; },
+      clearSelected: "Clear",
+      removeFile: function (name) { return "Remove from queue: " + name; },
+      cancelTransfer: "Cancel", cancelled: "cancelled",
       netErr: "network error"
     }
   }[L];
@@ -269,6 +319,11 @@
   document.getElementById("dlSelected").textContent = T.dlOne;
   document.getElementById("dlZip").textContent = T.dlZip;
   document.getElementById("t-hint").textContent = T.hint;
+  document.getElementById("t-pendingTitle").textContent = T.pendingTitle;
+  document.getElementById("t-pendingEmpty").textContent = T.pendingEmpty;
+  document.getElementById("sendSelected").textContent = T.sendSelected(0);
+  document.getElementById("clearSelected").textContent = T.clearSelected;
+  document.getElementById("t-targetLabel").textContent = T.targetLabel;
 
   if (TV_MODE) {
     document.body.classList.add("tv");
@@ -277,8 +332,9 @@
     // передач: он показывает прогресс и результат скачивания.
     document.getElementById("shareSection").hidden = true;
     document.getElementById("drop").hidden = true;
+    document.getElementById("pendingBox").hidden = true;
     document.getElementById("t-upTitle").textContent = T.tvTransfers;
-    document.getElementById("t-upTarget").textContent = T.tvDownloads;
+    document.getElementById("targetBox").hidden = true;
     document.getElementById("t-tvTitle").textContent = T.tvTitle;
     document.getElementById("tvConnect").textContent = T.tvConnect;
     if (!TOKEN) {
@@ -399,9 +455,17 @@
       sizeEl.textContent = fmtSize(file.size);
       nm.appendChild(nameEl); nm.appendChild(sizeEl);
       var bar = document.createElement("progress"); bar.max = file.size || 1; bar.value = 0;
-      row.appendChild(nm); row.appendChild(bar);
+      var cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "cancel";
+      cancelBtn.textContent = T.cancelTransfer;
+      var barRow = document.createElement("div");
+      barRow.className = "barRow";
+      barRow.appendChild(bar); barRow.appendChild(cancelBtn);
+      row.appendChild(nm); row.appendChild(barRow);
       xfer.appendChild(row);
 
+      var cancelled = false;
       var xhr = new XMLHttpRequest();
       xhr.open(
         "POST",
@@ -411,6 +475,16 @@
       xhr.setRequestHeader("Authorization", "Bearer " + TOKEN);
       xhr.upload.onprogress = function (e) {
         if (e.lengthComputable) { bar.value = e.loaded; }
+      };
+      cancelBtn.addEventListener("click", function () {
+        cancelled = true;
+        xhr.abort();
+      });
+      xhr.onabort = function () {
+        row.className = "row cancelled";
+        sizeEl.textContent = T.cancelled;
+        cancelBtn.hidden = true;
+        resolve();
       };
       xhr.onload = function () {
         if (xhr.status === 200) {
@@ -423,28 +497,134 @@
             }
           } catch (e) { /* имя необязательно */ }
         } else {
-          row.className = "row fail";
-          sizeEl.textContent = "HTTP " + xhr.status;
+          if (!cancelled) {
+            row.className = "row fail";
+            sizeEl.textContent = "HTTP " + xhr.status;
+          }
         }
         resolve();
       };
-      xhr.onerror = function () { row.className = "row fail"; resolve(); };
+      xhr.onerror = function () {
+        if (!cancelled) {
+          row.className = "row fail";
+          sizeEl.textContent = T.netErr;
+        }
+        resolve();
+      };
       xhr.send(file);
     });
   }
-  function uploadAll(files) {
-    var list = Array.prototype.slice.call(files);
-    // Последовательно: устройство не должно валить канал пачкой параллельных
-    // тел; сервер и так ограничивает параллелизм семафором.
-    list.reduce(function (p, f) { return p.then(function () { return uploadFile(f); }); },
-      Promise.resolve());
+  // ── промежуточная очередь upload ──────────────────────────────────────────
+  // Выбранные файлы не улетают сразу: пользователь сначала видит весь список
+  // и может убрать лишние. `File` не сериализуем в DOM, поэтому очередь —
+  // в JS-массиве, а список связан с ней по монотонному id.
+  var pendingFiles = [];
+  var pendingId = 0;
+  var pendingUploading = false;
+  var pendingBox = document.getElementById("pendingBox");
+  var pendingEl = document.getElementById("pending");
+  var pendingEmpty = document.getElementById("t-pendingEmpty");
+  var sendBtn = document.getElementById("sendSelected");
+  var clearBtn = document.getElementById("clearSelected");
+
+  function refreshPending() {
+    pendingBox.hidden = pendingFiles.length === 0;
+    pendingEmpty.style.display = pendingFiles.length === 0 ? "block" : "none";
+    pendingEl.textContent = "";
+    pendingFiles.forEach(function (item) {
+      var li = document.createElement("li");
+      li.dataset.pendingId = String(item.id);
+      var nm = document.createElement("span");
+      nm.className = "nm";
+      nm.textContent = item.file.name;
+      var sz = document.createElement("span");
+      sz.className = "sz";
+      sz.textContent = fmtSize(item.file.size);
+      var rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "rm";
+      rm.textContent = "✕";
+      rm.setAttribute("aria-label", T.removeFile(item.file.name));
+      rm.dataset.removeId = String(item.id);
+      li.appendChild(nm); li.appendChild(sz); li.appendChild(rm);
+      pendingEl.appendChild(li);
+    });
+    sendBtn.textContent = T.sendSelected(pendingFiles.length);
+    sendBtn.disabled = pendingUploading || pendingFiles.length === 0;
+    clearBtn.disabled = pendingUploading || pendingFiles.length === 0;
   }
+
+  function addPending(files) {
+    Array.prototype.slice.call(files).forEach(function (file) {
+      pendingId += 1;
+      pendingFiles.push({ id: pendingId, file: file });
+    });
+    refreshPending();
+  }
+
+  function removePending(id) {
+    pendingFiles = pendingFiles.filter(function (item) { return item.id !== id; });
+    refreshPending();
+  }
+
+  function clearPending() {
+    if (pendingUploading) { return; }
+    pendingFiles = [];
+    refreshPending();
+  }
+
+  function sendPending() {
+    if (pendingUploading || pendingFiles.length === 0) { return; }
+    var queue = pendingFiles.slice();
+    pendingUploading = true;
+    refreshPending();
+    // Файл удаляется из чернового списка непосредственно перед своей загрузкой:
+    // оставшиеся строки остаются видны, а прогресс уже ушедшего файла показан
+    // в блоке передач. Пользователь может убрать ещё не начатый файл во время
+    // длинной отправки — тогда он не будет загружен.
+    // Последовательность upload не меняется: устройство не должно валить канал
+    // пачкой параллельных тел; сервер и так ограничивает параллелизм.
+    queue.reduce(function (p, item) {
+      return p.then(function () {
+        var stillQueued = pendingFiles.some(function (queued) {
+          return queued.id === item.id;
+        });
+        if (!stillQueued) { return; }
+        pendingFiles = pendingFiles.filter(function (queued) {
+          return queued.id !== item.id;
+        });
+        refreshPending();
+        return uploadFile(item.file);
+      });
+    },
+      Promise.resolve())
+      .then(function () {
+        pendingUploading = false;
+        refreshPending();
+      });
+  }
+
+  pendingEl.addEventListener("click", function (e) {
+    var button = e.target && e.target.closest ? e.target.closest("[data-remove-id]") : null;
+    if (button === null) { return; }
+    removePending(Number(button.dataset.removeId));
+  });
+  sendBtn.addEventListener("click", sendPending);
+  clearBtn.addEventListener("click", clearPending);
+  refreshPending();
+
   var fileInput = document.getElementById("fileInput");
   var cameraInput = document.getElementById("cameraInput");
   document.getElementById("pickFiles").addEventListener("click", function () { fileInput.click(); });
   document.getElementById("pickCamera").addEventListener("click", function () { cameraInput.click(); });
-  fileInput.addEventListener("change", function () { uploadAll(fileInput.files); fileInput.value = ""; });
-  cameraInput.addEventListener("change", function () { uploadAll(cameraInput.files); cameraInput.value = ""; });
+  fileInput.addEventListener("change", function () {
+    addPending(fileInput.files);
+    fileInput.value = "";
+  });
+  cameraInput.addEventListener("change", function () {
+    addPending(cameraInput.files);
+    cameraInput.value = "";
+  });
   var drop = document.getElementById("drop");
   ["dragenter", "dragover"].forEach(function (ev) {
     drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("over"); });
@@ -453,7 +633,7 @@
     drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove("over"); });
   });
   drop.addEventListener("drop", function (e) {
-    if (e.dataTransfer && e.dataTransfer.files.length) { uploadAll(e.dataTransfer.files); }
+    if (e.dataTransfer && e.dataTransfer.files.length) { addPending(e.dataTransfer.files); }
   });
 
   // ── расшаренная папка устройства (File System Access API) ───────────────
@@ -608,6 +788,9 @@
   var crumbsEl = document.getElementById("crumbs");
   var dlBtn = document.getElementById("dlSelected");
   var zipBtn = document.getElementById("dlZip");
+  var targetBox = document.getElementById("targetBox");
+  var targetPathEl = document.getElementById("t-upTarget");
+  var targetRequestId = 0;
 
   function joinRel(a, b) { return a === "" ? b : a + "/" + b; }
 
@@ -637,6 +820,24 @@
     dlBtn.textContent = T.dlOne + (n > 1 ? " (" + n + ")" : "");
   }
 
+  function updateTargetPath(rel) {
+    // Ответы не разрешаем рендерить в обратном порядке: пользователь может
+    // быстро перейти по папкам, и старый /api/target не должен победить.
+    var requestId = ++targetRequestId;
+    targetBox.hidden = false;
+    targetPathEl.textContent = "…";
+    api("/api/target?path=" + encodeURIComponent(rel))
+      .then(function (r) { return r.json(); })
+      .then(function (target) {
+        if (requestId !== targetRequestId) { return; }
+        targetPathEl.textContent = String(target.path);
+      })
+      .catch(function () {
+        if (requestId !== targetRequestId) { return; }
+        targetPathEl.textContent = T.targetUnavailable;
+      });
+  }
+
   function loadDir(rel) {
     api("/api/list?path=" + encodeURIComponent(rel)).then(function (r) { return r.json(); })
       .then(function (entries) {
@@ -645,9 +846,7 @@
         renderCrumbs();
         refreshButtons();
         filesEl.innerHTML = "";
-        if (!TV_MODE) {
-          document.getElementById("t-upTarget").textContent = T.upTarget(cwd);
-        }
+        if (!TV_MODE) { updateTargetPath(cwd); }
         document.getElementById("t-empty").style.display =
           entries.length ? "none" : "block";
         entries.forEach(function (e) {
@@ -721,9 +920,17 @@
       nm.appendChild(nameEl); nm.appendChild(sizeEl);
       var bar = document.createElement("progress");
       bar.max = 1; bar.value = 0;
-      row.appendChild(nm); row.appendChild(bar);
+      var cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "cancel";
+      cancelBtn.textContent = T.cancelTransfer;
+      var barRow = document.createElement("div");
+      barRow.className = "barRow";
+      barRow.appendChild(bar); barRow.appendChild(cancelBtn);
+      row.appendChild(nm); row.appendChild(barRow);
       xfer.appendChild(row);
 
+      var cancelled = false;
       var xhr = new XMLHttpRequest();
       xhr.open(method, url);
       xhr.setRequestHeader("Authorization", "Bearer " + TOKEN);
@@ -739,6 +946,16 @@
           bar.value = e.loaded;
           sizeEl.textContent = fmtSize(e.loaded) + " / " + fmtSize(e.total);
         }
+      };
+      cancelBtn.addEventListener("click", function () {
+        cancelled = true;
+        xhr.abort();
+      });
+      xhr.onabort = function () {
+        row.className = "row cancelled";
+        sizeEl.textContent = T.cancelled;
+        cancelBtn.hidden = true;
+        resolve();
       };
       xhr.onload = function () {
         if (xhr.status === 200) {
@@ -765,14 +982,18 @@
           a.remove();
           setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
         } else {
-          row.className = "row fail";
-          sizeEl.textContent = "HTTP " + xhr.status;
+          if (!cancelled) {
+            row.className = "row fail";
+            sizeEl.textContent = "HTTP " + xhr.status;
+          }
         }
         resolve();
       };
       xhr.onerror = function () {
-        row.className = "row fail";
-        sizeEl.textContent = T.dir === "folder" ? "network error" : "ошибка сети";
+        if (!cancelled) {
+          row.className = "row fail";
+          sizeEl.textContent = T.netErr;
+        }
         resolve();
       };
       if (method === "POST") {

@@ -30,6 +30,80 @@
   margin-left: auto;
 }
 
+.linkControl {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  gap: var(--space-2);
+}
+
+/*
+ * Label и switch — два независимых интерактива: hover/focus одного не должен
+ * читаться как hover второго.
+ */
+.linkIndicator {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-panel);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+  cursor: pointer;
+  user-select: none;
+}
+
+.linkIndicator:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
+}
+
+.linkIndicator:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.linkIndicatorRunning {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.linkIndicatorRunning:hover {
+  border-color: var(--color-accent-hover);
+  background: var(--color-accent-weak);
+}
+
+.linkToggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-panel);
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.linkToggle:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
+}
+
+.linkToggleRunning {
+  border-color: var(--color-accent);
+}
+
+.linkToggleRunning:hover {
+  border-color: var(--color-accent-hover);
+}
+
 .headerButton {
   margin-left: var(--space-3);
 }

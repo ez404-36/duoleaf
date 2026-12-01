@@ -24,9 +24,25 @@
 }
 
 .title {
-  margin: 0 0 var(--space-2);
+  margin: 0;
   font-size: var(--font-size-lg);
   font-weight: 600;
+}
+
+/*
+ * Крестик — та же ui-kit-иконка, что у Dialog; текст заголовка занимает
+ * оставшуюся ширину, поэтому длинные локали не выталкивают кнопку.
+ */
+.titleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.closeButton {
+  flex: none;
 }
 
 .statusLine {
@@ -246,6 +262,7 @@
 /* ── Поле цели ── */
 
 .field {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -269,15 +286,77 @@
   font-family: var(--font-mono);
 }
 
+/*
+ * Ввод цели + история — единый якорь для popover-ов: и подсказки, и список
+ * последних целей открываются от границ инпутной группы, а не от диалога.
+ */
+.inputGroup {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: var(--space-2);
+}
+
+.historyRoot {
+  position: relative;
+  flex: none;
+}
+
+.historyButton {
+  color: var(--color-text-muted);
+}
+
+.historyMenu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: var(--z-popover);
+  min-width: min(360px, 100%);
+  margin-top: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-panel);
+  box-shadow: var(--shadow-md);
+}
+
+.historyItem {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.historyItem:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
+}
+
 .input:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 1px;
 }
 
 .suggestions {
-  position: relative;
-  z-index: 1;
-  margin: 0 0 var(--space-2) calc(100px + var(--space-3));
+  position: absolute;
+  top: 100%;
+  left: calc(100px + var(--space-3));
+  right: 0;
+  z-index: var(--z-popover);
+  margin: var(--space-1) 0 0;
   padding: var(--space-1);
   list-style: none;
   border: 1px solid var(--color-border);
@@ -382,6 +461,78 @@
   flex: none;
   color: var(--color-text-muted);
   font-family: var(--font-mono);
+}
+
+/* ── Настройки канала / журнал / manual ── */
+
+.settings {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.settingRow {
+  display: flex;
+  align-items: center;
+}
+
+.logList {
+  max-height: 160px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  list-style: none;
+}
+
+.logRow {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-size-xs);
+}
+
+.logTime,
+.logMeta {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.logPath {
+  overflow: hidden;
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.manual {
+  margin-bottom: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.manual summary {
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.manualBody {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+.manualBody p,
+.manualBody li {
+  font-size: var(--font-size-sm);
 }
 
 /* ── Действия ── */

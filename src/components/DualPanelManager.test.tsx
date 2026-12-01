@@ -4685,6 +4685,7 @@ describe("DualPanelManager — Phone Link", () => {
     tvPairingCode: "ABCD-EFGH",
     idleSecs: 0,
     endpoints: [],
+    tlsFingerprint: null,
   };
 
   it("duoleafLinkOpen рендерит диалог с целью активной локальной панели", async () => {
@@ -4701,6 +4702,24 @@ describe("DualPanelManager — Phone Link", () => {
     expect(await screen.findByTestId("duoleaf-link-dialog")).toBeInTheDocument();
     // Дефолтная цель — путь активной панели (persists нет, панель local).
     expect(screen.getByTestId("duoleaf-link-target")).toHaveValue("/home");
+  });
+
+  it("duoleafLinkOpen использует текущий путь панели вместо последней сохранённой цели", async () => {
+    localStorage.clear();
+    localStorage.setItem("duoleaf.link.target", "/tmp/last-used");
+    const deps = makeDeps();
+    render(
+      <DualPanelManager
+        deps={deps}
+        initialPath="/home"
+        duoleafLinkOpen
+        onDuoleafLinkClose={vi.fn()}
+      />,
+    );
+    await screen.findAllByTestId("panel-row-a.txt");
+    expect(await screen.findByTestId("duoleaf-link-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("duoleaf-link-target")).toHaveValue("/home");
+    localStorage.removeItem("duoleaf.link.target");
   });
 
   it("uploadDone в папке панели перезагружает локальную панель", async () => {
@@ -4816,6 +4835,11 @@ describe("DualPanelManager — Phone Link", () => {
     await user.click(screen.getByTestId("duoleaf-link-apply"));
     await waitFor(() => {
       expect(localStorage.getItem("duoleaf.link.target")).toBe("/tmp/new");
+    });
+    await waitFor(() => {
+      expect(localStorage.getItem("duoleaf.link.targetHistory")).toBe(
+        JSON.stringify(["/tmp/new"]),
+      );
     });
   });
 });

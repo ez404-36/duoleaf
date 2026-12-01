@@ -20,9 +20,15 @@ import { invokeCommand } from "@/services/command";
 export const DEFAULT_DUOLEAF_LINK_PORT = 46000;
 
 /** Запускает канал с корневой директорией песочницы `root` (local-путь). */
-export async function startDuoleafLink(root: string, port?: number): Promise<DuoleafLinkStatus> {
+export async function startDuoleafLink(
+  root: string,
+  port?: number,
+): Promise<DuoleafLinkStatus> {
   // `port: null` → backend `Option<u16>` = None → bind на порт 0 (ОС сама).
-  const status = await invokeCommand<unknown>("duoleaf_link_start", { root, port: port ?? null });
+  const status = await invokeCommand<unknown>("duoleaf_link_start", {
+    root,
+    port: port ?? null,
+  });
   if (!isDuoleafLinkStatus(status)) {
     throw new Error("duoleaf_link_start: некорректный статус канала");
   }

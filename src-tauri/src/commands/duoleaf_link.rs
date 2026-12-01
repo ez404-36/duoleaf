@@ -74,6 +74,11 @@ fn start_error(e: DuoleafLinkStartError) -> CommandError {
             crate::core::fs_error::one_param("port", port.to_string()),
             e.to_string(),
         ),
+        DuoleafLinkStartError::InvalidPort { port } => CommandError::with_params(
+            FsErrorCode::DuoleafLinkInvalidPort,
+            crate::core::fs_error::one_param("port", port.to_string()),
+            e.to_string(),
+        ),
         DuoleafLinkStartError::StartFailed(_) => {
             CommandError::new(FsErrorCode::DuoleafLinkStartFailed, e.to_string())
         }

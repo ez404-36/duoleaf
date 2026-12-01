@@ -129,6 +129,18 @@ pub enum DuoleafLinkEvent {
     /// ПК запросил файл у устройства; устройство должен ответить стримом на
     /// `POST /api/device/stream/{request_id}`.
     DeviceFileRequested { request_id: String, path: String },
+    /// Метаданные завершённого HTTP-запроса для живого activity-log.
+    /// Токен уже маскируется в `path`; тела и секреты не передаются.
+    RequestLogged {
+        /// Unix-время завершения запроса.
+        ts: u64,
+        method: String,
+        /// Путь с query, где `tk=` замаскирован.
+        path: String,
+        status: u16,
+        remote_addr: String,
+        duration_ms: u128,
+    },
 }
 
 /// Конфигурация сервера Duoleaf Link.
@@ -465,6 +477,7 @@ pub fn router(state: Arc<ServerState>) -> Router {
         .route("/api/health", get(health))
         .route("/api/upload", post(upload))
         .route("/api/list", get(list))
+        .route("/api/target", get(target_path))
         .route("/api/download", get(download))
         .route("/api/zip", post(zip))
         .route("/api/device/list", post(device_list_post))
@@ -712,15 +725,29 @@ async fn request_log_middleware(
     let started = Instant::now();
     let method = req.method().to_string();
     let path = sanitize_path(&req.uri().to_string());
+    let remote_addr = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0.to_string())
+        .unwrap_or_else(|| "-".to_string());
     let resp = next.run(req).await;
+    let status = resp.status().as_u16();
+    let duration_ms = started.elapsed().as_millis();
+    // Polling устройства идет каждую секунду и не несет смысловой активности:
+    // живой журнал ПК засорять им не нужно. В файловый audit-log пишем все.
+    if !path.starts_with("/api/device/poll") {
+        state.emit_public(DuoleafLinkEvent::RequestLogged {
+            ts: now_secs(),
+            method: method.clone(),
+            path: path.clone(),
+            status,
+            remote_addr: remote_addr.clone(),
+            duration_ms,
+        });
+    }
     if let Some(path_buf) = state.request_log.clone() {
-        let line = format!(
-            "{} {} {} {}ms\n",
-            now_secs(),
-            method,
-            path,
-            started.elapsed().as_millis()
-        );
+        let now = now_secs();
+        let line = format!("{now} {method} {path} {status} {remote_addr} {duration_ms}ms\n");
         let _guard = state.log_lock.lock().expect("log_lock мьютекс");
         let _ = append_log(&path_buf, &line);
     }
@@ -1165,6 +1192,31 @@ async fn list(State(state): State<Arc<ServerState>>, Query(q): Query<PathQuery>)
     Json(entries).into_response()
 }
 
+#[derive(Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[serde(rename_all = "camelCase")]
+struct TargetResponse {
+    /// Абсолютный путь на ПК, куда уйдёт upload из текущей папки устройства.
+    path: String,
+}
+
+/// `GET /api/target?path=<rel>` — куда физически смотрит выбранная папка
+/// песочницы. Устройство уже аутентифицировано токеном; путь нужен ему, чтобы
+/// перед отправкой файлов однозначно видеть папку на ПК.
+async fn target_path(
+    State(state): State<Arc<ServerState>>,
+    Query(q): Query<PathQuery>,
+) -> Response {
+    let root = state.root().await;
+    match sandbox::resolve_in_root(&root, &q.path).await {
+        Ok(path) => Json(TargetResponse {
+            path: path.to_string_lossy().into_owned(),
+        })
+        .into_response(),
+        Err(e) => sandbox_err(&state, e),
+    }
+}
+
 /// Строит `Content-Disposition: attachment` с UTF-8 именем (RFC 6266).
 fn content_disposition(kind: &str, name: &str) -> HeaderValue {
     let ascii: String = name
@@ -1430,6 +1482,7 @@ mod tests {
             DuoleafLinkEvent::Stopped { .. } => "stopped",
             DuoleafLinkEvent::DeviceDirListed { .. } => "phoneDirListed",
             DuoleafLinkEvent::DeviceFileRequested { .. } => "deviceFileRequested",
+            DuoleafLinkEvent::RequestLogged { .. } => "requestLogged",
         }
     }
 
@@ -1862,6 +1915,15 @@ mod tests {
             !content.contains(token.as_str()),
             "токен не должен попасть в журнал: {content}"
         );
+        let event_log = log.lock().unwrap();
+        assert!(event_log.iter().any(|event| matches!(
+            event,
+            DuoleafLinkEvent::RequestLogged {
+                path,
+                status: 200,
+                ..
+            } if path == "/api/health?tk=…"
+        )));
     }
 
     #[tokio::test]
@@ -2180,6 +2242,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn target_path_returns_absolute_pc_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("sub")).unwrap();
+        let (state, token, _log) = make_state(tmp.path(), None);
+
+        let resp = router(state)
+            .oneshot(
+                authed(http_get("/api/target?path=sub"), &token)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let target: TargetResponse = serde_json::from_slice(&body_bytes(resp).await).unwrap();
+        assert_eq!(
+            target.path,
+            tmp.path()
+                .canonicalize()
+                .unwrap()
+                .join("sub")
+                .display()
+                .to_string()
+        );
     }
 
     #[tokio::test]

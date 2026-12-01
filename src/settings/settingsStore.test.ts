@@ -1,14 +1,20 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  DUOLEAF_LINK_TARGET_HISTORY_LIMIT,
   defaultLocale,
   loadFunctionKeyBarActions,
   loadKeymap,
   loadSettings,
+  loadDuoleafLinkTarget,
+  loadDuoleafLinkTargetHistory,
+  loadDuoleafLinkSettings,
+  pushDuoleafLinkTargetHistory,
   saveFoldersFirst,
   saveFunctionKeyBarActions,
   saveKeymap,
   saveLocale,
   saveRestoreTabsOnStartup,
+  saveDuoleafLinkSettings,
   saveShowFunctionKeyBar,
   saveShowHidden,
   saveTheme,
@@ -354,5 +360,96 @@ describe("saveRestoreTabsOnStartup", () => {
     const throwing = new ThrowingStorage();
     expect(() => saveRestoreTabsOnStartup(undefined, true)).not.toThrow();
     expect(() => saveRestoreTabsOnStartup(throwing, true)).not.toThrow();
+  });
+});
+
+describe("история целей Duoleaf Link", () => {
+  it("пустое/недоступное хранилище → пустая история", () => {
+    expect(loadDuoleafLinkTargetHistory(storage)).toEqual([]);
+    expect(loadDuoleafLinkTargetHistory(undefined)).toEqual([]);
+  });
+
+  it("push перемещает повторный путь в начало и сохраняет последнюю цель", () => {
+    storage.setItem("duoleaf.link.targetHistory", JSON.stringify(["/one", "/two"]));
+    pushDuoleafLinkTargetHistory(storage, "/two");
+    pushDuoleafLinkTargetHistory(storage, "/three");
+    expect(loadDuoleafLinkTargetHistory(storage)).toEqual(["/three", "/two", "/one"]);
+    expect(loadDuoleafLinkTarget(storage)).toBe("/three");
+  });
+
+  it("битый JSON, не-пути, не-строки и дубли отбрасываются", () => {
+    storage.setItem(
+      "duoleaf.link.targetHistory",
+      JSON.stringify([42, "relative/path", "", "/one", "/one", null]),
+    );
+    expect(loadDuoleafLinkTargetHistory(storage)).toEqual(["/one"]);
+    storage.setItem("duoleaf.link.targetHistory", "{ broken");
+    expect(loadDuoleafLinkTargetHistory(storage)).toEqual([]);
+  });
+
+  it("история ограничена десятью самыми новыми путями", () => {
+    for (let i = 0; i < DUOLEAF_LINK_TARGET_HISTORY_LIMIT + 2; i += 1) {
+      pushDuoleafLinkTargetHistory(storage, `/target-${i}`);
+    }
+    expect(loadDuoleafLinkTargetHistory(storage)).toEqual(
+      Array.from({ length: DUOLEAF_LINK_TARGET_HISTORY_LIMIT }, (_, i) => `/target-${i + 2}`).reverse(),
+    );
+  });
+
+  it("не бросает при недоступном хранилище или некорректной цели", () => {
+    const throwing = new ThrowingStorage();
+    expect(() => pushDuoleafLinkTargetHistory(throwing, "/one")).not.toThrow();
+    expect(() => pushDuoleafLinkTargetHistory(undefined, "/one")).not.toThrow();
+    expect(() => pushDuoleafLinkTargetHistory(storage, "relative")).not.toThrow();
+    expect(loadDuoleafLinkTargetHistory(storage)).toEqual([]);
+  });
+});
+
+describe("конфигурация Duoleaf Link", () => {
+  it("пустое/недоступное хранилище → безопасные дефолты", () => {
+    expect(loadDuoleafLinkSettings(storage)).toEqual({
+      port: 46000,
+      autostart: false,
+      root: null,
+    });
+    expect(loadDuoleafLinkSettings(undefined).port).toBe(46000);
+  });
+
+  it("round-trip сохраняет порт, autostart и root", () => {
+    saveDuoleafLinkSettings(storage, {
+      port: null,
+      autostart: true,
+      root: "/home/user/inbox",
+    });
+    expect(loadDuoleafLinkSettings(storage)).toEqual({
+      port: null,
+      autostart: true,
+      root: "/home/user/inbox",
+    });
+  });
+
+  it("битые поля заменяются, небезопасный порт отбрасывается", () => {
+    storage.setItem(
+      "duoleaf.link.settings",
+      JSON.stringify({ port: 80, autostart: "yes", root: "relative" }),
+    );
+    expect(loadDuoleafLinkSettings(storage)).toEqual({
+      port: null,
+      autostart: false,
+      root: null,
+    });
+    storage.setItem("duoleaf.link.settings", "{ broken");
+    expect(loadDuoleafLinkSettings(storage).port).toBe(46000);
+  });
+
+  it("не бросает при недоступном хранилище", () => {
+    const throwing = new ThrowingStorage();
+    expect(() =>
+      saveDuoleafLinkSettings(throwing, {
+        port: 46000,
+        autostart: true,
+        root: "/tmp",
+      }),
+    ).not.toThrow();
   });
 });

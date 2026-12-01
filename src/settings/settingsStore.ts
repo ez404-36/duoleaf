@@ -52,6 +52,27 @@ const SHOW_FBAR_KEY = "duoleaf.showFunctionKeyBar";
 const FBAR_ACTIONS_KEY = "duoleaf.functionKeyBarActions";
 const RESTORE_TABS_KEY = "duoleaf.restoreTabsOnStartup";
 const LINK_TARGET_KEY = "duoleaf.link.target";
+const LINK_TARGET_HISTORY_KEY = "duoleaf.link.targetHistory";
+const LINK_SETTINGS_KEY = "duoleaf.link.settings";
+
+/** Вместимость истории целей приёма Duoleaf Link (новые пути — в начале). */
+export const DUOLEAF_LINK_TARGET_HISTORY_LIMIT = 10;
+
+/** Сохраняемая конфигурация Duoleaf Link (без секретов — токен только в QR). */
+export interface DuoleafLinkSettings {
+  /** `null` — ОС выбирает свободный порт. */
+  readonly port: number | null;
+  /** Запускать канал при старте приложения, если сохранен root. */
+  readonly autostart: boolean;
+  /** Последняя применённая цель автостарта (абсолютный local-путь). */
+  readonly root: string | null;
+}
+
+export const DEFAULT_DUOLEAF_LINK_SETTINGS: DuoleafLinkSettings = {
+  port: 46000,
+  autostart: false,
+  root: null,
+};
 
 const THEME_VALUES: readonly ThemePreference[] = ["light", "dark"];
 
@@ -260,6 +281,117 @@ export function loadDuoleafLinkTarget(storage: Storage | undefined): string | nu
 /** Сохраняет цель Duoleaf Link (тихо игнорирует сбой записи). */
 export function saveDuoleafLinkTarget(storage: Storage | undefined, target: string): void {
   safeSet(storage, LINK_TARGET_KEY, target);
+}
+
+/**
+ * Валиден ли путь в истории целей Duoleaf Link. История используется только
+ * для локальных целей приёма, поэтому храним исключительно абсолютные строки.
+ */
+function isDuoleafLinkTarget(value: unknown): value is string {
+  return typeof value === "string" && value.startsWith("/") && value.length > 0;
+}
+
+/**
+ * Разбирает сохранённую историю целей. Битый JSON, не-массивы и отдельные
+ * не-пути отбрасываются; порядок пользователя сохраняется, дубли удаляются.
+ */
+function parseDuoleafLinkTargetHistory(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const targets: string[] = [];
+  for (const item of value) {
+    if (isDuoleafLinkTarget(item) && !targets.includes(item)) {
+      targets.push(item);
+    }
+  }
+  return targets.slice(0, DUOLEAF_LINK_TARGET_HISTORY_LIMIT);
+}
+
+/** Читает историю целей Duoleaf Link (новые пути — в начале). */
+export function loadDuoleafLinkTargetHistory(storage: Storage | undefined): readonly string[] {
+  if (storage === undefined) {
+    return [];
+  }
+  const raw = safeGet(storage, LINK_TARGET_HISTORY_KEY);
+  if (raw === null) {
+    return [];
+  }
+  try {
+    return parseDuoleafLinkTargetHistory(JSON.parse(raw));
+  } catch {
+    // Битая история не должна ломать диалог — начинаем с пустого списка.
+    return [];
+  }
+}
+
+/**
+ * Добавляет успешно применённую цель в историю (новые пути — в начале) и
+ * сохраняет её как последнюю цель. Функция сама читает текущий список, поэтому
+ * вызывающему не нужно держать отдельное состояние для персистенции.
+ */
+export function pushDuoleafLinkTargetHistory(
+  storage: Storage | undefined,
+  target: string,
+): void {
+  if (!isDuoleafLinkTarget(target)) {
+    return;
+  }
+  const next = [
+    target,
+    ...loadDuoleafLinkTargetHistory(storage).filter((item) => item !== target),
+  ].slice(0, DUOLEAF_LINK_TARGET_HISTORY_LIMIT);
+  saveDuoleafLinkTarget(storage, target);
+  safeSet(storage, LINK_TARGET_HISTORY_KEY, JSON.stringify(next));
+}
+
+/** Валиден ли порт Duoleaf Link (`null` = авто; фиксированный — 1024–65535). */
+function parseDuoleafLinkPort(value: unknown): number | null {
+  if (value === null) {
+    return null;
+  }
+  return typeof value === "number" && Number.isInteger(value) && value >= 1024 && value <= 65535
+    ? value
+    : null;
+}
+
+/** Разбирает сохраненную конфигурацию Duoleaf Link, заменяя битые поля. */
+function parseDuoleafLinkSettings(value: unknown): DuoleafLinkSettings {
+  if (typeof value !== "object" || value === null) {
+    return DEFAULT_DUOLEAF_LINK_SETTINGS;
+  }
+  const v = value as Record<string, unknown>;
+  const root =
+    typeof v.root === "string" && isDuoleafLinkTarget(v.root) ? v.root : null;
+  return {
+    port: parseDuoleafLinkPort(v.port),
+    autostart: v.autostart === true,
+    root,
+  };
+}
+
+/** Читает конфигурацию Duoleaf Link. */
+export function loadDuoleafLinkSettings(storage: Storage | undefined): DuoleafLinkSettings {
+  if (storage === undefined) {
+    return DEFAULT_DUOLEAF_LINK_SETTINGS;
+  }
+  const raw = safeGet(storage, LINK_SETTINGS_KEY);
+  if (raw === null) {
+    return DEFAULT_DUOLEAF_LINK_SETTINGS;
+  }
+  try {
+    return parseDuoleafLinkSettings(JSON.parse(raw));
+  } catch {
+    return DEFAULT_DUOLEAF_LINK_SETTINGS;
+  }
+}
+
+/** Сохраняет конфигурацию Duoleaf Link. */
+export function saveDuoleafLinkSettings(
+  storage: Storage | undefined,
+  settings: DuoleafLinkSettings,
+): void {
+  safeSet(storage, LINK_SETTINGS_KEY, JSON.stringify(parseDuoleafLinkSettings(settings)));
 }
 
 function safeGet(storage: Storage, key: string): string | null {

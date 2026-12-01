@@ -23,6 +23,7 @@ const DEVICE_NEUTRAL_KEYS: readonly MessageKey[] = [
   "hostSelector.device",
   "fsError.duoleafLinkAlreadyRunning",
   "fsError.duoleafLinkStartFailed",
+  "fsError.duoleafLinkInvalidPort",
 ];
 
 const LOCALES: readonly Locale[] = ["ru", "en"];

@@ -6,8 +6,10 @@ export interface ToggleSwitchProps {
   readonly checked: boolean;
   /** Вызывается с новым состоянием при клике/переключении клавиатурой. */
   readonly onChange: (checked: boolean) => void;
-  /** Видимая подпись рядом с переключателем. */
+  /** Подпись рядом с переключателем; доступное имя, если она скрыта. */
   readonly label: string;
+  /** Скрывает видимую подпись, оставляя `label` доступным именем. */
+  readonly hideLabel?: boolean;
   /** Блокирует взаимодействие и делает переключатель visually disabled. */
   readonly disabled?: boolean;
   /** `data-testid` корневого `<label>` (сам input получает суффикс `-input`). */
@@ -23,6 +25,7 @@ export function ToggleSwitch({
   checked,
   onChange,
   label,
+  hideLabel = false,
   disabled = false,
   testId,
 }: ToggleSwitchProps): JSX.Element {
@@ -38,13 +41,14 @@ export function ToggleSwitch({
         checked={checked}
         disabled={disabled}
         aria-checked={checked}
+        aria-label={hideLabel ? label : undefined}
         data-testid={testId !== undefined ? `${testId}-input` : undefined}
         onChange={(e) => onChange(e.target.checked)}
       />
       <span className={styles.track} aria-hidden="true">
         <span className={styles.thumb} />
       </span>
-      <span className={styles.label}>{label}</span>
+      {!hideLabel && <span className={styles.label}>{label}</span>}
     </label>
   );
 }

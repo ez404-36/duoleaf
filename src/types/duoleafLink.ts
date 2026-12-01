@@ -76,6 +76,16 @@ export type DuoleafLinkEvent =
     }
   /** ПК запросил файл у телефона (устройство должно ответить стримом). */
   | { readonly kind: "deviceFileRequested"; readonly requestId: string; readonly path: string }
+  /** Метаданные завершенного HTTP-запроса для activity-log (тела не передаются). */
+  | {
+      readonly kind: "requestLogged";
+      readonly ts: number;
+      readonly method: string;
+      readonly path: string;
+      readonly status: number;
+      readonly remoteAddr: string;
+      readonly durationMs: number;
+    }
   /** Устройство закрыло вкладку / потерян handle расшаренной папки. */
 
 /** Type guard: значение — {@link DuoleafLinkEndpoint}. */
@@ -106,7 +116,8 @@ export function isDuoleafLinkStatus(value: unknown): value is DuoleafLinkStatus 
     (v.tvPairingCode === null || typeof v.tvPairingCode === "string") &&
     typeof v.idleSecs === "number" &&
     Array.isArray(v.endpoints) &&
-    v.endpoints.every(isDuoleafLinkEndpoint)
+    v.endpoints.every(isDuoleafLinkEndpoint) &&
+    (v.tlsFingerprint === null || typeof v.tlsFingerprint === "string")
   );
 }
 
@@ -191,6 +202,15 @@ export function isDuoleafLinkEvent(value: unknown): value is DuoleafLinkEvent {
     }
     case "deviceFileRequested":
       return typeof v.requestId === "string" && typeof v.path === "string";
+    case "requestLogged":
+      return (
+        typeof v.ts === "number" &&
+        typeof v.method === "string" &&
+        typeof v.path === "string" &&
+        typeof v.status === "number" &&
+        typeof v.remoteAddr === "string" &&
+        typeof v.durationMs === "number"
+      );
     default:
       return false;
   }

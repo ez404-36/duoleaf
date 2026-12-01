@@ -17,6 +17,20 @@ describe("ToggleSwitch", () => {
     expect(screen.getByTestId("t-input")).not.toBeChecked();
   });
 
+  it("hideLabel сохраняет доступное имя и убирает видимую подпись", () => {
+    render(
+      <ToggleSwitch
+        checked={false}
+        onChange={vi.fn()}
+        label="Запустить канал"
+        hideLabel
+        testId="t"
+      />,
+    );
+    expect(screen.queryByText("Запустить канал")).not.toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Запустить канал" })).toBeInTheDocument();
+  });
+
   it("клик вызывает onChange с инвертированным значением", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

@@ -379,9 +379,10 @@ export const ru = {
   "duoleafLink.tv.url": "Адрес телевизора",
   "duoleafLink.tv.code": "Код сопряжения",
   "duoleafLink.target": "Папка на ПК",
+  "duoleafLink.targetHistory": "Последние папки приёма",
   "duoleafLink.port": "Порт веб-интерфейса",
   "duoleafLink.portAuto": "пусто — авто",
-  "duoleafLink.portInvalid": "Порт: число от 1 до 65535 или пусто (авто)",
+  "duoleafLink.portInvalid": "Порт: число от 1024 до 65535 или пусто (авто)",
   "duoleafLink.applyTarget": "Применить",
   "duoleafLink.start": "Запустить",
   "duoleafLink.stop": "Остановить",
@@ -403,6 +404,15 @@ export const ru = {
   "duoleafLink.stopped.manual": "Канал остановлен",
   "duoleafLink.fingerprint": "Отпечаток сертификата: {fp} — на устройстве при первом заходе подтвердите доверие",
   "duoleafLink.deviceShared": "Устройство расшарило папку: {root} — откройте её через селектор «Duoleaf Link» в панели",
+  "duoleafLink.settings.autostart": "Запускать канал при старте приложения",
+  "duoleafLink.log.title": "Журнал активности",
+  "duoleafLink.log.empty": "Нет запросов",
+  "duoleafLink.manual.title": "Как подключить устройство",
+  "duoleafLink.manual.step1": "Выберите папку на ПК и запустите канал.",
+  "duoleafLink.manual.step2": "Отсканируйте QR камерой устройства и подтвердите отпечаток сертификата.",
+  "duoleafLink.manual.step3": "Выберите файлы на устройстве и отправьте их; при необходимости уберите лишние до отправки.",
+  "duoleafLink.manual.tokenHint":
+    "Токен существует только в текущей сессии и передается в фрагменте QR-ссылки; он не уходит в HTTP-запросы. Остановка канала делает старую ссылку недействительной.",
 
   // Свойства / права
   "props.title": "Свойства",
@@ -511,6 +521,8 @@ export const ru = {
   "fsError.duoleafLinkStartFailed": "Не удалось запустить канал Duoleaf Link",
   "fsError.duoleafLinkPortInUse":
     "Порт {port} занят другим приложением — очистите поле порта, чтобы ОС выбрала свободный",
+  "fsError.duoleafLinkInvalidPort":
+    "Порт {port} вне диапазона 1024–65535 — очистите поле порта для авто",
   "fsError.mtpDeviceBusy": "Телефон занят другим приложением",
   "fsError.mtpDeviceGone": "Телефон отключён",
   "fsError.mtpExclusiveAccess":
@@ -860,9 +872,10 @@ export const en: Record<MessageKey, string> = {
   "duoleafLink.tv.url": "TV address",
   "duoleafLink.tv.code": "Pairing code",
   "duoleafLink.target": "Folder on this PC",
+  "duoleafLink.targetHistory": "Recent target folders",
   "duoleafLink.port": "Web interface port",
   "duoleafLink.portAuto": "empty — auto",
-  "duoleafLink.portInvalid": "Port: a number from 1 to 65535, or empty for auto",
+  "duoleafLink.portInvalid": "Port: a number from 1024 to 65535, or empty for auto",
   "duoleafLink.applyTarget": "Apply",
   "duoleafLink.start": "Start",
   "duoleafLink.stop": "Stop",
@@ -884,6 +897,15 @@ export const en: Record<MessageKey, string> = {
   "duoleafLink.stopped.manual": "Channel stopped",
   "duoleafLink.fingerprint": "Certificate fingerprint: {fp} — confirm trust on the device at first visit",
   "duoleafLink.deviceShared": "Device shared folder: {root} — open it via the “Duoleaf Link” selector in the panel",
+  "duoleafLink.settings.autostart": "Start channel on app launch",
+  "duoleafLink.log.title": "Activity log",
+  "duoleafLink.log.empty": "No requests",
+  "duoleafLink.manual.title": "How to connect a device",
+  "duoleafLink.manual.step1": "Pick a folder on this PC and start the channel.",
+  "duoleafLink.manual.step2": "Scan the QR with your device and confirm the certificate fingerprint.",
+  "duoleafLink.manual.step3": "Choose files on the device and send them; remove unneeded ones before sending.",
+  "duoleafLink.manual.tokenHint":
+    "The token exists only for the current session and is carried in the QR fragment; it never goes in HTTP requests. Stopping the channel invalidates the old link.",
 
   "props.title": "Properties",
   "props.mode": "Permissions (mode)",
@@ -978,6 +1000,8 @@ export const en: Record<MessageKey, string> = {
   "fsError.duoleafLinkStartFailed": "Failed to start the Duoleaf Link channel",
   "fsError.duoleafLinkPortInUse":
     "Port {port} is already in use by another app — clear the port field to let the OS pick a free one",
+  "fsError.duoleafLinkInvalidPort":
+    "Port {port} is outside 1024–65535 — clear the port field for auto",
   "fsError.mtpDeviceBusy": "The phone is busy with another app",
   "fsError.mtpDeviceGone": "The phone is disconnected",
   "fsError.mtpExclusiveAccess":

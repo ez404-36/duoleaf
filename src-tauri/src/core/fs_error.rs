@@ -103,6 +103,8 @@ pub enum FsErrorCode {
     DuoleafLinkStartFailed,
     /// Указанный пользователем порт занят другим приложением. Параметр `port`.
     DuoleafLinkPortInUse,
+    /// Указанный фиксированный порт вне диапазона 1024–65535. Параметр `port`.
+    DuoleafLinkInvalidPort,
 
     // --- MTP (телефон по USB) ---
     /// Устройство занято другим процессом (gvfs/Проводник).
@@ -397,6 +399,10 @@ mod tests {
             (
                 FsErrorCode::DuoleafLinkPortInUse,
                 "\"duoleafLinkPortInUse\"",
+            ),
+            (
+                FsErrorCode::DuoleafLinkInvalidPort,
+                "\"duoleafLinkInvalidPort\"",
             ),
             (FsErrorCode::MtpDeviceBusy, "\"mtpDeviceBusy\""),
             (FsErrorCode::MtpDeviceGone, "\"mtpDeviceGone\""),

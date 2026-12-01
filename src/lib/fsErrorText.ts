@@ -54,6 +54,7 @@ const CODE_KEYS: Readonly<Record<Exclude<FsErrorCode, "other">, MessageKey>> = {
   duoleafLinkNoNetwork: "fsError.duoleafLinkNoNetwork",
   duoleafLinkStartFailed: "fsError.duoleafLinkStartFailed",
   duoleafLinkPortInUse: "fsError.duoleafLinkPortInUse",
+  duoleafLinkInvalidPort: "fsError.duoleafLinkInvalidPort",
   mtpDeviceBusy: "fsError.mtpDeviceBusy",
   mtpDeviceGone: "fsError.mtpDeviceGone",
   mtpExclusiveAccess: "fsError.mtpExclusiveAccess",

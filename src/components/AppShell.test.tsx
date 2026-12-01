@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { DualPanelDeps } from "./DualPanelManager";
@@ -7,8 +7,40 @@ import type { FileEntry } from "@/types/sftp";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { checkForUpdate, resetUpdateStore } from "@/update/updateStore";
 import { check, Update } from "@tauri-apps/plugin-updater";
+import type { DuoleafLinkStatus } from "@/types/duoleafLink";
 
 const checkMock = vi.mocked(check);
+
+afterEach(() => {
+  localStorage.clear();
+});
+
+const duoleafStatus: DuoleafLinkStatus = {
+  running: false,
+  port: null,
+  host: "pc",
+  root: null,
+  tvPairingCode: null,
+  idleSecs: 0,
+  tlsFingerprint: null,
+  endpoints: [],
+};
+
+const runningDuoleafStatus: DuoleafLinkStatus = {
+  ...duoleafStatus,
+  running: true,
+  port: 46000,
+  root: "/home",
+};
+
+vi.mock("@/services/duoleafLink", () => ({
+  DEFAULT_DUOLEAF_LINK_PORT: 46000,
+  fetchDuoleafLinkStatus: vi.fn(() => Promise.resolve(duoleafStatus)),
+  listenDuoleafLinkEvents: vi.fn(() => Promise.resolve(vi.fn())),
+  startDuoleafLink: vi.fn(() => Promise.resolve(runningDuoleafStatus)),
+  stopDuoleafLink: vi.fn(() => Promise.resolve()),
+  setDuoleafLinkRoot: vi.fn(() => Promise.resolve(runningDuoleafStatus)),
+}));
 
 function makeDeps(): DualPanelDeps {
   const empty: FileEntry[] = [];
@@ -153,6 +185,53 @@ describe("AppShell", () => {
     // Закрытие возвращает состояние (кнопка снова доступна, диалога нет).
     await user.click(screen.getByTestId("duoleaf-link-close"));
     expect(screen.queryByTestId("duoleaf-link-dialog")).not.toBeInTheDocument();
+  });
+
+  it("toggle в шапке запускает канал для текущей локальной папки", async () => {
+    const user = userEvent.setup();
+    const { startDuoleafLink } = await import("@/services/duoleafLink");
+    renderWithProviders(
+      <AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />,
+    );
+    await screen.findByTestId("dual-panel");
+    await user.click(screen.getByTestId("duoleaf-link-toggle-input"));
+    await waitFor(() => {
+      expect(startDuoleafLink).toHaveBeenCalledWith("/home", 46000);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("duoleaf-link-toggle-input")).toBeChecked();
+    });
+  });
+
+  it("toggle в шапке останавливает запущенный канал", async () => {
+    const user = userEvent.setup();
+    const services = await import("@/services/duoleafLink");
+    vi.mocked(services.fetchDuoleafLinkStatus).mockResolvedValueOnce(runningDuoleafStatus);
+    renderWithProviders(
+      <AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />,
+    );
+    const toggle = await screen.findByTestId("duoleaf-link-toggle-input");
+    await waitFor(() => expect(toggle).toBeChecked());
+    await user.click(toggle);
+    await waitFor(() => expect(services.stopDuoleafLink).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(toggle).not.toBeChecked());
+  });
+
+  it("autostart запускает сохраненный root и порт", async () => {
+    localStorage.setItem(
+      "duoleaf.link.settings",
+      JSON.stringify({ port: 5555, autostart: true, root: "/tmp/auto" }),
+    );
+    const { startDuoleafLink } = await import("@/services/duoleafLink");
+    renderWithProviders(
+      <AppShell deps={makeDeps()} getInitialPath={() => Promise.resolve("/home")} />,
+    );
+    await waitFor(() => {
+      expect(startDuoleafLink).toHaveBeenCalledWith("/tmp/auto", 5555);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("duoleaf-link-toggle-input")).toBeChecked();
+    });
   });
 
   it("локализуется на EN при английской локали (кнопка настроек)", () => {

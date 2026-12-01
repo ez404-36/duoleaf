@@ -1,8 +1,10 @@
 import type { JSX } from "react";
+import type { SetStateAction } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import CloseIcon from "@/assets/icons/close.svg?react";
+import HistoryIcon from "@/assets/icons/history.svg?react";
 import type { DuoleafLinkEvent, DuoleafLinkStatus } from "@/types/duoleafLink";
 import {
-  DEFAULT_DUOLEAF_LINK_PORT,
   fetchDuoleafLinkStatus as defaultStatus,
   listenDuoleafLinkEvents as defaultListenEvents,
   setDuoleafLinkRoot as defaultSetRoot,
@@ -17,9 +19,17 @@ import { toFsError } from "@/types/fsError";
 import type { FsError } from "@/types/fsError";
 import { fsErrorText } from "@/lib/fsErrorText";
 import { formatSize } from "@/lib/fileSort";
+import {
+  DUOLEAF_LINK_TARGET_HISTORY_LIMIT,
+  loadDuoleafLinkSettings,
+  saveDuoleafLinkSettings,
+  type DuoleafLinkSettings,
+} from "@/settings/settingsStore";
 import { useSettings } from "@/settings/useSettings";
 import { useToast } from "@/toast/useToast";
 import { Button } from "@/ui/Button";
+import { IconButton } from "@/ui/IconButton";
+import { ToggleSwitch } from "@/ui/ToggleSwitch";
 import styles from "./DuoleafLinkDialog.module.css";
 
 /** Строка списка трансферов (агрегирует события по id). */
@@ -63,10 +73,20 @@ const defaultDeps: DuoleafLinkDialogDeps = {
 export interface DuoleafLinkDialogProps {
   /** Дефолтная цель приёма (уже с учётом персиста — считает вызывающий). */
   readonly initialTarget: string;
+  /**
+   * Последние применённые цели (новые — в начале; считает вызывающий).
+   * Необязателен для DI-тестов: в приложении его передаёт менеджер.
+   */
+  readonly initialTargetHistory?: readonly string[];
   /** Успешно применённая цель (персист + reload панелей — на вызывающем). */
   readonly onTargetApplied: (root: string) => void;
   /** Папка приёма изменилась извне (uploadDone) — reload совпавших панелей. */
   readonly onEntriesChanged: (dir: string) => void;
+  /**
+   * Синхронизация статуса с header-toggle. Необязателен для DI-тестов;
+   * без него диалог работает на собственном статусе.
+   */
+  readonly onStatusChanged?: ((next: SetStateAction<DuoleafLinkStatus | null>) => void) | undefined;
   /** Закрытие диалога (сервер продолжает работать до idle-автостопа). */
   readonly onClose: () => void;
   /**
@@ -78,6 +98,8 @@ export interface DuoleafLinkDialogProps {
 
 /** Верхний предел списка трансферов (старые строки вытесняются). */
 const MAX_ROWS = 50;
+/** Верхний предел activity-log (старые записи вытесняются). */
+const MAX_LOG_ROWS = 100;
 
 /** Строит адрес TV-режима из URL обычного устройства (токен не нужен). */
 function tvEndpointUrl(deviceUrl: string): string {
@@ -88,14 +110,21 @@ function tvEndpointUrl(deviceUrl: string): string {
   return url.toString();
 }
 
+/** Оставляет в поле порта только десятичные цифры (ввод и вставка). */
+function sanitizePortDraft(value: string): string {
+  return value.replace(/[^0-9]/g, "");
+}
+
 /**
  * Диалог Duoleaf Link: QR-карточка подключения, выбор целевой папки, список
  * трансферов и управление каналом. Кастомный overlay (паттерн ArchiveDialog).
  */
 export function DuoleafLinkDialog({
   initialTarget,
+  initialTargetHistory = [],
   onTargetApplied,
   onEntriesChanged,
+  onStatusChanged,
   onClose,
   deps: depsOverrides,
 }: DuoleafLinkDialogProps): JSX.Element {
@@ -107,10 +136,15 @@ export function DuoleafLinkDialog({
     () => ({ ...defaultDeps, ...depsOverrides }),
     [depsOverrides],
   );
-  const [status, setStatus] = useState<DuoleafLinkStatus | null>(null);
+  const [internalStatus, setInternalStatus] = useState<DuoleafLinkStatus | null>(null);
   const [targetDraft, setTargetDraft] = useState(initialTarget);
-  /** Порт веб-интерфейса канала (строкой — поле ввода; пусто = авто). */
-  const [portDraft, setPortDraft] = useState(String(DEFAULT_DUOLEAF_LINK_PORT));
+  /** Последние успешно применённые цели (новые — в начале). */
+  const [targetHistory, setTargetHistory] = useState(initialTargetHistory);
+  const initialLinkSettings = loadDuoleafLinkSettings(globalThis.localStorage);
+  /** Порт из конфигурации (строкой — поле ввода; пусто = авто). */
+  const [portDraft, setPortDraft] = useState(String(initialLinkSettings.port ?? ""));
+  /** Последний прочитанный autostart. */
+  const [autostart, setAutostart] = useState(initialLinkSettings.autostart);
   /** Применённый корень песочницы (по нему приходит uploadDone). */
   const [appliedTarget, setAppliedTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -121,13 +155,33 @@ export function DuoleafLinkDialog({
   /** Открыт ли кастомный дропдаун выбора адреса (канон HostSelector). */
   const [endpointOpen, setEndpointOpen] = useState(false);
   const endpointMenuRef = useRef<HTMLDivElement>(null);
+  /** Открыт ли селектор последних целей приёма. */
+  const [targetHistoryOpen, setTargetHistoryOpen] = useState(false);
+  const targetHistoryRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
   const [targetFocused, setTargetFocused] = useState(false);
   const [rows, setRows] = useState<readonly TransferRow[]>([]);
+  /** Живой activity-log (новые записи сверху). */
+  const [requestLog, setRequestLog] = useState<readonly DuoleafLinkEvent[]>([]);
   /** Корень расшаренной телефоном папки (`null` — не расшарена). */
   const [deviceSharedRoot, setDeviceSharedRoot] = useState<string | null>(null);
   /** Живой корень для обработчика событий (стейт не виден в замыкании). */
   const appliedTargetRef = useRef<string | null>(null);
+
+  // Header и диалог смотрят на один статус: любое изменение из диалога
+  // реплицируется наружу (включая updater-функцию, если она пришла в setter).
+  const setStatus = useCallback(
+    (next: SetStateAction<DuoleafLinkStatus | null>) => {
+      setInternalStatus(next);
+      onStatusChanged?.(next);
+    },
+    [onStatusChanged],
+  );
+  const status = internalStatus;
+
+  const updateSettings = useCallback((next: DuoleafLinkSettings): void => {
+    saveDuoleafLinkSettings(globalThis.localStorage, next);
+  }, []);
 
   const suggestions = usePathSuggestions(deps.listDir, targetDraft, targetFocused);
 
@@ -143,9 +197,18 @@ export function DuoleafLinkDialog({
         }
         setStatus(s);
         if (s.running && s.root !== null) {
+          const root = s.root;
           setAppliedTarget(s.root);
           appliedTargetRef.current = s.root;
           setTargetDraft(s.root);
+          // Корень уже был применён ранее; показываем его и в истории,
+          // даже если запись сделана в старом формате хранилища.
+          setTargetHistory((prev) =>
+            [root, ...prev.filter((path) => path !== root)].slice(
+              0,
+              DUOLEAF_LINK_TARGET_HISTORY_LIMIT,
+            ),
+          );
         }
         // Канал уже работает (в т.ч. с портом 0 — ОС выбрала сама):
         // показываем в поле ФАКТИЧЕСКИЙ порт, чтобы поле всегда отражало
@@ -161,7 +224,7 @@ export function DuoleafLinkDialog({
     return () => {
       cancelled = true;
     };
-  }, [deps]);
+  }, [deps, setStatus]);
 
   // Подписка на события канала: трансферы, targetMissing, stopped.
   useEffect(() => {
@@ -254,6 +317,9 @@ export function DuoleafLinkDialog({
               { variant: "info" },
             );
             break;
+          case "requestLogged":
+            setRequestLog((prev) => [event, ...prev].slice(0, MAX_LOG_ROWS));
+            break;
         }
       })
       .then((off) => {
@@ -270,7 +336,7 @@ export function DuoleafLinkDialog({
       disposed = true;
       unlisten?.();
     };
-  }, [deps, onEntriesChanged, show, t]);
+  }, [deps, onEntriesChanged, setStatus, show, t]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -309,6 +375,34 @@ export function DuoleafLinkDialog({
     };
   }, [endpointOpen]);
 
+  // Закрытие селектора истории: клик вне + Escape (capture не даёт событию
+  // закрыть весь диалог до того, как закроется только селектор).
+  useEffect(() => {
+    if (!targetHistoryOpen) {
+      return;
+    }
+    const onDocPointer = (e: PointerEvent): void => {
+      if (
+        targetHistoryRef.current !== null &&
+        !targetHistoryRef.current.contains(e.target as Node)
+      ) {
+        setTargetHistoryOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setTargetHistoryOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onDocPointer);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDocPointer);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [targetHistoryOpen]);
+
   const running = status?.running ?? false;
 
   // Порт применяется только при СТАРТЕ канала (перезапускать слушателя на
@@ -319,7 +413,7 @@ export function DuoleafLinkDialog({
       return { port: undefined, error: null };
     }
     const n = Number(trimmed);
-    if (!Number.isInteger(n) || n < 1 || n > 65535) {
+    if (!Number.isInteger(n) || n < 1024 || n > 65535) {
       return { port: undefined, error: t("duoleafLink.portInvalid") };
     }
     return { port: n, error: null };
@@ -335,17 +429,25 @@ export function DuoleafLinkDialog({
       const next = await deps.start(targetDraft, parsedPort.port);
       setStatus(next);
       setTargetMissing(false);
-      if (next.root !== null) {
-        setAppliedTarget(next.root);
-        appliedTargetRef.current = next.root;
-        onTargetApplied(next.root);
+      const root = next.root;
+      if (root !== null) {
+        setAppliedTarget(root);
+        appliedTargetRef.current = root;
+        setTargetHistory((prev) =>
+          [root, ...prev.filter((path) => path !== root)].slice(
+            0,
+            DUOLEAF_LINK_TARGET_HISTORY_LIMIT,
+          ),
+        );
+        updateSettings({ ...loadDuoleafLinkSettings(globalThis.localStorage), root });
+        onTargetApplied(root);
       }
     } catch (e) {
       setError(toFsError(e));
     } finally {
       setBusy(false);
     }
-  }, [deps, targetDraft, parsedPort, onTargetApplied]);
+  }, [deps, targetDraft, parsedPort, onTargetApplied, setStatus, updateSettings]);
 
   const stop = useCallback(async (): Promise<void> => {
     setError(null);
@@ -358,7 +460,7 @@ export function DuoleafLinkDialog({
     } finally {
       setBusy(false);
     }
-  }, [deps]);
+  }, [deps, setStatus]);
 
   const applyTarget = useCallback(async (): Promise<void> => {
     if (!running) {
@@ -370,19 +472,47 @@ export function DuoleafLinkDialog({
       const next = await deps.setRoot(targetDraft);
       setStatus(next);
       setTargetMissing(false);
-      if (next.root !== null) {
-        setAppliedTarget(next.root);
-        appliedTargetRef.current = next.root;
-        onTargetApplied(next.root);
+      const root = next.root;
+      if (root !== null) {
+        setAppliedTarget(root);
+        appliedTargetRef.current = root;
+        setTargetHistory((prev) =>
+          [root, ...prev.filter((path) => path !== root)].slice(
+            0,
+            DUOLEAF_LINK_TARGET_HISTORY_LIMIT,
+          ),
+        );
+        updateSettings({ ...loadDuoleafLinkSettings(globalThis.localStorage), root });
+        onTargetApplied(root);
       }
     } catch (e) {
       setError(toFsError(e));
     } finally {
       setBusy(false);
     }
-  }, [deps, running, targetDraft, onTargetApplied]);
+  }, [deps, running, targetDraft, onTargetApplied, setStatus, updateSettings]);
 
   const endpoint = status?.endpoints[Math.min(endpointIndex, status.endpoints.length - 1)];
+  const settingsLocked = running;
+
+  const changePort = (raw: string): void => {
+    const next = sanitizePortDraft(raw);
+    setPortDraft(next);
+    // Невалидный промежуточный ввод не должен затирать сохраненный порт.
+    const parsed = next === "" ? null : Number(next);
+    if (parsed !== null && (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535)) {
+      return;
+    }
+    updateSettings({
+      ...loadDuoleafLinkSettings(globalThis.localStorage),
+      port: parsed,
+    });
+  };
+
+  const changeAutostart = (next: boolean): void => {
+    setAutostart(next);
+    updateSettings({ ...loadDuoleafLinkSettings(globalThis.localStorage), autostart: next });
+  };
 
   const copyUrl = useCallback(async (): Promise<void> => {
     if (endpoint === undefined) {
@@ -407,7 +537,16 @@ export function DuoleafLinkDialog({
         data-testid="duoleaf-link-dialog"
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 className={styles.title}>{t("duoleafLink.title")}</h2>
+        <div className={styles.titleRow}>
+          <h2 className={styles.title}>{t("duoleafLink.title")}</h2>
+          <IconButton
+            label={t("dialog.close")}
+            testId="duoleaf-link-close"
+            onClick={onClose}
+          >
+            <CloseIcon aria-hidden="true" />
+          </IconButton>
+        </div>
 
         <p className={styles.statusLine} data-testid="duoleaf-link-status">
           {running && status !== null
@@ -521,26 +660,91 @@ export function DuoleafLinkDialog({
 
         <label className={styles.field}>
           <span className={styles.label}>{t("duoleafLink.target")}</span>
-          <input
-            className={styles.input}
-            type="text"
-            value={targetDraft}
-            aria-label={t("duoleafLink.target")}
-            data-testid="duoleaf-link-target"
-            spellCheck={false}
-            onChange={(e) => setTargetDraft(e.target.value)}
-            onFocus={() => setTargetFocused(true)}
-            onBlur={() => setTargetFocused(false)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                void (running ? applyTarget() : start());
-              }
-            }}
-            {...(suggestions.length > 0 && targetFocused
-              ? { "aria-expanded": true as const }
-              : {})}
-          />
+          <div className={styles.inputGroup}>
+            <input
+              className={styles.input}
+              type="text"
+              value={targetDraft}
+              aria-label={t("duoleafLink.target")}
+              data-testid="duoleaf-link-target"
+              spellCheck={false}
+              onChange={(e) => setTargetDraft(e.target.value)}
+              onFocus={() => setTargetFocused(true)}
+              onBlur={() => setTargetFocused(false)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void (running ? applyTarget() : start());
+                }
+              }}
+              {...(suggestions.length > 0 && targetFocused
+                ? { "aria-expanded": true as const }
+                : {})}
+            />
+            <div className={styles.historyRoot} ref={targetHistoryRef}>
+              <IconButton
+                label={t("duoleafLink.targetHistory")}
+                testId="duoleaf-link-target-history"
+                size="sm"
+                disabled={targetHistory.length === 0}
+                aria-haspopup="true"
+                aria-expanded={targetHistoryOpen}
+                className={styles.historyButton}
+                onClick={() => setTargetHistoryOpen((v) => !v)}
+              >
+                <HistoryIcon aria-hidden="true" />
+              </IconButton>
+              {targetHistoryOpen && (
+                <div
+                  className={styles.historyMenu}
+                  role="menu"
+                  data-testid="duoleaf-link-target-history-menu"
+                >
+                  {targetHistory.map((path, index) => (
+                    <button
+                      key={path}
+                      type="button"
+                      role="menuitem"
+                      className={styles.historyItem}
+                      title={path}
+                      data-testid={`duoleaf-link-target-history-item-${index}`}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setTargetDraft(path);
+                        setTargetHistoryOpen(false);
+                      }}
+                    >
+                      {path}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {suggestions.length > 0 && targetFocused && (
+              <ul className={styles.suggestions} data-testid="duoleaf-link-suggestions">
+                {suggestions.map((s) => (
+                  <li key={s}>
+                    <button
+                      type="button"
+                      className={styles.suggestion}
+                      // pointerDown, а не click: mousedown на кнопке уронил бы
+                      // фокус инпута (blur → список размонтируется → click
+                      // не доходит). preventDefault сохраняет фокус — после
+                      // выбора сразу видны подсказки детей выбранной папки.
+                      // completePath заменяет незавершённый сегмент пути именем
+                      // и добавляет разделитель (иначе голое имя затирало путь).
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setTargetDraft((cur) => completePath(cur, s));
+                      }}
+                    >
+                      {s}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </label>
         <label className={styles.field}>
           <span className={styles.label}>{t("duoleafLink.port")}</span>
@@ -549,12 +753,12 @@ export function DuoleafLinkDialog({
             type="text"
             inputMode="numeric"
             value={portDraft}
-            disabled={running}
+            disabled={running || busy}
             placeholder={t("duoleafLink.portAuto")}
             aria-label={t("duoleafLink.port")}
             data-testid="duoleaf-link-port"
             spellCheck={false}
-            onChange={(e) => setPortDraft(e.target.value)}
+            onChange={(e) => changePort(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
@@ -568,31 +772,17 @@ export function DuoleafLinkDialog({
             {parsedPort.error}
           </p>
         )}
-        {suggestions.length > 0 && targetFocused && (
-          <ul className={styles.suggestions} data-testid="duoleaf-link-suggestions">
-            {suggestions.map((s) => (
-              <li key={s}>
-                <button
-                  type="button"
-                  className={styles.suggestion}
-                  // pointerDown, а не click: mousedown на кнопке уронил бы
-                  // фокус инпута (blur → список размонтируется → click
-                  // не доходит). preventDefault сохраняет фокус — после
-                  // выбора сразу видны подсказки детей выбранной папки.
-                  // completePath заменяет незавершённый сегмент пути именем
-                  // и добавляет разделитель (иначе голое имя затирало путь).
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setTargetDraft((cur) => completePath(cur, s));
-                  }}
-                >
-                  {s}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-
+        <div className={styles.settings}>
+          <div className={styles.settingRow}>
+            <ToggleSwitch
+              checked={autostart}
+              onChange={(next) => changeAutostart(next)}
+              disabled={busy || settingsLocked || parsedPort.error !== null}
+              label={t("duoleafLink.settings.autostart")}
+              testId="duoleaf-link-autostart"
+            />
+          </div>
+        </div>
         {targetMissing && (
           <p className={styles.warning} data-testid="duoleaf-link-target-missing" role="alert">
             {t("duoleafLink.targetMissing")}
@@ -640,6 +830,46 @@ export function DuoleafLinkDialog({
           )}
         </section>
 
+        <section className={styles.transfers}>
+          <h3 className={styles.transfersTitle}>{t("duoleafLink.log.title")}</h3>
+          {requestLog.length === 0 ? (
+            <p className={styles.hint}>{t("duoleafLink.log.empty")}</p>
+          ) : (
+            <ul className={styles.logList} data-testid="duoleaf-link-request-log">
+              {requestLog.map((entry) =>
+                entry.kind === "requestLogged" ? (
+                  <li key={`${entry.ts}-${entry.method}-${entry.path}-${entry.status}`} className={styles.logRow}>
+                    <span className={styles.logTime}>
+                      {new Date(entry.ts * 1000).toLocaleTimeString(undefined, {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        second: "2-digit",
+                        hour12: false,
+                      })}
+                    </span>
+                    <code className={styles.logPath}>{entry.method} {entry.path}</code>
+                    <span className={styles.logMeta}>
+                      {entry.status} · {entry.remoteAddr} · {entry.durationMs} ms
+                    </span>
+                  </li>
+                ) : null,
+              )}
+            </ul>
+          )}
+        </section>
+
+        <details className={styles.manual} data-testid="duoleaf-link-manual">
+          <summary>{t("duoleafLink.manual.title")}</summary>
+          <div className={styles.manualBody}>
+            <ol>
+              <li>{t("duoleafLink.manual.step1")}</li>
+              <li>{t("duoleafLink.manual.step2")}</li>
+              <li>{t("duoleafLink.manual.step3")}</li>
+            </ol>
+            <p>{t("duoleafLink.manual.tokenHint")}</p>
+          </div>
+        </details>
+
         <div className={styles.actions}>
           {running ? (
             <>
@@ -669,13 +899,6 @@ export function DuoleafLinkDialog({
               {t("duoleafLink.start")}
             </Button>
           )}
-          <Button
-            disabled={busy}
-            onClick={onClose}
-            testId="duoleaf-link-close"
-          >
-            {t("action.cancel")}
-          </Button>
         </div>
       </div>
     </div>

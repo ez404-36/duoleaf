@@ -1,9 +1,9 @@
-import type { JSX } from "react";
+import type { JSX, RefObject, SetStateAction } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FileEntry } from "@/types/sftp";
 import type { PanelSource, RemoteSource } from "@/types/panel";
 import { LOCAL_SOURCE, sameSource } from "@/types/panel";
-import type { DuoleafLinkEvent } from "@/types/duoleafLink";
+import type { DuoleafLinkEvent, DuoleafLinkStatus } from "@/types/duoleafLink";
 import type { ViewContent } from "@/types/fsView";
 import type { ToastVariant } from "@/toast/ToastContext";
 import type { AttrChange } from "@/types/attrs";
@@ -46,7 +46,12 @@ import * as recentFilesService from "@/services/recentFiles";
 import type { RecentFileAction } from "@/types/recentFiles";
 import type { SavedPanelSession } from "@/settings/sessionStore";
 import { loadPanelSession, savePanelSession } from "@/settings/sessionStore";
-import { loadDuoleafLinkTarget, saveDuoleafLinkTarget } from "@/settings/settingsStore";
+import {
+  DUOLEAF_LINK_TARGET_HISTORY_LIMIT,
+  loadDuoleafLinkTarget,
+  loadDuoleafLinkTargetHistory,
+  pushDuoleafLinkTargetHistory,
+} from "@/settings/settingsStore";
 import { FilePanel } from "./FilePanel";
 import { FileViewer } from "./FileViewer";
 import { FileEditor } from "./FileEditor";
@@ -370,6 +375,13 @@ export interface DualPanelManagerProps {
   /** Закрытие диалога Duoleaf Link (сервер продолжает работать до idle-автостопа). */
   readonly onDuoleafLinkClose?: () => void;
   /**
+   * Текущая локальная цель для быстрого header-toggle. Менеджер держит ее
+   * свежей при навигации; состояние в ref, чтобы не перерисовывать шапку.
+   */
+  readonly duoleafLinkTargetRef?: RefObject<string | null>;
+  /** Синхронизация статуса канала с header-переключателем. */
+  readonly onDuoleafLinkStatusChanged?: (next: SetStateAction<DuoleafLinkStatus | null>) => void;
+  /**
    * Диалог Directory Hotlist открыт (состоянием владеет AppShell, потому что
    * кнопка ★ вынесена в его шапку). Необязателен для DI-тестов: без пропов
    * менеджер сохраняет прежнее внутреннее состояние и Ctrl+D работает.
@@ -518,6 +530,8 @@ export function DualPanelManager({
   notify: notifyProp,
   duoleafLinkOpen = false,
   onDuoleafLinkClose,
+  duoleafLinkTargetRef,
+  onDuoleafLinkStatusChanged,
   hotlistOpen: hotlistOpenProp,
   hotlistKind: hotlistKindProp,
   onHotlistOpen,
@@ -880,15 +894,24 @@ export function DualPanelManager({
   // сброс неактивной безопасен.
   const inactivePanel = activeId === "left" ? right : left;
 
-  // ── Duoleaf Link (диалог «Устройство») ─────────────────────────────────────────
-  // Дефолтная цель приёма: последняя применённая (персист), иначе папка
-  // активной ЛОКАЛЬНОЙ панели; если активная remote — локальная папка второй
-  // панели, иначе домашняя директория. Вычисляется на момент открытия диалога.
-  const duoleafLinkInitialTarget = useMemo(() => {
-    const persisted = loadDuoleafLinkTarget(tabsStorage());
-    if (persisted !== null) {
-      return persisted;
+  // Быстрый toggle в шапке стартует без открытия диалога, поэтому путь
+  // текущей локальной панели должен обновляться на каждой навигации, а не
+  // только при открытии диалога.
+  useEffect(() => {
+    if (duoleafLinkTargetRef === undefined) {
+      return;
     }
+    const activeLocal = activePanel.source.kind === "local" ? activePanel.path : null;
+    duoleafLinkTargetRef.current =
+      activeLocal ?? (inactivePanel.source.kind === "local" ? inactivePanel.path : initialPath);
+  }, [duoleafLinkTargetRef, activePanel, inactivePanel, initialPath]);
+
+  // ── Duoleaf Link (диалог «Устройство») ─────────────────────────────────────────
+  // Дефолтная цель приёма: папка активной ЛОКАЛЬНОЙ панели; если активная
+  // remote — локальная папка второй панели, иначе домашняя директория.
+  // Персист используется только для сохранения явно применённого выбора,
+  // а не как приоритетный дефолт: в поле всегда попадает текущий путь.
+  const duoleafLinkInitialTarget = useMemo(() => {
     const activeLocal = activePanel.source.kind === "local" ? activePanel.path : null;
     if (activeLocal !== null) {
       return activeLocal;
@@ -900,9 +923,27 @@ export function DualPanelManager({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [duoleafLinkOpen, initialPath]);
 
+  /**
+   * История применённых целей на момент открытия. Один старый формат хранит
+   * только последнюю цель — мигрируем её в начало списка без отдельной записи.
+   */
+  const duoleafLinkInitialTargetHistory = useMemo(() => {
+    const history = loadDuoleafLinkTargetHistory(tabsStorage());
+    const legacy = loadDuoleafLinkTarget(tabsStorage());
+    if (legacy === null) {
+      return history;
+    }
+    return [legacy, ...history.filter((path) => path !== legacy)].slice(
+      0,
+      DUOLEAF_LINK_TARGET_HISTORY_LIMIT,
+    );
+    // История тоже снимается один раз при открытии диалога.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [duoleafLinkOpen]);
+
   /** Персист применённой цели Duoleaf Link (последний выбор переживает рестарт). */
   const onDuoleafLinkTargetApplied = useCallback((root: string) => {
-    saveDuoleafLinkTarget(tabsStorage(), root);
+    pushDuoleafLinkTargetHistory(tabsStorage(), root);
   }, []);
 
   /**
@@ -3697,6 +3738,8 @@ export function DualPanelManager({
       {duoleafLinkOpen && onDuoleafLinkClose !== undefined && (
         <DuoleafLinkDialog
           initialTarget={duoleafLinkInitialTarget}
+          initialTargetHistory={duoleafLinkInitialTargetHistory}
+          onStatusChanged={onDuoleafLinkStatusChanged}
           onTargetApplied={onDuoleafLinkTargetApplied}
           onEntriesChanged={onDuoleafLinkEntriesChanged}
           onClose={onDuoleafLinkClose}

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { FileEntry } from "@/types/sftp";
@@ -7,6 +7,10 @@ import { FsError } from "@/types/fsError";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import type { DuoleafLinkDialogDeps } from "./DuoleafLinkDialog";
 import { DuoleafLinkDialog } from "./DuoleafLinkDialog";
+
+afterEach(() => {
+  localStorage.clear();
+});
 
 const stopped: DuoleafLinkStatus = {
   running: false,
@@ -172,7 +176,7 @@ describe("DuoleafLinkDialog — жизненный цикл", () => {
     await user.clear(portInput);
     await user.type(portInput, "70000");
     expect(screen.getByTestId("duoleaf-link-start")).toBeDisabled();
-    expect(screen.getByRole("alert")).toHaveTextContent("1 до 65535");
+    expect(screen.getByRole("alert")).toHaveTextContent("1024 до 65535");
     expect(deps.start).not.toHaveBeenCalled();
   });
 
@@ -330,7 +334,7 @@ describe("DuoleafLinkDialog — карточка QR", () => {
 });
 
 describe("DuoleafLinkDialog — закрытие", () => {
-  it("Escape и кнопка отмены закрывают диалог", async () => {
+  it("Escape и крестик в заголовке закрывают диалог", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     const deps = makeDeps();
@@ -343,7 +347,7 @@ describe("DuoleafLinkDialog — закрытие", () => {
         deps={deps}
       />,
     );
-    await screen.findByTestId("duoleaf-link-close");
+    await screen.findByTestId("duoleaf-link-start");
     await user.click(screen.getByTestId("duoleaf-link-close"));
     expect(onClose).toHaveBeenCalledTimes(1);
     await user.keyboard("{Escape}");
@@ -388,5 +392,125 @@ describe("DuoleafLinkDialog — автодополнение пути", () => {
     await waitFor(() =>
       expect(deps.listDir).toHaveBeenCalledWith("/home/user/Documents"),
     );
+  });
+});
+
+describe("DuoleafLinkDialog — история целей приёма", () => {
+  function renderHistoryDialog(
+    history: readonly string[] = [],
+    onTargetApplied: (root: string) => void = vi.fn(),
+  ): void {
+    renderWithProviders(
+      <DuoleafLinkDialog
+        initialTarget="/home/current"
+        initialTargetHistory={history}
+        onTargetApplied={onTargetApplied}
+        onEntriesChanged={vi.fn()}
+        onClose={vi.fn()}
+        deps={makeDeps()}
+      />,
+    );
+  }
+
+  it("иконка открывает селектор и выбранный путь попадает в инпут", async () => {
+    const user = userEvent.setup();
+    renderHistoryDialog(["/home/inbox", "/tmp/downloads"]);
+    await screen.findByTestId("duoleaf-link-target-history");
+
+    await user.click(screen.getByTestId("duoleaf-link-target-history"));
+    const menu = screen.getByTestId("duoleaf-link-target-history-menu");
+    expect(menu).toHaveTextContent("/home/inbox");
+    expect(menu).toHaveTextContent("/tmp/downloads");
+
+    await user.click(screen.getByTestId("duoleaf-link-target-history-item-1"));
+    expect(screen.getByTestId("duoleaf-link-target")).toHaveValue("/tmp/downloads");
+    expect(screen.queryByTestId("duoleaf-link-target-history-menu")).not.toBeInTheDocument();
+  });
+
+  it("без истории кнопка недоступна", async () => {
+    renderHistoryDialog();
+    const button = await screen.findByTestId("duoleaf-link-target-history");
+    expect(button).toBeDisabled();
+    expect(screen.queryByTestId("duoleaf-link-target-history-menu")).not.toBeInTheDocument();
+  });
+
+  it("успешное применение цели обновляет локальную историю", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({ status: vi.fn(() => Promise.resolve(running)) });
+    renderWithProviders(
+      <DuoleafLinkDialog
+        initialTarget="/home/user"
+        initialTargetHistory={["/old"]}
+        onTargetApplied={vi.fn()}
+        onEntriesChanged={vi.fn()}
+        onClose={vi.fn()}
+        deps={deps}
+      />,
+    );
+    const input = await screen.findByTestId("duoleaf-link-target");
+    await user.clear(input);
+    await user.type(input, "/tmp/new");
+    await user.click(screen.getByTestId("duoleaf-link-apply"));
+    await waitFor(() => expect(deps.setRoot).toHaveBeenCalledWith("/tmp/new"));
+
+    await user.click(screen.getByTestId("duoleaf-link-target-history"));
+    const menu = screen.getByTestId("duoleaf-link-target-history-menu");
+    expect(menu).toHaveTextContent("/tmp/new");
+    expect(menu).toHaveTextContent("/old");
+  });
+});
+
+describe("DuoleafLinkDialog — порт", () => {
+  it("не принимает нечисловые символы при вводе и вставке", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    renderDialog(deps);
+    const input = await screen.findByTestId("duoleaf-link-port");
+
+    await user.clear(input);
+    await user.type(input, "12ab34");
+    expect(input).toHaveValue("1234");
+
+    await user.clear(input);
+    await user.click(input);
+    await user.paste("12/34-x");
+    expect(input).toHaveValue("1234");
+  });
+});
+
+describe("DuoleafLinkDialog — конфигурация и журнал", () => {
+  it("toggle настроек персистят port и autostart", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    renderDialog(deps);
+    const portInput = await screen.findByTestId("duoleaf-link-port");
+
+    await user.clear(portInput);
+    await user.type(portInput, "5555");
+    await user.click(screen.getByTestId("duoleaf-link-autostart-input"));
+
+    expect(JSON.parse(localStorage.getItem("duoleaf.link.settings")!)).toEqual({
+      port: 5555,
+      autostart: true,
+      root: null,
+    });
+  });
+
+  it("requestLogged отображается в activity-log без тела и токена", async () => {
+    const deps = makeDeps({ status: vi.fn(() => Promise.resolve(running)) });
+    const { emit } = renderDialog(deps);
+    await screen.findByTestId("duoleaf-link-qr");
+    emit({
+      kind: "requestLogged",
+      ts: 1764583200,
+      method: "POST",
+      path: "/api/upload?name=f.bin&tk=…",
+      status: 200,
+      remoteAddr: "192.168.1.10:51234",
+      durationMs: 12,
+    });
+
+    const log = await screen.findByTestId("duoleaf-link-request-log");
+    expect(log).toHaveTextContent("200 · 192.168.1.10:51234 · 12 ms");
   });
 });

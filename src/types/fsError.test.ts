@@ -45,6 +45,7 @@ describe("isFsErrorCode", () => {
       "duoleafLinkNoNetwork",
       "duoleafLinkStartFailed",
       "duoleafLinkPortInUse",
+      "duoleafLinkInvalidPort",
       "mtpDeviceBusy",
       "mtpDeviceGone",
       "mtpExclusiveAccess",

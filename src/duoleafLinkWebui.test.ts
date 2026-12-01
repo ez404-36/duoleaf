@@ -47,6 +47,52 @@ describe("duoleaf_link webui", () => {
     expect(WEBUI).toContain("&path=");
   });
 
+  it("выбранные файлы сначала попадают в промежуточную очередь", () => {
+    // Стадия выбора обязана быть отделена от стадии отправки: пользователь
+    // должен успеть убрать лишние файлы до появления первого HTTP-запроса.
+    expect(WEBUI).toContain('id="pendingBox"');
+    expect(WEBUI).toContain('id="pending"');
+    expect(WEBUI).toContain('id="sendSelected"');
+    expect(WEBUI).toContain('id="clearSelected"');
+    expect(WEBUI).toMatch(/function\s+addPending/);
+    expect(WEBUI).toMatch(/function\s+sendPending/);
+    expect(WEBUI).toMatch(/function\s+removePending/);
+    // Ни file picker, ни камера, ни drag-and-drop не вызывают upload напрямую.
+    expect(WEBUI).not.toMatch(/uploadAll\(/);
+    expect(WEBUI).toMatch(/addPending\(fileInput\.files\)/);
+    expect(WEBUI).toMatch(/addPending\(cameraInput\.files\)/);
+    expect(WEBUI).toMatch(/addPending\(e\.dataTransfer\.files\)/);
+    // Кнопка удаления работает по id очереди, а не по имени файла.
+    expect(WEBUI).toContain("data-remove-id");
+    expect(WEBUI).toMatch(/function\s+clearPending/);
+    expect(WEBUI).toMatch(/sendSelected: function \(n\)/);
+    expect(WEBUI).toMatch(/removeFile: function \(name\)/);
+  });
+
+  it("отправка удаляет файлы из очереди по мере их отправки", () => {
+    // Список — это черновик ещё не начатых передач. Каждый файл уходит из него
+    // непосредственно перед своим upload; прогресс виден в отдельном блоке
+    // передач. Удаление по стабильному id не задевает другие одинаковые файлы.
+    expect(WEBUI).toMatch(
+      /var queue = pendingFiles\.slice\(\)[\s\S]*queued\.id === item\.id[\s\S]*uploadFile\(item\.file\)/,
+    );
+    expect(WEBUI).toMatch(/refreshPending\(\);[\s\S]*return uploadFile\(item\.file\)/);
+  });
+
+  it("начатые передачи в обе стороны можно отменить", () => {
+    // Кнопка живет в строке прогресса и вызывает abort у конкретного XHR:
+    // upload оборвет тело POST, download оборвет чтение ответа. Сервер уже
+    // убирает temp при обрыве тела; UI обязан показать отмену, а не ошибку.
+    expect(WEBUI).toMatch(/cancelTransfer: "Отмена"/);
+    expect(WEBUI).toMatch(/cancelTransfer: "Cancel"/);
+    expect(WEBUI).toMatch(/cancelled: "отменено"/);
+    expect(WEBUI).toMatch(/cancelled: "cancelled"/);
+    expect(WEBUI).toMatch(/barRow[\s\S]*cancelBtn[\s\S]*barRow\.appendChild\(bar\); barRow\.appendChild\(cancelBtn\)/);
+    expect(WEBUI.match(/xhr\.abort\(\)/g)).toHaveLength(2);
+    expect(WEBUI.match(/xhr\.onabort = function/g)).toHaveLength(2);
+    expect(WEBUI).toMatch(/row\.className = "row cancelled"/);
+  });
+
   it("листинг передаёт path для cwd", () => {
     expect(WEBUI).toContain("/api/list?path=");
   });
@@ -56,11 +102,17 @@ describe("duoleaf_link webui", () => {
     expect(WEBUI).toContain('&tk=" + TOKEN');
   });
 
-  it("отображает текущую папку для upload (чтобы выбор был виден)", () => {
-    // Хинт «→ <cwd>» должен обновляться в loadDir. Контракт — имя функции
-    // и место его вызова, иначе приём файлов в подпапку был бы невидим.
-    expect(WEBUI).toMatch(/t-upTarget|upTarget/);
-    expect(WEBUI).toMatch(/T\.upTarget\(cwd\)/);
+  it("отображает физическую папку на ПК для upload", () => {
+    // Относительного cwd недостаточно: пользователь устройства должен видеть,
+    // куда именно на ПК уйдут файлы. Backend обязан вернуть абсолютный путь,
+    // а UI — обновить его при каждой смене папки.
+    expect(WEBUI).toContain("/api/target?path=");
+    expect(WEBUI).toContain('id="targetBox"');
+    expect(WEBUI).toContain('id="t-targetLabel"');
+    expect(WEBUI).toContain('id="t-upTarget"');
+    expect(WEBUI).toMatch(/function\s+updateTargetPath/);
+    expect(WEBUI).toMatch(/updateTargetPath\(cwd\)/);
+    expect(WEBUI).toMatch(/targetPathEl\.textContent = String\(target\.path\)/);
   });
 
   it("скачивание использует XHR с прогрессом (не fetch/blob / location.href)", () => {
@@ -153,6 +205,6 @@ describe("duoleaf_link webui", () => {
     // и повторить в статусе успешной загрузки.
     expect(WEBUI).toMatch(/менеджер загрузок/);
     expect(WEBUI).toMatch(/T\.tvSaved/);
-    expect(WEBUI).toMatch(/if\s*\(!TV_MODE\)\s*\{\s*document\.getElementById\("t-upTarget"\)\.textContent\s*=\s*T\.upTarget\(cwd\);/);
+    expect(WEBUI).toMatch(/if\s*\(!TV_MODE\)\s*\{\s*updateTargetPath\(cwd\);\s*\}/);
   });
 });

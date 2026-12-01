@@ -85,6 +85,9 @@ pub enum DuoleafLinkStartError {
     /// точную подсказку «очистите поле порта» — паттерн `PORT_IN_USE`
     /// из proc_mix `http_server`.
     PortInUse { port: u16 },
+    /// Фиксированный порт вне допустимого пользовательского диапазона.
+    /// `None`/0 (авто) не попадает сюда.
+    InvalidPort { port: u16 },
     /// Не удалось забиндить слушателя (порт занят и т.п.).
     StartFailed(String),
 }
@@ -97,6 +100,10 @@ impl std::fmt::Display for DuoleafLinkStartError {
             DuoleafLinkStartError::PortInUse { port } => write!(
                 f,
                 "порт {port} занят другим приложением — очистите поле порта, чтобы ОС выбрала свободный"
+            ),
+            DuoleafLinkStartError::InvalidPort { port } => write!(
+                f,
+                "порт {port} вне диапазона 1024–65535; очистите поле для авто-порта"
             ),
             DuoleafLinkStartError::StartFailed(m) => write!(f, "не удалось запустить сервер: {m}"),
         }
@@ -171,6 +178,9 @@ impl DuoleafLinkService {
     ///
     /// # Errors
     /// См. [`DuoleafLinkStartError`].
+    // Внутренний test-seam: параметры образуют один договор старта; struct
+    // не добавил бы гарантий, но усложнил бы все сценарии интеграционных тестов.
+    #[allow(clippy::too_many_arguments)]
     async fn start_with(
         &self,
         root: PathBuf,
@@ -186,6 +196,13 @@ impl DuoleafLinkService {
         }
         if candidates.is_empty() {
             return Err(DuoleafLinkStartError::NoNetwork);
+        }
+        // `None`/0 = auto. Фиксированный пользовательский порт обязан быть
+        // непривилегированным — паттерн `INVALID_PORT` из proc_mix.
+        if let Some(p) = port {
+            if p != 0 && p < 1024 {
+                return Err(DuoleafLinkStartError::InvalidPort { port: p });
+            }
         }
         // Один слушатель на 0.0.0.0 обслуживает все кандидаты: порт общий,
         // QR различаются только IP-хостом. Порт 0 = ОС выбирает свободный.
@@ -631,7 +648,7 @@ mod tests {
             .start_with(
                 tmp.path().to_path_buf(),
                 events,
-                None,
+                Some(46000),
                 &[],
                 IDLE_TIMEOUT,
                 IDLE_CHECK_INTERVAL,
@@ -639,6 +656,26 @@ mod tests {
             .await
             .expect_err("пустые кандидаты");
         assert_eq!(err, DuoleafLinkStartError::NoNetwork);
+        assert!(!svc.status().await.running);
+    }
+
+    #[tokio::test]
+    async fn invalid_fixed_port_is_typed_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (events, _log) = log_sink();
+        let svc = DuoleafLinkService::new();
+        let err = svc
+            .start_with(
+                tmp.path().to_path_buf(),
+                events,
+                Some(80),
+                TEST_IPS,
+                IDLE_TIMEOUT,
+                IDLE_CHECK_INTERVAL,
+            )
+            .await
+            .expect_err("порт 80 обязан быть отклонён");
+        assert_eq!(err, DuoleafLinkStartError::InvalidPort { port: 80 });
         assert!(!svc.status().await.running);
     }
 
