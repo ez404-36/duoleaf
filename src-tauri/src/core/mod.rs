@@ -9,9 +9,9 @@
 //! - `fs_error` — коды ошибок ФС и структурированная ошибка команды.
 //! - `archive` — zip/tar (Фаза 5).
 
+pub mod applications;
 pub mod archive;
 pub mod attrs;
-pub mod applications;
 pub mod dir_size;
 pub mod disk_usage;
 pub mod duoleaf_link;

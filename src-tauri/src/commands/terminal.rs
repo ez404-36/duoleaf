@@ -2,9 +2,9 @@
 
 #[cfg(target_os = "linux")]
 use std::io;
-use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Child, Command};
 
 use crate::core::fs_error::CommandError;

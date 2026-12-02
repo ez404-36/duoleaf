@@ -214,10 +214,7 @@ mod tests {
         // Признак backend-а проверяем через ошибку, но сам факт доступности
         // keychain в headless-CI не проверяем: это внешняя среда, а не логика
         // KeyringStore.
-        assert_eq!(
-            KeyringStore::default().service,
-            KeyringStore::new().service
-        );
+        assert_eq!(KeyringStore::default().service, KeyringStore::new().service);
         assert_eq!(KeyringStore::default().service, SERVICE_NAME);
     }
 

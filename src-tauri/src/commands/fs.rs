@@ -220,9 +220,7 @@ pub fn fs_symlink_create(source_path: String, link_path: String) -> Result<(), C
     // молча битую ссылку.
     source
         .symlink_metadata()
-        .map_err(|e| {
-            CommandError::other(format!("Цель ссылки недоступна: {source_path}: {e}"))
-        })?;
+        .map_err(|e| CommandError::other(format!("Цель ссылки недоступна: {source_path}: {e}")))?;
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&source, &link).map_err(CommandError::from_err)

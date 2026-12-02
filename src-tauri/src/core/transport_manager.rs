@@ -246,8 +246,14 @@ impl TransportManager {
         password_provider: &PasswordProvider,
         cancel: &CancellationToken,
     ) -> Result<Arc<RemoteSession>, ManagerError> {
-        self.connect_impl(alias, user_override, policy, password_provider, Some(cancel))
-            .await
+        self.connect_impl(
+            alias,
+            user_override,
+            policy,
+            password_provider,
+            Some(cancel),
+        )
+        .await
     }
 
     /// Общая реализация [`Self::connect`]/[`Self::connect_cancellable`].
