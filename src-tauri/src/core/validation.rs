@@ -37,11 +37,7 @@ pub fn is_root_delete_target(path: &str) -> bool {
 
     // Windows-корень диска: `C:` после срезания слэшей.
     let bytes = trimmed.as_bytes();
-    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        return true;
-    }
-
-    false
+    bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
 /// Как [`is_root_delete_target`], но дополнительно считает критичной домашнюю
