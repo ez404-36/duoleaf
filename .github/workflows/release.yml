@@ -326,7 +326,7 @@ jobs:
           if-no-files-found: error
 
   publish-release:
-    needs: [build-windows, build-linux, build-macos]
+    needs: [create-release, build-windows, build-linux, build-macos]
     if: >-
       ${{
         github.ref_type == 'tag' &&
@@ -342,4 +342,21 @@ jobs:
       - name: Publish release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft=false
+        run: |
+          set -euo pipefail
+          release_id="${{ needs.create-release.outputs.release-id }}"
+          case "$release_id" in
+            '' | *[!0-9]*)
+              echo "::error::Release ID is missing or invalid: $release_id" >&2
+              exit 1
+              ;;
+          esac
+
+          # GitHub хранит черновик без привязки к реальному тегу (`untagged-*`),
+          # поэтому `gh release edit "$tag"` его не находит. Перед публикацией
+          # связываем черновик с тегом по его известному release ID.
+          gh api --method PATCH \
+            "repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
+            -f tag_name="${GITHUB_REF_NAME}" \
+            -F draft=false \
+            --jq '{id, tag_name, draft, html_url}'
