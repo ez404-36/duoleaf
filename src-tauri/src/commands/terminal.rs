@@ -1,6 +1,8 @@
 //! Открытие системного терминала в локальной директории.
 
+#[cfg(target_os = "linux")]
 use std::io;
+#[cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
@@ -134,7 +136,9 @@ mod tests {
             crate::core::fs_error::FsErrorCode::NotADirectory
         );
         assert_eq!(
-            directory_for_terminal("/duoleaf/missing-directory").unwrap_err().code,
+            directory_for_terminal("/duoleaf/missing-directory")
+                .unwrap_err()
+                .code,
             crate::core::fs_error::FsErrorCode::NotFound
         );
     }

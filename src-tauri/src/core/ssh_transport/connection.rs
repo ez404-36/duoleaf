@@ -333,7 +333,13 @@ async fn authenticate(
 /// Пробует аутентификацию через SSH-agent. Ошибки agent (недоступен и т.п.)
 /// трактуются как «метод не сработал», а не как фатальный сбой.
 async fn try_agent(handle: &mut client::Handle<ClientHandler>, user: &str) -> bool {
-    let Ok(mut agent) = russh::keys::agent::client::AgentClient::connect_env().await else {
+    #[cfg(windows)]
+    let connect_agent = russh::keys::agent::client::AgentClient::connect_pageant();
+
+    #[cfg(not(windows))]
+    let connect_agent = russh::keys::agent::client::AgentClient::connect_env();
+
+    let Ok(mut agent) = connect_agent.await else {
         return false;
     };
     let Ok(identities) = agent.request_identities().await else {

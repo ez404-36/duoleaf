@@ -671,20 +671,18 @@ pub async fn unmount_disk(_device: &str) -> Result<(), LocalFsError> {
 }
 
 /// Windows: перечисление логических дисков через битовую маску
-/// `GetLogicalDrives` (бит 0 = A:, бит 1 = B: и т.д.). Формат метки `C:`,
-/// путь `C:\`.
+/// файловой системы: перебираем буквы `A:`–`Z:` и оставляем существующие
+/// корни. Это реализация на std, поэтому не зависит от WinAPI-линковки.
 #[cfg(windows)]
 async fn list_disks_impl() -> Result<Vec<MountPoint>, LocalFsError> {
-    use windows::Win32::Storage::FileSystem::GetLogicalDrives;
-
-    let mask = unsafe { GetLogicalDrives() };
     let mut disks = Vec::new();
-    for i in 0..26u32 {
-        if mask & (1 << i) != 0 {
-            let letter = (b'A' + i as u8) as char;
+    for index in 0u8..26 {
+        let letter = (b'A' + index) as char;
+        let root = format!("{letter}:\\");
+        if std::fs::metadata(&root).is_ok() {
             disks.push(MountPoint {
                 name: format!("{letter}:"),
-                path: format!("{letter}:\\"),
+                path: root,
                 mounted: true,
                 device: None,
             });

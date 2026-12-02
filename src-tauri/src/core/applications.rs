@@ -8,10 +8,12 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
+#[cfg(target_os = "linux")]
 use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::process::Command;
 
 use serde::Serialize;
@@ -97,7 +99,11 @@ fn launch(application: &InstalledApplication, target: &Path) -> io::Result<()> {
     {
         // Плагин использует ShellExecuteEx и умеет запускать `.exe` и `.lnk`
         // без создания видимого консольного процесса.
-        tauri_plugin_opener::open_path(target, Some(&application.launcher))
+        tauri_plugin_opener::open_path(
+            target,
+            Some(application.launcher.to_string_lossy().as_ref()),
+        )
+        .map_err(|error| io::Error::other(error.to_string()))
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
