@@ -262,7 +262,7 @@ fn read_desktop_entry(path: &Path) -> Option<InstalledApplication> {
 /// Читает macOS `.app`-бандл.
 #[cfg(target_os = "macos")]
 fn read_macos_application(path: &Path) -> Option<InstalledApplication> {
-    if path.extension()?.to_str()?.ne_ignore_ascii_case("app") {
+    if path.extension()?.to_str()? != "app" {
         return None;
     }
     Some(InstalledApplication {
