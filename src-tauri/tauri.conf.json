@@ -41,7 +41,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "createUpdaterArtifacts": false,
+    "createUpdaterArtifacts": true,
     "category": "Utility",
     "shortDescription": "Dual-pane local & SFTP file manager",
     "longDescription": "Duoleaf is a cross-platform dual-pane file manager (Total Commander style). Each pane shows the local filesystem or a remote server over native in-process SSH/SFTP. Full file operations, permissions/metadata, recursive SFTP search, archives, bookmarks, RU/EN localization and light/dark themes.",

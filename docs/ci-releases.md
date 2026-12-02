@@ -1,9 +1,10 @@
 # CI и релизы
 
-> **Текущий режим:** GitHub Actions отключён на уровне репозитория
-> (`Actions → enabled: false`). Файлы workflows сохранены как заготовка на
-> будущее, но запусков не будет. Релиз собирается локально и прикрепляется к
-> GitHub Release вручную.
+> **Текущий режим:** релизы собирает GitHub Actions при пуше тега `v*`
+> (workflow `.github/workflows/release.yml`). Все платформенные сборки
+> попадают в один draft-release, который публикуется автоматически после
+> успешного завершения всех платформ. Ручной запуск (`workflow_dispatch`)
+> собирает артефакты workflow, но публичный релиз не создаёт.
 
 ## Локальная сборка DEB
 
@@ -13,35 +14,26 @@
    ```sh
    npm run build:deb
    ```
+   Скрипт через inline `--config` отключает updater-артефакты, поэтому локальная
+   сборка не требует `TAURI_SIGNING_PRIVATE_KEY` и не подписывает DEB.
 3. Найти артефакт:
    ```sh
    ls src-tauri/target/release/bundle/deb/*.deb
    ```
 4. Прикрепить DEB к release через GitHub UI или `gh release upload`.
 
-## Ручной релиз
+## Релиз
 
-Тег создаётся/уже существует, Actions не запускаются:
-
-```sh
-git tag -a v0.1.0 -m "Duoleaf v0.1.0"
-git push origin v0.1.0
-```
-
-Затем создайте release и загрузите собранный DEB:
+Релиз собирается пушем тега, версия в теге должна совпадать с `package.json`:
 
 ```sh
-gh release create v0.1.0 \
-  --title "Duoleaf v0.1.0" \
-  --notes-file /tmp/duoleaf-v0.1.0-notes.md \
-  src-tauri/target/release/bundle/deb/duoleaf_0.1.0_amd64.deb
+git tag -a v0.3.3 -m "Duoleaf v0.3.3"
+git push origin v0.3.3
 ```
 
-Если release уже существует, используйте:
-
-```sh
-gh release upload v0.1.0 src-tauri/target/release/bundle/deb/*.deb --clobber
-```
+Actions соберут Windows NSIS, Linux AppImage + DEB и macOS universal
+DMG/APP, подпишут updater-артефакты ключом из Secrets и опубликуют release
+с `latest.json`. Отдельно докреплять DEB не нужно.
 
 ## Формат changelog
 
@@ -66,8 +58,8 @@ node --experimental-strip-types scripts/generate-changelog.ts extract \
 
 ## Автообновление при DEB-релизах
 
-> **TODO:** включим DEB-автообновление позже, после публикации репозитория.
-> Тогда public release assets можно будет скачивать updater-ом без авторизации.
+> **TODO:** DEB-автообновление — tauri-action не добавляет в `latest.json`
+> блок `linux-x86_64-deb`; блок нужно добавить вручную после сборки релиза.
 
 Tauri updater поддерживает и DEB: установленный из DEB бинарь выбирает target
 `linux-x86_64-deb`, скачивает подписанный `.deb`, проверяет подпись и вызывает
@@ -80,19 +72,15 @@ ProcMix работает не «из-за Actions» и не «из-за публ
 `latest.json` с блоком `linux-x86_64-deb`, корректным URL и валидной minisign-
 подписью DEB. Такой релиз можно собрать и опубликовать вручную.
 
-В текущем режиме Duoleaf автообновление не активно, потому что публикуется
-только неподписанный артефакт без `latest.json`. Чтобы включить DEB-updater
-вручную, нужно собрать DEB с `bundle.createUpdaterArtifacts: true` и локальным
-приватным ключом, загрузить `.deb` и `.deb.sig`, а затем опубликовать
-`latest.json` с target `linux-x86_64-deb`. Для приватного репозитория
-потребуется авторизованный endpoint или внешний хост артефактов.
+Автообновление активно для установленных через AppImage (Linux), NSIS
+(Windows) и DMG/APP (macOS): релиз содержит подписанные артефакты и
+`latest.json`, updater проверяет его при запуске приложения. Установки из DEB
+обновляются только после добавления блока `linux-x86_64-deb` (см. TODO выше).
 
-## Отключённая инфраструктура
+## Инфраструктура
 
-- `.github/workflows/ci.yml` — сохранён для будущего CI.
-- `.github/workflows/release.yml` — сохранён для будущих multi-platform релизов.
-- `.github/workflows/auto-tag-release.yml` — сохранён для будущего auto-tagging.
-- GitHub API репозитория сейчас возвращает `"enabled": false`.
-- `TAURI_SIGNING_PRIVATE_KEY` остаётся настроенным в GitHub Secrets.
-- `bundle.createUpdaterArtifacts` временно выключен (`false`), поэтому локальный
-  DEB не подписывается для updater и `latest.json` не генерируется.
+- `.github/workflows/ci.yml` — CI на пуш/PR.
+- `.github/workflows/release.yml` — multi-platform релизы по тегу `v*`.
+- `.github/workflows/auto-tag-release.yml` — авто-тег по bump версии в манифесте.
+- `TAURI_SIGNING_PRIVATE_KEY` настроен в GitHub Secrets и используется для
+  подписи updater-артефактов при релизе.

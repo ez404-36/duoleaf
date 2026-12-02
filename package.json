@@ -9,7 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "build:deb": "tauri build --bundles deb",
+    "build:deb": "tauri build --bundles deb --config '{\"bundle\":{\"createUpdaterArtifacts\":false}}'",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
