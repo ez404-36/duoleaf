@@ -216,14 +216,15 @@ describe("DualPanelManager", () => {
     expect(screen.queryByTestId("file-viewer")).not.toBeInTheDocument();
   });
 
-  it("контекстное меню содержит «Открыть по умолчанию» для local-файла", async () => {
+  it("контекстное меню открывает local-файл приложением по умолчанию", async () => {
     const user = userEvent.setup();
     const openFileWithDefault = vi.fn(() => Promise.resolve());
     const deps = makeDeps({ openFileWithDefault });
     await renderReady(deps);
     const rows = screen.getAllByTestId("panel-row-a.txt");
     fireEvent.contextMenu(rows[0]!);
-    await user.click(await screen.findByTestId("context-menu-openWithDefault"));
+    await user.click(await screen.findByTestId("context-menu-open"));
+    await user.click(screen.getByTestId("context-menu-openDefault"));
     await waitFor(() => expect(openFileWithDefault).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt"));
   });
 
@@ -237,7 +238,8 @@ describe("DualPanelManager", () => {
     render(<DualPanelManager deps={deps} initialPath="/home" />);
     const row = (await screen.findAllByTestId("panel-row-pipe"))[0]!;
     fireEvent.contextMenu(row);
-    expect(screen.queryByTestId("context-menu-openWithDefault")).not.toBeInTheDocument();
+    await user.click(screen.getByTestId("context-menu-open"));
+    expect(screen.getByTestId("context-menu-openWith")).toBeDisabled();
     await user.dblClick(row);
     await screen.findByTestId("file-viewer");
     expect(openFileWithDefault).not.toHaveBeenCalled();
@@ -1408,7 +1410,12 @@ describe("DualPanelManager — drag-and-drop между панелями", () =>
 
 describe("DualPanelManager — контекстное меню (ПКМ)", () => {
   function menuEntryKeys(menu: HTMLElement): string[] {
-    return Array.from(menu.children).map((child) => child.getAttribute("data-testid") ?? "");
+    return Array.from(menu.children).map((child) => {
+      const key = child.getAttribute("data-menu-key");
+      return key === null
+        ? (child.getAttribute("data-testid") ?? "")
+        : `context-menu-${key}`;
+    });
   }
 
   it("ПКМ по записи открывает меню с 5 пунктами", async () => {
@@ -1463,7 +1470,7 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     const menu = await screen.findByTestId("context-menu");
 
     expect(menuEntryKeys(menu)).toEqual([
-      "context-menu-openWithDefault",
+      "context-menu-open",
       "context-menu-separator-beforeClipboard",
       "context-menu-clipCopy",
       "context-menu-clipCut",
@@ -1489,10 +1496,72 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     fireEvent.contextMenu(screen.getAllByTestId("panel-row-dir")[0]!);
     const menu = await screen.findByTestId("context-menu");
 
-    expect(menu.querySelectorAll("[role='separator']")).toHaveLength(3);
+    expect(menu.querySelectorAll("[role='separator']")).toHaveLength(4);
+    expect(screen.getByTestId("context-menu-separator-beforeClipboard")).toBeInTheDocument();
     expect(screen.getByTestId("context-menu-separator-beforeModify")).toBeInTheDocument();
     expect(screen.getByTestId("context-menu-separator-beforeInfo")).toBeInTheDocument();
     expect(screen.getByTestId("context-menu-separator-beforeTools")).toBeInTheDocument();
+  });
+
+  it("директория показывает подменю «Открыть» и открывает её в новой вкладке", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      loadDir: vi.fn((_src: PanelSource, path: string) => {
+        if (path === "/home/dir") {
+          return Promise.resolve([file("inner")]);
+        }
+        return Promise.resolve([file("a.txt"), file("dir", "directory")]);
+      }),
+    });
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-dir")[0]!);
+    await user.click(await screen.findByTestId("context-menu-open"));
+
+    expect(screen.getByTestId("context-menu-openInNewTab")).toBeInTheDocument();
+    expect(screen.getByTestId("context-menu-openWith")).toBeDisabled();
+    await user.click(screen.getByTestId("context-menu-openInNewTab"));
+    await waitFor(() => expect(screen.getByTestId("panel-tab-left-1")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("path-input-left")).toHaveValue("/home/dir/"));
+  });
+
+  it("«Открыть с помощью» открывает модалку и запускает выбранное приложение", async () => {
+    const user = userEvent.setup();
+    const listApplications = vi.fn(() =>
+      Promise.resolve([{ id: "editor", name: "Editor" }]),
+    );
+    const openFileWithApplication = vi.fn(() => Promise.resolve());
+    const deps = makeDeps({
+      listApplications,
+      openFileWithApplication,
+    });
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await user.click(await screen.findByTestId("context-menu-open"));
+    await user.click(await screen.findByTestId("context-menu-openWith"));
+
+    expect(await screen.findByTestId("application-picker-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("application-picker-item-editor")).toBeInTheDocument();
+    await user.click(screen.getByTestId("application-picker-item-editor"));
+    await waitFor(() =>
+      expect(openFileWithApplication).toHaveBeenCalledWith(
+        { kind: "local" },
+        "/home/a.txt",
+        "editor",
+      ),
+    );
+    expect(screen.queryByTestId("application-picker-dialog")).not.toBeInTheDocument();
+  });
+
+  it("файл без системного открытия показывает только встроенный просмотр", async () => {
+    const user = userEvent.setup();
+    await renderReady(makeDeps());
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+
+    await user.click(screen.getByTestId("context-menu-open"));
+    expect(screen.queryByTestId("context-menu-openDefault")).not.toBeInTheDocument();
+    expect(screen.getByTestId("context-menu-viewInApp")).toBeInTheDocument();
+    await user.click(screen.getByTestId("context-menu-viewInApp"));
+    await screen.findByTestId("file-viewer");
   });
 
   it("ПКМ по записи remote-панели не показывает пункт «В корзину» (SFTP не поддерживает trash)", async () => {
@@ -1826,7 +1895,12 @@ describe("DualPanelManager — контекстное меню фона пане
   };
 
   function menuEntryKeys(menu: HTMLElement): string[] {
-    return Array.from(menu.children).map((child) => child.getAttribute("data-testid") ?? "");
+    return Array.from(menu.children).map((child) => {
+      const key = child.getAttribute("data-menu-key");
+      return key === null
+        ? (child.getAttribute("data-testid") ?? "")
+        : `context-menu-${key}`;
+    });
   }
 
   it("содержит выбор, свойства, создание папки и терминал в заданном порядке", async () => {

@@ -1,5 +1,6 @@
 //! Tauri-команды, вызываемые из frontend через `invoke`.
 
+pub mod applications;
 pub mod archive;
 pub mod bookmarks;
 pub mod dir_size;

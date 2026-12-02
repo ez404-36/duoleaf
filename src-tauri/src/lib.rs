@@ -57,6 +57,8 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             app_version_command,
+            commands::applications::applications_list,
+            commands::applications::applications_open_path,
             commands::ssh::ssh_list_hosts,
             commands::ssh::ssh_create_host,
             commands::ssh::ssh_edit_host,

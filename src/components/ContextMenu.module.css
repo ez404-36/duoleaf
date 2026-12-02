@@ -43,6 +43,58 @@
   color: var(--color-danger);
 }
 
+.itemGroup {
+  display: flex;
+  flex-direction: column;
+}
+
+.submenuChevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  color: var(--color-text-muted);
+}
+
+.submenu {
+  /* Позиция рассчитывается в ContextMenu и задаётся инлайном в viewport-px. */
+  position: fixed;
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-md);
+}
+
+.submenuItem {
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.submenuItem:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+.submenuItem:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.submenuItem:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
 /* Иконка пункта наследует цвет пункта (включая danger), но не участвует в
    доступном имени — смысл действия читается из локализованного текста. */
 .itemIcon {

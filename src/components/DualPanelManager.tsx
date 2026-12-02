@@ -78,7 +78,11 @@ import { StatusBar } from "./StatusBar";
 import { FavoritesDialog } from "./FavoritesDialog";
 import { HistoryDialog } from "./HistoryDialog";
 import type { HotlistDialogKind, HotlistTab } from "./HotlistDialog";
+import { ApplicationPickerDialog } from "./ApplicationPickerDialog";
+import type { ApplicationPickerDeps } from "./ApplicationPickerDialog";
+import type { SystemApplication } from "@/services/applications";
 import EyeIcon from "@/assets/icons/eye.svg?react";
+import FolderIcon from "@/assets/icons/folder.svg?react";
 import CopyIcon from "@/assets/icons/copy.svg?react";
 import CutIcon from "@/assets/icons/cut.svg?react";
 import PasteIcon from "@/assets/icons/paste.svg?react";
@@ -153,7 +157,8 @@ function menuSeparator(key: string): ContextMenuSeparator {
  * помогает распознать действие быстрее текста.
  */
 const MENU_ICONS = {
-  open: <EyeIcon aria-hidden="true" />,
+  open: <FolderIcon aria-hidden="true" />,
+  openFile: <EyeIcon aria-hidden="true" />,
   copy: <CopyIcon aria-hidden="true" />,
   cut: <CutIcon aria-hidden="true" />,
   paste: <PasteIcon aria-hidden="true" />,
@@ -173,6 +178,11 @@ function canOpenWithDefaultApp(entry: FileEntry): boolean {
   return entry.kind === "file" || entry.kind === "symlink";
 }
 
+/** Приложение ОС может получить папку так же, как файл; специальные записи — нет. */
+function canOpenWithApplication(entry: FileEntry): boolean {
+  return entry.kind === "directory" || entry.kind === "file" || entry.kind === "symlink";
+}
+
 /** Инъекция зависимостей менеджера (для тестируемости без Tauri). */
 export interface DualPanelDeps {
   readonly loadDir: LoadDir;
@@ -184,6 +194,17 @@ export interface DualPanelDeps {
    * открывается встроенным просмотрщиком (старое поведение/тесты).
    */
   readonly openFileWithDefault?: (source: PanelSource, path: string) => Promise<void>;
+  /** Читает системный реестр приложений для пункта «Открыть с помощью». */
+  readonly listApplications?: () => Promise<SystemApplication[]>;
+  /**
+   * Открывает путь приложением из backend-реестра. Поддерживается только
+   * local: приложение запускается на машине Duoleaf.
+   */
+  readonly openFileWithApplication?: (
+    source: PanelSource,
+    path: string,
+    applicationId: string,
+  ) => Promise<void>;
   /**
    * Открывает системный терминал в локальной директории (контекстное меню
    * фона панели). Необязателен для DI-тестов; пункт остаётся виден, но
@@ -406,6 +427,14 @@ interface ViewerState {
   readonly file: EditableFileRef;
   readonly content: ViewContent | null;
   readonly error: string | null;
+}
+
+/** Цель, для которой открыт диалог «Открыть с помощью». */
+interface ApplicationPickerState {
+  readonly name: string;
+  readonly path: string;
+  readonly source: PanelSource;
+  readonly entryKind: FileEntry["kind"];
 }
 
 /** Колбэки агрегированного прогресса пакетной операции F5/F6/DnD. */
@@ -765,6 +794,7 @@ export function DualPanelManager({
   }, []);
   const [activeTransfer, setActiveTransfer] = useState<ActiveTransfer | null>(null);
   const [viewer, setViewer] = useState<ViewerState | null>(null);
+  const [applicationPicker, setApplicationPicker] = useState<ApplicationPickerState | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [propsState, setPropsState] = useState<PropsState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1064,13 +1094,13 @@ export function DualPanelManager({
   const promptName = deps.promptName ?? uiPrompt;
   const confirm = deps.confirm ?? uiConfirm;
 
-  const openViewer = useCallback(
-    async (entry: FileEntry) => {
+  const openViewerFrom = useCallback(
+    async (panel: PanelController, entry: FileEntry) => {
       if (entry.kind === "directory") {
         return;
       }
-      const path = joinPath(activePanel.path, entry.name);
-      const source = activePanel.source;
+      const path = joinPath(panel.path, entry.name);
+      const source = panel.source;
       setViewer({ name: entry.name, path, source, file: entry, content: null, error: null });
       try {
         const content = await deps.viewFile(source, path);
@@ -1087,7 +1117,13 @@ export function DualPanelManager({
         });
       }
     },
-    [deps, activePanel, t, recordRecentFile],
+    [deps, t, recordRecentFile],
+  );
+
+  /** Просмотр записи активной панели (шорткаты и старые вызовы). */
+  const openViewer = useCallback(
+    async (entry: FileEntry): Promise<void> => openViewerFrom(activePanel, entry),
+    [activePanel, openViewerFrom],
   );
 
   // Цель операции для конкретной панели: выделенные записи, иначе запись под
@@ -1191,6 +1227,64 @@ export function DualPanelManager({
       return true;
     },
     [deps.openFileWithDefault, recordRecentFile, reportError],
+  );
+
+  /** Открывает диалог выбора приложения только для пути текущей машины. */
+  const openApplicationPickerFrom = useCallback(
+    (panel: PanelController, entry: FileEntry): void => {
+      if (
+        panel.source.kind !== "local" ||
+        !canOpenWithApplication(entry)
+      ) {
+        return;
+      }
+      setApplicationPicker({
+        name: entry.name,
+        path: joinPath(panel.path, entry.name),
+        source: panel.source,
+        entryKind: entry.kind,
+      });
+    },
+    [],
+  );
+
+  const applicationPickerDeps = useMemo(
+    (): ApplicationPickerDeps | undefined =>
+      deps.listApplications === undefined || deps.openFileWithApplication === undefined
+        ? undefined
+        : {
+            list: deps.listApplications,
+            open: (_path, applicationId) => {
+              const picker = applicationPicker;
+              if (picker === null) {
+                return Promise.resolve();
+              }
+              const openFileWithApplication = deps.openFileWithApplication;
+              if (openFileWithApplication === undefined) {
+                return Promise.resolve();
+              }
+              return openFileWithApplication(
+                picker.source,
+                picker.path,
+                applicationId,
+              )
+                .then(() => {
+                  if (picker.entryKind !== "directory") {
+                    recordRecentFile(picker.source, picker.path, "opened");
+                  }
+                })
+                .catch((error: unknown) => {
+                  reportError(error);
+                });
+            },
+          },
+    [
+      deps.listApplications,
+      deps.openFileWithApplication,
+      applicationPicker,
+      recordRecentFile,
+      reportError,
+    ],
   );
 
   // Общий обработчик активации файла: системное приложение — для local, если
@@ -2936,25 +3030,64 @@ export function DualPanelManager({
         // Права родительской директории общие для всех целей меню — считаем
         // один раз на построение меню, а не на каждый пункт.
         const canModify = canModifyIn(side);
+        const panel = panelOf(side);
         const canOpenWithDefault =
           deps.openFileWithDefault !== undefined &&
-          panelOf(side).source.kind === "local" &&
+          panel.source.kind === "local" &&
           canOpenWithDefaultApp(entry);
+        const canView = canViewInApp(entry);
+        const canOpenWith =
+          deps.listApplications !== undefined &&
+          deps.openFileWithApplication !== undefined &&
+          panel.source.kind === "local" &&
+          canOpenWithApplication(entry);
+        const openItems: ContextMenuEntry[] = [
+          {
+            key: "open",
+            label: t("contextMenu.open"),
+            icon: entry.kind === "directory" ? MENU_ICONS.open : MENU_ICONS.openFile,
+            children: [
+              ...(entry.kind === "directory"
+                ? [
+                    {
+                      key: "openInNewTab",
+                      label: t("contextMenu.openInNewTab"),
+                      onSelect: () => openInNewTabFor(side)(entry),
+                    },
+                  ]
+                : [
+                    ...(canOpenWithDefault
+                      ? [
+                          {
+                            key: "openDefault",
+                            label: t("contextMenu.openDefault"),
+                            onSelect: () => void openWithDefaultFrom(panel, entry),
+                          },
+                        ]
+                      : []),
+                  ]),
+              ...(canView
+                ? [
+                    {
+                      key: "viewInApp",
+                      label: t("contextMenu.viewInApp"),
+                      onSelect: () => void openViewerFrom(panel, entry),
+                    },
+                  ]
+                : []),
+              {
+                key: "openWith",
+                label: t("contextMenu.openWith"),
+                disabled: !canOpenWith,
+                onSelect: () => openApplicationPickerFrom(panel, entry),
+              },
+            ],
+          },
+        ];
         return [
-          // Системное приложение по умолчанию имеет смысл только для
-          // локального пути: remote/MTP нельзя передать ОС как путь.
-          ...(canOpenWithDefault
-            ? [
-                {
-                  key: "openWithDefault",
-                  label: t("contextMenu.openWithDefault"),
-                  icon: MENU_ICONS.open,
-                  onSelect: () => void openWithDefaultFrom(panelOf(side), entry),
-                },
-              ]
-            : []),
+          ...openItems,
           // Действие открытия отделено от операций с буфером обмена.
-          ...(canOpenWithDefault ? [menuSeparator("beforeClipboard")] : []),
+          ...(openItems.length > 0 ? [menuSeparator("beforeClipboard")] : []),
           {
             key: "clipCopy",
             label: t("contextMenu.copy"),
@@ -3095,6 +3228,9 @@ export function DualPanelManager({
       t,
       deps,
       openWithDefaultFrom,
+      openViewerFrom,
+      openApplicationPickerFrom,
+      openInNewTabFor,
       clipboard,
       clipboardCopyFrom,
       pasteInto,
@@ -3641,6 +3777,15 @@ export function DualPanelManager({
           {...(viewer.content?.kind === "text" && canEditInApp(viewer.file, viewer.source)
             ? { onEdit: editFromViewer }
             : {})}
+        />
+      )}
+      {applicationPicker !== null && applicationPickerDeps !== undefined && (
+        <ApplicationPickerDialog
+          targetPath={applicationPicker.path}
+          targetName={applicationPicker.name}
+          onError={reportError}
+          onClose={() => setApplicationPicker(null)}
+          deps={applicationPickerDeps}
         />
       )}
       {editor !== null && (

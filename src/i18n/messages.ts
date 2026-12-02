@@ -199,7 +199,11 @@ export const ru = {
 
   // Контекстное меню (ПКМ по записи)
   "contextMenu.copy": "Копировать",
-  "contextMenu.openWithDefault": "Открыть по умолчанию",
+  "contextMenu.open": "Открыть",
+  "contextMenu.openDefault": "По умолчанию",
+  "contextMenu.openInNewTab": "Открыть в новой вкладке",
+  "contextMenu.openWith": "Открыть с помощью",
+  "contextMenu.viewInApp": "Просмотр",
   "contextMenu.cut": "Вырезать",
   "contextMenu.paste": "Вставить",
   "contextMenu.rename": "Переименовать",
@@ -217,6 +221,15 @@ export const ru = {
 
   // Переименование
   "rename.prompt": "Новое имя для «{name}»",
+
+  // Выбор приложения для «Открыть с помощью»
+  "applicationPicker.ariaLabel": "Выбор приложения",
+  "applicationPicker.title": "Открыть «{name}» с помощью",
+  "applicationPicker.searchLabel": "Поиск программы",
+  "applicationPicker.searchPlaceholder": "Введите название программы",
+  "applicationPicker.listLabel": "Установленные программы",
+  "applicationPicker.loadError": "Не удалось получить список программ.",
+  "applicationPicker.empty": "Программы не найдены.",
 
   // Групповое переименование (Multi-Rename Tool)
   "multiRename.title": "Групповое переименование ({count})",
@@ -706,7 +719,11 @@ export const en: Record<MessageKey, string> = {
   "actions.rename": "Rename",
 
   "contextMenu.copy": "Copy",
-  "contextMenu.openWithDefault": "Open with default app",
+  "contextMenu.open": "Open",
+  "contextMenu.openDefault": "Default app",
+  "contextMenu.openInNewTab": "Open in new tab",
+  "contextMenu.openWith": "Open with",
+  "contextMenu.viewInApp": "View",
   "contextMenu.cut": "Cut",
   "contextMenu.paste": "Paste",
   "contextMenu.rename": "Rename",
@@ -723,6 +740,14 @@ export const en: Record<MessageKey, string> = {
   "contextMenu.bookmarkRemove": "Remove from bookmarks",
 
   "rename.prompt": "New name for “{name}”",
+
+  "applicationPicker.ariaLabel": "Application picker",
+  "applicationPicker.title": "Open “{name}” with",
+  "applicationPicker.searchLabel": "Search apps",
+  "applicationPicker.searchPlaceholder": "Type an app name",
+  "applicationPicker.listLabel": "Installed applications",
+  "applicationPicker.loadError": "The application list is unavailable.",
+  "applicationPicker.empty": "No applications found.",
 
   "multiRename.title": "Multi-Rename Tool ({count})",
   "multiRename.findLabel": "Find",

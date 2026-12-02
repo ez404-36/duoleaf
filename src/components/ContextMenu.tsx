@@ -1,5 +1,6 @@
 import type { JSX } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import styles from "./ContextMenu.module.css";
 
 /** Отступ от края viewport при сдвиге меню, чтобы не прилипало к границе. */
@@ -18,7 +19,12 @@ export interface ContextMenuItem {
    */
   readonly icon?: JSX.Element;
   /** Действие по клику. Меню закрывается после вызова. */
-  readonly onSelect: () => void;
+  readonly onSelect?: () => void;
+  /**
+   * Вложенные пункты. Родитель становится раскрывающимся: он не закрывает
+   * меню, а показывает отдельную плавающую плашку справа.
+   */
+  readonly children?: readonly ContextMenuItem[];
   /** Опасное действие (безвозвратное удаление) — акцент в danger-цвет. */
   readonly danger?: boolean;
   /**
@@ -66,6 +72,18 @@ export interface ContextMenuProps {
  */
 export function ContextMenu({ x, y, items, onClose }: ContextMenuProps): JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null);
+  /** Отдельная fixed-плашка раскрытого подменю (DOM — вне корня меню). */
+  const submenuRef = useRef<HTMLDivElement>(null);
+  /** Кнопка-родитель, по которой раскрыли текущее подменю. */
+  const submenuButtonRef = useRef<HTMLButtonElement>(null);
+  /** Ключ единственного раскрытого подменю; `null` — все свернуты. */
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  /** Финальные viewport-координаты плавающей плашки. */
+  const [submenuPos, setSubmenuPos] = useState<{ left: number; top: number; side: "right" | "left" }>({
+    left: 0,
+    top: 0,
+    side: "right",
+  });
   // Скорректированные координаты, удерживающие меню внутри viewport.
   // Изначально равны переданным — до измерения меню рендерится в них, затем
   // useLayoutEffect может сдвинуть до первой отрисовки на экране (без моргания).
@@ -91,9 +109,43 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps): JSX.Ele
     setPos({ left, top });
   }, [x, y]);
 
+  // Подменю — отдельная fixed-плашка: она не влияет на размер корневого меню
+  // и ставится рядом с кнопкой-родителем. Если справа нет места, открываем
+  // влево; по вертикали всегда удерживаем плашку в viewport.
+  useLayoutEffect(() => {
+    const button = submenuButtonRef.current;
+    const submenu = submenuRef.current;
+    if (expandedKey === null || button === null || submenu === null) {
+      return;
+    }
+
+    const buttonRect = button.getBoundingClientRect();
+    const submenuRect = submenu.getBoundingClientRect();
+    const gap = 6;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const fitsRight = buttonRect.right + gap + submenuRect.width <= vw - VIEWPORT_EDGE_PADDING;
+    const rawLeft = fitsRight
+      ? buttonRect.right + gap
+      : buttonRect.left - gap - submenuRect.width;
+    const rawTop = buttonRect.top;
+    const left = Math.max(
+      VIEWPORT_EDGE_PADDING,
+      Math.min(rawLeft, vw - VIEWPORT_EDGE_PADDING - submenuRect.width),
+    );
+    const top = Math.max(
+      VIEWPORT_EDGE_PADDING,
+      Math.min(rawTop, vh - VIEWPORT_EDGE_PADDING - submenuRect.height),
+    );
+    setSubmenuPos({ left, top, side: fitsRight ? "right" : "left" });
+  }, [expandedKey]);
+
   useEffect(() => {
     const onDocPointer = (e: PointerEvent): void => {
-      if (rootRef.current !== null && !rootRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const insideRoot = rootRef.current !== null && rootRef.current.contains(target);
+      const insideSubmenu = submenuRef.current !== null && submenuRef.current.contains(target);
+      if (!insideRoot && !insideSubmenu) {
         onClose();
       }
     };
@@ -121,41 +173,92 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps): JSX.Ele
       style={{ left: pos.left, top: pos.top }}
       onClick={(e) => e.stopPropagation()}
     >
-      {items.map((item) =>
-        isSeparator(item) ? (
-          <div
-            key={item.key}
-            role="separator"
-            className={styles.separator}
-            data-testid={`context-menu-separator-${item.key}`}
-          />
-        ) : (
-          <button
-            key={item.key}
-            type="button"
-            role="menuitem"
-            className={item.danger === true ? `${styles.item} ${styles.danger}` : styles.item}
-            data-testid={`context-menu-${item.key}`}
-            disabled={item.disabled === true}
-            aria-disabled={item.disabled === true}
-            onClick={() => {
-              item.onSelect();
-              onClose();
-            }}
-          >
-            {item.icon !== undefined && (
-              <span
-                className={styles.itemIcon}
-                aria-hidden="true"
-                data-testid={`context-menu-icon-${item.key}`}
-              >
-                {item.icon}
-              </span>
-            )}
-            {item.label}
-          </button>
-        ),
-      )}
+      {items.map((item) => {
+        if (isSeparator(item)) {
+          return (
+            <div
+              key={item.key}
+              role="separator"
+              className={styles.separator}
+              data-testid={`context-menu-separator-${item.key}`}
+            />
+          );
+        }
+
+        const hasSubmenu = item.children !== undefined && item.children.length > 0;
+        const expanded = hasSubmenu && expandedKey === item.key;
+        return (
+          <div key={item.key} className={styles.itemGroup} data-menu-key={item.key}>
+            <button
+              type="button"
+              role="menuitem"
+              className={item.danger === true ? `${styles.item} ${styles.danger}` : styles.item}
+              data-testid={`context-menu-${item.key}`}
+              disabled={item.disabled === true}
+              aria-disabled={item.disabled === true}
+              {...(hasSubmenu
+                ? { "aria-expanded": expanded, "aria-haspopup": "true" as const }
+                : {})}
+              onClick={(e) => {
+                if (hasSubmenu) {
+                  submenuButtonRef.current = e.currentTarget;
+                  setExpandedKey(expanded ? null : item.key);
+                  return;
+                }
+                item.onSelect?.();
+                onClose();
+              }}
+            >
+              {item.icon !== undefined && (
+                <span
+                  className={styles.itemIcon}
+                  aria-hidden="true"
+                  data-testid={`context-menu-icon-${item.key}`}
+                >
+                  {item.icon}
+                </span>
+              )}
+              {item.label}
+              {hasSubmenu && (
+                <span className={styles.submenuChevron} aria-hidden="true">
+                  ▸
+                </span>
+              )}
+            </button>
+            {expanded &&
+              item.children !== undefined &&
+              createPortal(
+                <div
+                  ref={submenuRef}
+                  className={styles.submenu}
+                  role="menu"
+                  aria-label={item.label}
+                  data-side={submenuPos.side}
+                  style={{ left: submenuPos.left, top: submenuPos.top }}
+                >
+                  {item.children.map((child) => (
+                    <button
+                      key={child.key}
+                      type="button"
+                      role="menuitem"
+                      className={styles.submenuItem}
+                      data-testid={`context-menu-${child.key}`}
+                      disabled={child.disabled === true}
+                      aria-disabled={child.disabled === true}
+                      onClick={() => {
+                        child.onSelect?.();
+                        onClose();
+                      }}
+                    >
+                      {child.label}
+                    </button>
+                  ))}
+                </div>,
+                document.body,
+              )}
+          </div>
+        );
+      })}
     </div>
   );
 }

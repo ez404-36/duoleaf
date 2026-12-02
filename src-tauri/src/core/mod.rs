@@ -11,6 +11,7 @@
 
 pub mod archive;
 pub mod attrs;
+pub mod applications;
 pub mod dir_size;
 pub mod disk_usage;
 pub mod duoleaf_link;

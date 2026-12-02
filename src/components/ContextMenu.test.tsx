@@ -111,6 +111,73 @@ describe("ContextMenu", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("раскрывает подменю, не закрывая меню и не вызывая onSelect родителя", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const parentOnSelect = vi.fn();
+    const childOnSelect = vi.fn();
+    render(
+      <ContextMenu
+        x={0}
+        y={0}
+        onClose={onClose}
+        items={[
+          {
+            key: "open",
+            label: "Открыть",
+            onSelect: parentOnSelect,
+            children: [
+              { key: "openNewTab", label: "Новая вкладка", onSelect: childOnSelect },
+            ],
+          },
+          ...items(),
+        ]}
+      />,
+    );
+
+    expect(screen.queryByTestId("context-menu-openNewTab")).not.toBeInTheDocument();
+    const parent = screen.getByTestId("context-menu-open");
+    expect(parent).toHaveAttribute("aria-expanded", "false");
+    await user.click(parent);
+
+    expect(parentOnSelect).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(parent).toHaveAttribute("aria-expanded", "true");
+    const submenu = screen.getByRole("menu", { name: "Открыть" });
+    expect(submenu.parentElement).toBe(document.body);
+    expect(submenu).toHaveAttribute("data-side", "right");
+    // jsdom возвращает нулевые rects: рядом с нулевой кнопкой справа — 6px.
+    expect(submenu.style.left).toBe("6px");
+    expect(submenu.style.top).toBe("4px");
+    await user.click(screen.getByTestId("context-menu-openNewTab"));
+    expect(childOnSelect).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("повторный клик по родителю сворачивает подменю", async () => {
+    const user = userEvent.setup();
+    render(
+      <ContextMenu
+        x={0}
+        y={0}
+        onClose={vi.fn()}
+        items={[
+          {
+            key: "open",
+            label: "Открыть",
+            children: [
+              { key: "openNewTab", label: "Новая вкладка", onSelect: vi.fn() },
+            ],
+          },
+        ]}
+      />,
+    );
+    await user.click(screen.getByTestId("context-menu-open"));
+    expect(screen.getByTestId("context-menu-openNewTab")).toBeInTheDocument();
+    await user.click(screen.getByTestId("context-menu-open"));
+    expect(screen.queryByTestId("context-menu-openNewTab")).not.toBeInTheDocument();
+  });
+
   describe("коррекция позиции у границ viewport", () => {
     // Сохраняем ссылку только для восстановления после теста (переприсваивается,
     // не вызывается отвязанно) — правило unbound-method здесь ложноположительно.

@@ -163,7 +163,7 @@ pub fn view_local(path: &Path, limit: u64) -> Result<ViewContent, ViewerError> {
 /// Минимальная base64-кодировка (стандартный алфавит, с паддингом).
 ///
 /// Собственная реализация, чтобы не тянуть зависимость ради одной функции.
-fn base64_encode(input: &[u8]) -> String {
+pub(crate) fn base64_encode(input: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {

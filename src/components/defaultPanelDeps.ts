@@ -11,6 +11,10 @@ import * as fs from "@/services/fs";
 import * as sshInventory from "@/services/sshInventory";
 import { fetchDeviceDir, fetchDeviceFile, listenDuoleafLinkEvents } from "@/services/duoleafLink";
 import { openFileWithDefaultApp } from "@/services/opener";
+import {
+  listSystemApplications,
+  openPathWithApplication,
+} from "@/services/applications";
 import { openLocalTerminal } from "@/services/terminal";
 import type { DeviceDirSnapshot } from "@/types/duoleafLink";
 import { copyTextToClipboard } from "@/services/clipboard";
@@ -327,6 +331,15 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
         );
       }
       return openFileWithDefaultApp(path);
+    },
+    listApplications: listSystemApplications,
+    openFileWithApplication: (source, path, applicationId) => {
+      if (source.kind !== "local") {
+        return Promise.reject(
+          new Error("Приложение ОС доступно только для локальных путей"),
+        );
+      }
+      return openPathWithApplication(path, applicationId);
     },
     openTerminal: (path) => openLocalTerminal(path),
     writeFile: (source, path, contents) => {
