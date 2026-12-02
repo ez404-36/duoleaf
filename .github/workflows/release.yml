@@ -65,8 +65,10 @@ jobs:
           test "$expected" = "$cargo_version"
 
       - name: Check changelog section
-        run: node --experimental-strip-types scripts/generate-changelog.ts extract \
-          --version "${GITHUB_REF_NAME#v}" --body-only > /dev/null
+        run: |
+          version="$(jq -r .version package.json)"
+          node --experimental-strip-types scripts/generate-changelog.ts extract \
+            --version "$version" --body-only > /dev/null
 
       - name: Lint
         run: npm run lint
