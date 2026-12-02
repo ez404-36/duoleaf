@@ -33,7 +33,7 @@ import { DropActionDialog, type DropAction } from "./DropActionDialog";
 import { isSameLocation } from "@/lib/dragPayload";
 import { useSettings } from "@/settings/useSettings";
 import type { SearchHit } from "@/types/search";
-import type { ArchiveSource } from "@/services/archive";
+import { isSupportedArchiveName, type ArchiveSource } from "@/services/archive";
 import type { DirWriteCheck, DiskUsage, MtpListing, MountPoint } from "@/services/fs";
 import type { ConnectResult } from "@/services/sshInventory";
 import { newConnectOperationId } from "@/services/sshInventory";
@@ -94,6 +94,8 @@ import BookmarkAddIcon from "@/assets/icons/bookmark-add.svg?react";
 import StarIcon from "@/assets/icons/star.svg?react";
 import SelectAllIcon from "@/assets/icons/select-all.svg?react";
 import NewFolderIcon from "@/assets/icons/new-folder.svg?react";
+import ArchiveIcon from "@/assets/icons/archive.svg?react";
+import ArchiveExtractIcon from "@/assets/icons/archive-extract.svg?react";
 import { Button } from "@/ui/Button";
 import { computePanelStats } from "@/lib/panelStats";
 import type { PanelActions } from "./PanelActionsBar";
@@ -146,6 +148,17 @@ interface Clipboard {
 /** Стабильная пустая ссылка для панелей без cut-записей (не меняется между рендерами). */
 const EMPTY_CUT_NAMES: ReadonlySet<string> = new Set();
 
+/** Диалог архивации привязан к конкретной панели: операции идут в её директорию. */
+interface ArchiveDialogState {
+  readonly panel: PanelController;
+  readonly mode: ArchiveMode;
+}
+
+/** Архивация поддерживается local и remote; device/MTP-источники не участвуют. */
+function supportsArchive(source: PanelSource): boolean {
+  return source.kind === "local" || source.kind === "remote";
+}
+
 /** Разделитель смысловых групп контекстного меню. */
 function menuSeparator(key: string): ContextMenuSeparator {
   return { key, separator: true };
@@ -171,6 +184,8 @@ const MENU_ICONS = {
   bookmarkRemove: <StarIcon aria-hidden="true" />,
   selectAll: <SelectAllIcon aria-hidden="true" />,
   mkdir: <NewFolderIcon aria-hidden="true" />,
+  archiveCreate: <ArchiveIcon aria-hidden="true" />,
+  archiveExtract: <ArchiveExtractIcon aria-hidden="true" />,
 };
 
 /** По симлинку ОС сама может открыть целевой файл; специальные записи — нет. */
@@ -822,7 +837,7 @@ export function DualPanelManager({
   // (сессия). Не персистится в localStorage — это UI-преференс сессии.
   const [favoritesTab, setFavoritesTab] = useState<HotlistTab>("folders");
   const [historyTab, setHistoryTab] = useState<HotlistTab>("folders");
-  const [archiveMode, setArchiveMode] = useState<ArchiveMode | null>(null);
+  const [archiveState, setArchiveState] = useState<ArchiveDialogState | null>(null);
   // Записи для группового переименования (Multi-Rename Tool). Диалог хранит
   // ссылку на панель, к которой относятся записи (не обязательно активная —
   // может быть открыт из контекстного меню другой панели).
@@ -2462,30 +2477,52 @@ export function DualPanelManager({
     [activePanel, deps, reportError],
   );
 
-  const runArchive = useCallback(() => {
-    const entries = targetsOf();
-    if (entries.length === 0) {
-      return;
-    }
-    const sources: ArchiveSource[] = entries.map((e) => ({
-      name: e.name,
-      path: joinPath(activePanel.path, e.name),
-    }));
-    setArchiveMode({ kind: "create", sources });
-  }, [targetsOf, activePanel]);
+  // Диалоги архивации для конкретной панели — используется и клавиатурным
+  // шорткатом (всегда активная панель), и контекстным меню (панель под ПКМ,
+  // не обязательно активная).
+  const runArchive = useCallback(
+    (panel: PanelController = activePanel) => {
+      if (!supportsArchive(panel.source)) {
+        return;
+      }
+      const entries = targetsOfPanel(panel);
+      if (entries.length === 0) {
+        return;
+      }
+      const sources: ArchiveSource[] = entries.map((e) => ({
+        name: e.name,
+        path: joinPath(panel.path, e.name),
+      }));
+      setArchiveState({ panel, mode: { kind: "create", sources } });
+    },
+    [targetsOfPanel, activePanel],
+  );
 
-  const runExtract = useCallback(() => {
-    const entries = targetsOf();
-    const archive = entries.find((e) => e.kind !== "directory");
-    if (!archive) {
-      return;
-    }
-    setArchiveMode({
-      kind: "extract",
-      archivePath: joinPath(activePanel.path, archive.name),
-      archiveName: archive.name,
-    });
-  }, [targetsOf, activePanel]);
+  const runExtract = useCallback(
+    (panel: PanelController = activePanel, entry?: FileEntry) => {
+      if (!supportsArchive(panel.source)) {
+        return;
+      }
+      const archive =
+        entry !== undefined && isSupportedArchiveName(entry.name)
+          ? entry
+          : targetsOfPanel(panel).find(
+              (e) => e.kind !== "directory" && isSupportedArchiveName(e.name),
+            );
+      if (!archive) {
+        return;
+      }
+      setArchiveState({
+        panel,
+        mode: {
+          kind: "extract",
+          archivePath: joinPath(panel.path, archive.name),
+          archiveName: archive.name,
+        },
+      });
+    },
+    [targetsOfPanel, activePanel],
+  );
 
   // Открывает диалог свойств для конкретной записи конкретной панели —
   // используется и клавиатурным шорткатом (через `runProperties`, всегда
@@ -2580,7 +2617,7 @@ export function DualPanelManager({
         propsState !== null ||
         searchOpen ||
         hotlistOpen ||
-        archiveMode !== null ||
+        archiveState !== null ||
         multiRenameState !== null ||
         pendingPrompt !== null ||
         pendingConfirm !== null ||
@@ -2803,7 +2840,7 @@ export function DualPanelManager({
     searchOpen,
     hotlistOpen,
     openHotlist,
-    archiveMode,
+    archiveState,
     multiRenameState,
     pendingPrompt,
     pendingConfirm,
@@ -3181,6 +3218,30 @@ export function DualPanelManager({
             : []),
           // Свойства/путь отделены от инструментов групповой обработки и закладок.
           menuSeparator("beforeTools"),
+          // Архивация работает с local/remote и пишет в директорию панели;
+          // распаковка — только для файлов с поддерживаемым расширением архива.
+          ...(supportsArchive(panel.source)
+            ? [
+              {
+                key: "archiveCreate",
+                label: t("contextMenu.archiveCreate"),
+                icon: MENU_ICONS.archiveCreate,
+                disabled: !canModify,
+                  onSelect: () => runArchive(panel),
+                },
+                ...(entry.kind !== "directory" && isSupportedArchiveName(entry.name)
+                  ? [
+                      {
+                        key: "archiveExtract",
+                        label: t("contextMenu.archiveExtract"),
+                        icon: MENU_ICONS.archiveExtract,
+                        disabled: !canModify,
+                        onSelect: () => runExtract(panel, entry),
+                      },
+                    ]
+                  : []),
+              ]
+            : []),
           {
             key: "multiRename",
             label: t("contextMenu.multiRename"),
@@ -3241,6 +3302,8 @@ export function DualPanelManager({
       openTerminalForPath,
       copyPathFor,
       openMultiRenameFor,
+      runArchive,
+      runExtract,
       targetsOfPanel,
       panelOf,
       canModifyIn,
@@ -3871,13 +3934,13 @@ export function DualPanelManager({
           }}
         />
       )}
-      {archiveMode !== null && (
+      {archiveState !== null && (
         <ArchiveDialog
-          source={activePanel.source}
-          dir={activePanel.path}
-          mode={archiveMode}
-          onDone={() => void activePanel.reload()}
-          onClose={() => setArchiveMode(null)}
+          source={archiveState.panel.source}
+          dir={archiveState.panel.path}
+          mode={archiveState.mode}
+          onDone={() => void archiveState.panel.reload()}
+          onClose={() => setArchiveState(null)}
         />
       )}
       {duoleafLinkOpen && onDuoleafLinkClose !== undefined && (

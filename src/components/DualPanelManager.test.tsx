@@ -844,8 +844,17 @@ describe("DualPanelManager", () => {
 
   it("Alt+F9 открывает диалог распаковки для выделенного файла", async () => {
     const user = userEvent.setup();
-    await renderReady(makeDeps());
-    const rows = screen.getAllByTestId("panel-row-a.txt");
+    const deps = makeDeps({
+      loadDir: vi.fn(() =>
+        Promise.resolve([
+          file("a.txt"),
+          file("dir", "directory"),
+          file("bundle.zip"),
+        ]),
+      ),
+    });
+    await renderReady(deps);
+    const rows = screen.getAllByTestId("panel-row-bundle.zip");
     await user.click(rows[0]!);
     await user.keyboard("{Alt>}{F9}{/Alt}");
     const dialog = await screen.findByTestId("archive-dialog");
@@ -906,7 +915,7 @@ describe("DualPanelManager", () => {
     (deps.loadDir as ReturnType<typeof vi.fn>).mockClear();
     await user.keyboard("{Alt>}{F5}{/Alt}");
     await screen.findByTestId("archive-dialog");
-    // Имя по умолчанию archive.zip — сразу создаём (default deps дергают invoke,
+    // Имя по умолчанию строится от источника — сразу создаём (default deps дергают invoke,
     // который замокан глобально на undefined → успех).
     await user.click(screen.getByTestId("archive-run"));
     await waitFor(() =>
@@ -1418,7 +1427,7 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     });
   }
 
-  it("ПКМ по записи открывает меню с 5 пунктами", async () => {
+  it("ПКМ по записи показывает основные пункты меню", async () => {
     const deps = makeDeps();
     await renderReady(deps);
     fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
@@ -1428,6 +1437,9 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     expect(screen.getByTestId("context-menu-trash")).toHaveTextContent("В корзину");
     expect(screen.getByTestId("context-menu-delete")).toHaveTextContent("Удалить");
     expect(screen.getByTestId("context-menu-properties")).toHaveTextContent("Свойства");
+    expect(screen.getByTestId("context-menu-archiveCreate")).toHaveTextContent(
+      "Архивировать",
+    );
     expect(screen.getByTestId("context-menu-multiRename")).toHaveTextContent(
       "Групповое переименование",
     );
@@ -1453,6 +1465,7 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
       "openInTerminal",
       "copyPath",
       "multiRename",
+      "archiveCreate",
       "bookmarkAdd",
     ]) {
       expect(screen.getByTestId(`context-menu-icon-${key}`)).toBeInTheDocument();
@@ -1482,6 +1495,7 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
       "context-menu-properties",
       "context-menu-copyPath",
       "context-menu-separator-beforeTools",
+      "context-menu-archiveCreate",
       "context-menu-multiRename",
       "context-menu-bookmarkAdd",
     ]);
@@ -1501,6 +1515,64 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     expect(screen.getByTestId("context-menu-separator-beforeModify")).toBeInTheDocument();
     expect(screen.getByTestId("context-menu-separator-beforeInfo")).toBeInTheDocument();
     expect(screen.getByTestId("context-menu-separator-beforeTools")).toBeInTheDocument();
+  });
+
+  it("ПКМ по директории архивирует её в текущую директорию панели", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-dir")[0]!);
+    await user.click(await screen.findByTestId("context-menu-archiveCreate"));
+    await screen.findByTestId("archive-dialog");
+    await user.click(screen.getByTestId("archive-run"));
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("archive_create_local", {
+        dest: "/home/dir.zip",
+        sources: [{ name: "dir", path: "/home/dir" }],
+      }),
+    );
+  });
+
+  it("ПКМ по поддерживаемому архиву предлагает распаковку и передаёт путь архива", async () => {
+    const user = userEvent.setup();
+    const deps = makeDeps({
+      loadDir: vi.fn(() =>
+        Promise.resolve([
+          file("a.txt"),
+          file("dir", "directory"),
+          file("bundle.zip"),
+        ]),
+      ),
+    });
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-bundle.zip")[0]!);
+    await screen.findByTestId("context-menu");
+    expect(screen.getByTestId("context-menu-archiveCreate")).toBeInTheDocument();
+    expect(screen.getByTestId("context-menu-icon-archiveCreate")).toBeInTheDocument();
+    expect(screen.getByTestId("context-menu-icon-archiveExtract")).toBeInTheDocument();
+    await user.click(screen.getByTestId("context-menu-archiveExtract"));
+    expect(screen.getByTestId("archive-extract-name")).toHaveTextContent(
+      "bundle.zip → /home",
+    );
+    await user.click(screen.getByTestId("archive-run"));
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("archive_extract_local", {
+        src: "/home/bundle.zip",
+        destDir: "/home",
+      }),
+    );
+  });
+
+  it("ПКМ по файлу вне поддерживаемых форматов не показывает «Распаковать»", async () => {
+    const deps = makeDeps();
+    await renderReady(deps);
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await screen.findByTestId("context-menu");
+
+    expect(screen.getByTestId("context-menu-archiveCreate")).toBeInTheDocument();
+    expect(screen.queryByTestId("context-menu-archiveExtract")).not.toBeInTheDocument();
   });
 
   it("директория показывает подменю «Открыть» и открывает её в новой вкладке", async () => {

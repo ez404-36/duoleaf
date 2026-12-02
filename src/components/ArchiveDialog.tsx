@@ -3,10 +3,12 @@ import { useCallback, useEffect, useState } from "react";
 import type { PanelSource } from "@/types/panel";
 import type { ArchiveSource } from "@/services/archive";
 import {
+  ARCHIVE_EXTENSIONS,
   createArchive as defaultCreate,
   extractArchive as defaultExtract,
   isSupportedArchiveName,
 } from "@/services/archive";
+import { baseName, isRoot } from "@/lib/fsPath";
 import { FsError, toFsError } from "@/types/fsError";
 import { fsErrorText } from "@/lib/fsErrorText";
 import { useSettings } from "@/settings/useSettings";
@@ -33,6 +35,30 @@ const defaultDeps: ArchiveDialogDeps = {
   create: defaultCreate,
   extract: defaultExtract,
 };
+
+/** Имя архива по умолчанию: имя единственного источника или текущей папки. */
+function defaultArchiveName(
+  mode: Extract<ArchiveMode, { kind: "create" }>,
+  dir: string,
+): string {
+  const [source] = mode.sources;
+  if (mode.sources.length === 1 && source !== undefined) {
+    const supportedExtension = ARCHIVE_EXTENSIONS.find((extension) =>
+      source.name.toLowerCase().endsWith(extension),
+    );
+    const stem =
+      supportedExtension === undefined
+        ? source.name
+        : source.name.slice(0, source.name.length - supportedExtension.length);
+    return `${stem}.zip`;
+  }
+
+  // У групповой архивации естественное имя — имя папки, в которой выбраны
+  // записи. Для корня (у которого нет осмысленного basename) остаётся общий
+  // fallback.
+  const dirName = baseName(dir);
+  return isRoot(dir) || dirName === dir ? "archive.zip" : `${dirName}.zip`;
+}
 
 export interface ArchiveDialogProps {
   /** Источник активной панели (local/remote). */
@@ -71,7 +97,7 @@ export function ArchiveDialog({
 }: ArchiveDialogProps): JSX.Element {
   const { t } = useSettings();
   const [archiveName, setArchiveName] = useState(
-    mode.kind === "create" ? "archive.zip" : "",
+    mode.kind === "create" ? defaultArchiveName(mode, dir) : "",
   );
   const [busy, setBusy] = useState(false);
   // Ошибка хранится как `FsError` (код + params), а не как готовая строка:

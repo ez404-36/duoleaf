@@ -33,6 +33,54 @@ function makeDeps(overrides?: Partial<ArchiveDialogDeps>): ArchiveDialogDeps {
 }
 
 describe("ArchiveDialog — создание", () => {
+  it("подставляет имя единственного источника как имя архива по умолчанию", () => {
+    renderWithProviders(
+      <ArchiveDialog
+        source={local}
+        dir="/home"
+        mode={{ kind: "create", sources: [{ name: "Моя папка", path: "/home/Моя папка" }] }}
+        onDone={vi.fn()}
+        onClose={vi.fn()}
+        deps={makeDeps()}
+      />,
+    );
+
+    expect(screen.getByTestId<HTMLInputElement>("archive-name")).toHaveValue("Моя папка.zip");
+  });
+
+  it("подставляет имя текущей папки при групповой архивации", () => {
+    renderWithProviders(
+      <ArchiveDialog
+        source={local}
+        dir="/home/projects"
+        mode={createMode}
+        onDone={vi.fn()}
+        onClose={vi.fn()}
+        deps={makeDeps()}
+      />,
+    );
+
+    expect(screen.getByTestId<HTMLInputElement>("archive-name")).toHaveValue("projects.zip");
+  });
+
+  it("не дублирует расширение уже архивного источника", () => {
+    renderWithProviders(
+      <ArchiveDialog
+        source={local}
+        dir="/home"
+        mode={{
+          kind: "create",
+          sources: [{ name: "bundle.tar.gz", path: "/home/bundle.tar.gz" }],
+        }}
+        onDone={vi.fn()}
+        onClose={vi.fn()}
+        deps={makeDeps()}
+      />,
+    );
+
+    expect(screen.getByTestId<HTMLInputElement>("archive-name")).toHaveValue("bundle.zip");
+  });
+
   it("создаёт архив с введённым именем в текущей директории", async () => {
     const user = userEvent.setup();
     const deps = makeDeps();
