@@ -65,6 +65,11 @@
       "minimumSystemVersion": "10.15"
     },
     "windows": {
+      "build": {
+        "windows": {
+          "staticVCRuntime": true
+        }
+      },
       "nsis": {
         "installMode": "perMachine"
       }
