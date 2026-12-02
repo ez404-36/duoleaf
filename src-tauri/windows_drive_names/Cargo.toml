@@ -1,0 +1,18 @@
+[package]
+name = "duoleaf-windows-drive-names"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_UI_Shell",
+] }
+
+# Изолированный Windows-хелпер: `unsafe` нужен только для вызова Shell API,
+# тогда как backend-крейт остаётся под политикой `unsafe_code = "forbid"`.
+[lints.rust]
+unsafe_code = "allow"

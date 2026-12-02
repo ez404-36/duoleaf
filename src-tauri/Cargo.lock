@@ -1573,6 +1573,7 @@ dependencies = [
  "axum-server",
  "bytes",
  "dirs 6.0.0",
+ "duoleaf-windows-drive-names",
  "filetime",
  "flate2",
  "futures",
@@ -1615,6 +1616,13 @@ dependencies = [
  "windows 0.58.0",
  "zbus",
  "zip 2.4.2",
+]
+
+[[package]]
+name = "duoleaf-windows-drive-names"
+version = "0.1.0"
+dependencies = [
+ "windows 0.58.0",
 ]
 
 [[package]]

@@ -1,7 +1,8 @@
 //! Перечисление дисков/точек монтирования локальной ФС (Задача C «TC parity»).
 //!
 //! Для селектора дисков панели (аналог кнопок дисков в Total Commander).
-//! На Windows — логические диски (C:, D:, …); на Linux — реальные точки
+//! На Windows — логические диски с их отображаемыми именами (как в
+//! Проводнике: «Локальный диск (C:)», «Games (D:)»); на Linux — реальные точки
 //! монтирования из `/proc/mounts` (см. [`list_disks_from_proc_mounts`]) плюс
 //! ещё не смонтированные, но известные ОС разделы с файловой системой —
 //! обнаруживаются через UDisks2 по D-Bus (см. [`unmounted_candidates_from_blocks`]
@@ -21,7 +22,9 @@ use super::LocalFsError;
 /// [`device`]: MountPoint::device
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct MountPoint {
-    /// Метка кнопки: `C:` на Windows; на Linux — метка раздела (`IdLabel`),
+    /// Метка кнопки: отображаемое имя диска Проводника Windows
+    /// («Локальный диск (C:)», «Games (D:)», fallback — `C:`); на Linux —
+    /// метка раздела (`IdLabel`),
     /// если UDisks2 её знает, иначе синтезированное имя «ТИП РАЗМЕР» (как в
     /// GNOME Files, см. [`disk_label`]) — для смонтированных дисков
     /// применяется [`apply_udisks_labels`], для ещё не смонтированных —
@@ -670,9 +673,9 @@ pub async fn unmount_disk(_device: &str) -> Result<(), LocalFsError> {
     ))
 }
 
-/// Windows: перечисление логических дисков через битовую маску
-/// файловой системы: перебираем буквы `A:`–`Z:` и оставляем существующие
-/// корни. Это реализация на std, поэтому не зависит от WinAPI-линковки.
+/// Windows: перечисление логических дисков через перебор букв `A:`–`Z:` и
+/// проверку существующих корней. Имя — локализованный displayName Shell API
+/// (совпадает с Проводником); при сбое Shell деградируем к букве диска.
 #[cfg(windows)]
 async fn list_disks_impl() -> Result<Vec<MountPoint>, LocalFsError> {
     let mut disks = Vec::new();
@@ -680,8 +683,10 @@ async fn list_disks_impl() -> Result<Vec<MountPoint>, LocalFsError> {
         let letter = (b'A' + index) as char;
         let root = format!("{letter}:\\");
         if std::fs::metadata(&root).is_ok() {
+            let name = duoleaf_windows_drive_names::explorer_display_name(&root)
+                .unwrap_or_else(|| format!("{letter}:"));
             disks.push(MountPoint {
-                name: format!("{letter}:"),
+                name,
                 path: root,
                 mounted: true,
                 device: None,
