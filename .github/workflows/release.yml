@@ -188,8 +188,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           args: --bundles nsis
-          # @v0 движка по умолчанию ищет pnpm; проект использует npm lockfile.
-          tauriScript: npx
+          # @v0 передаёт команду `build` в tauriScript; npm-скрипт допускает
+          # такие аргументы напрямую, а npx без пакета не работает.
+          tauriScript: npm run tauri
           releaseId: ${{ needs.create-release.outputs.release-id || '' }}
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           includeUpdaterJson: true
@@ -249,8 +250,8 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         with:
           args: --bundles appimage,deb
-          # Проект и CI используют npm; без явного скрипта action запускает pnpm.
-          tauriScript: npx
+          # Проект и CI используют npm; action передаёт `build` в tauriScript.
+          tauriScript: npm run tauri
           releaseId: ${{ needs.create-release.outputs.release-id || '' }}
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           includeUpdaterJson: true
@@ -309,8 +310,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           args: --bundles app,dmg --target universal-apple-darwin
-          # Проект и CI используют npm; без явного скрипта action запускает pnpm.
-          tauriScript: npx
+          # Проект и CI используют npm; action передаёт `build` в tauriScript.
+          tauriScript: npm run tauri
           releaseId: ${{ needs.create-release.outputs.release-id || '' }}
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           includeUpdaterJson: true
