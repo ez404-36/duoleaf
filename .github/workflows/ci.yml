@@ -63,8 +63,10 @@ jobs:
           test "$npm_version" = "$cargo_version"
 
       - name: Check changelog section
-        run: node --experimental-strip-types scripts/generate-changelog.ts extract \
-          --version "$npm_version" --body-only > /dev/null
+        run: |
+          npm_version="$(jq -r .version package.json)"
+          node --experimental-strip-types scripts/generate-changelog.ts extract \
+            --version "$npm_version" --body-only > /dev/null
 
       - name: Lint
         run: npm run lint
