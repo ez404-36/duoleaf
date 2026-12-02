@@ -20,7 +20,9 @@
 //! после остановки канала уходит вместе с процессом.
 
 use std::fs;
-use std::io::{BufReader, Cursor, Write};
+#[cfg(not(target_os = "windows"))]
+use std::io::Write;
+use std::io::{BufReader, Cursor};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

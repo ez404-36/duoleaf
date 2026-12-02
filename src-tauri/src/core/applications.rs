@@ -8,7 +8,6 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
-#[cfg(target_os = "linux")]
 use std::env;
 use std::fs;
 use std::io;
