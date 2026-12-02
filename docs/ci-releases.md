@@ -58,8 +58,8 @@ node --experimental-strip-types scripts/generate-changelog.ts extract \
 
 ## Автообновление при DEB-релизах
 
-> **TODO:** DEB-автообновление — tauri-action не добавляет в `latest.json`
-> блок `linux-x86_64-deb`; блок нужно добавить вручную после сборки релиза.
+> DEB-автообновление работает из коробки: когда сборка создаёт `.deb.sig`,
+> tauri-action включает в `latest.json` блок `linux-x86_64-deb`.
 
 Tauri updater поддерживает и DEB: установленный из DEB бинарь выбирает target
 `linux-x86_64-deb`, скачивает подписанный `.deb`, проверяет подпись и вызывает
@@ -72,15 +72,17 @@ ProcMix работает не «из-за Actions» и не «из-за публ
 `latest.json` с блоком `linux-x86_64-deb`, корректным URL и валидной minisign-
 подписью DEB. Такой релиз можно собрать и опубликовать вручную.
 
-Автообновление активно для установленных через AppImage (Linux), NSIS
+Автообновление активно для установленных через AppImage и DEB (Linux), NSIS
 (Windows) и DMG/APP (macOS): релиз содержит подписанные артефакты и
-`latest.json`, updater проверяет его при запуске приложения. Установки из DEB
-обновляются только после добавления блока `linux-x86_64-deb` (см. TODO выше).
+`latest.json`, updater проверяет его при запуске приложения.
 
 ## Инфраструктура
 
 - `.github/workflows/ci.yml` — CI на пуш/PR.
 - `.github/workflows/release.yml` — multi-platform релизы по тегу `v*`.
 - `.github/workflows/auto-tag-release.yml` — авто-тег по bump версии в манифесте.
+- Тег, созданный `GITHUB_TOKEN`-ом бота, не триггерит release.yml: для
+  автоматического старта релиза нужен секрет `RELEASE_TAG_PAT`. Без него тег
+  приходится удалить и запушить заново вручную.
 - `TAURI_SIGNING_PRIVATE_KEY` настроен в GitHub Secrets и используется для
   подписи updater-артефактов при релизе.
