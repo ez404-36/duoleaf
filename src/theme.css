@@ -177,6 +177,23 @@
   background: transparent;
 }
 
+/*
+ * Нативные стрелки number-инпутов рисуются браузером и не входят в ui-kit.
+ * Скрываем их для всех числовых полей: значение по-прежнему можно ввести
+ * вручную и изменить стрелками клавиатуры, но контрол остаётся в общей
+ * стилистике приложения.
+ */
+input[type="number"] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
 html,
 body,
 #root {
