@@ -136,6 +136,8 @@ export const ru = {
     "Корзина недоступна на этой платформе/окружении: {message}. Используйте безвозвратное удаление (F8).",
   "panel.empty": "Директория пуста.",
   "panel.reconnect": "Подключиться",
+  "panel.remoteHomeDegraded":
+    "Не удалось определить домашнюю директорию {alias} — открыта корневая папка",
 
   // Свободное/общее место ФС источника (показатель в шапке панели)
   "disk.usage": "свободно {free} из {total}",
@@ -665,6 +667,8 @@ export const en: Record<MessageKey, string> = {
     "Trash is unavailable on this platform/environment: {message}. Use permanent delete (F8) instead.",
   "panel.empty": "Directory is empty.",
   "panel.reconnect": "Connect",
+  "panel.remoteHomeDegraded":
+    "Could not determine the home directory of {alias} — opened the root folder",
 
   "disk.usage": "{free} free of {total}",
 

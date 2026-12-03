@@ -694,6 +694,34 @@ export function DualPanelManager({
     left: unverifiedRemoteFor(leftInitialSession),
     right: unverifiedRemoteFor(rightInitialSession),
   });
+  // Путь панели на момент последней смены источника (до handshake и первой
+  // загрузки). `panel.path` коммитится только успешной загрузкой, поэтому
+  // равенство `panel.path` с этой записью в `retryConnection` означает: первая
+  // загрузка после смены источника не удалась, и в `panel.path` всё ещё путь
+  // ПРЕДЫДУЩЕГО источника (напр. локальная папка `C:\Users\<user>`), который
+  // нельзя отправлять на новый remote-сервер как целевой. Ref, а не state:
+  // читается внутри `retryConnection` в момент клика и не должно менять
+  // идентичность колбэков.
+  const preSwitchPathRef = useRef<Record<PanelId, string | null>>({
+    left: null,
+    right: null,
+  });
+  // Не-ошибочное уведомление (успех/предупреждение/инфо). Использует `notify`,
+  // если задан; иначе — фолбэк на `onError` (обратная совместимость), где вариант
+  // теряется. Отделено от `reportError`, чтобы успех сохранения не красился как
+  // ошибка (см. toast-варианты). Определено до `resolveInitialPathFor`:
+  // деградация home-резолва (см. ниже) репортит warning через него.
+  const notify = useCallback(
+    (message: string, variant: ToastVariant) => {
+      if (notifyProp !== undefined) {
+        notifyProp(message, variant);
+      } else {
+        onError?.(message);
+      }
+    },
+    [notifyProp, onError],
+  );
+
   // Стартовый путь для нового source панели: для local — фиксированный
   // `initialPath` (домашняя директория текущего ОС-пользователя, вычисленная
   // один раз в AppShell); для remote — домашняя директория пользователя на
@@ -725,9 +753,23 @@ export function DualPanelManager({
         if (source.kind !== "remote" || deps.remoteHomeDir === undefined) {
           return Promise.resolve(initialPath);
         }
-        return deps.remoteHomeDir(source.alias, source.user);
+        return deps.remoteHomeDir(source.alias, source.user).catch(() => {
+          // Домашнюю директорию remote-пользователя определить не удалось
+          // (напр. сервер не разворачивает "." в `SSH_FXP_REALPATH`, или
+          // сессия оборвалась сразу после handshake). Без фолбэка промис
+          // реджектился бы, `usePanel` не коммитил путь, и панель оставалась
+          // бы с путём ПРЕДЫДУЩЕГО (локального) источника: строка пути
+          // показывала бы локальную папку (визуально — «текущая папка из
+          // соседнего окна»), а блок ошибки сообщал бы «Путь не найден» про
+          // путь, который на сервер вообще не отправлялся. Корень "/"
+          // существует на любом SFTP-сервере, поэтому панель остаётся
+          // рабочей; причина деградации уходит в warning-toast (ожидаемый
+          // отказ деградирует, а не ломает панель — см. AGENTS.md).
+          notify(t("panel.remoteHomeDegraded", { alias: source.alias }), "warning");
+          return "/";
+        });
       },
-    [deps, initialPath],
+    [deps, initialPath, notify, t],
   );
   const resolveLeftPath = useMemo(() => resolveInitialPathFor("left"), [resolveInitialPathFor]);
   const resolveRightPath = useMemo(() => resolveInitialPathFor("right"), [resolveInitialPathFor]);
@@ -1204,21 +1246,6 @@ export function DualPanelManager({
     [onError, t],
   );
 
-  // Не-ошибочное уведомление (успех/предупреждение/инфо). Использует `notify`,
-  // если задан; иначе — фолбэк на `onError` (обратная совместимость), где вариант
-  // теряется. Отделено от `reportError`, чтобы успех сохранения не красился как
-  // ошибка (см. toast-варианты).
-  const notify = useCallback(
-    (message: string, variant: ToastVariant) => {
-      if (notifyProp !== undefined) {
-        notifyProp(message, variant);
-      } else {
-        onError?.(message);
-      }
-    },
-    [notifyProp, onError],
-  );
-
   // Пытается открыть файл системным приложением по умолчанию. Возвращает
   // `true`, если вызов был сделан (включая случай, когда ассоциированное
   // приложение/открытие упало — ошибка уже показана), иначе `false`.
@@ -1637,13 +1664,18 @@ export function DualPanelManager({
       // здесь же снимается блокировка листинга, взведённая при восстановлении
       // сессии или отказе от bootstrap-подключения (см. `unverifiedRemoteRef`).
       unverifiedRemoteRef.current[side] = null;
+      // Фиксируем путь панели ДО смены источника (первая загрузка нового
+      // источника ещё не могла закоммитить путь — коммит только на успех),
+      // чтобы `retryConnection` мог отличить «первая загрузка не удалась»
+      // от «соединение оборвалось после успешной навигации» (см. ref).
+      preSwitchPathRef.current[side] = panelOf(side).path;
       if (path !== undefined) {
         changeSourceToPathFor(side)(source, path);
       } else {
         setSourceOf(side, source);
       }
     },
-    [changeSourceToPathFor, setSourceOf],
+    [changeSourceToPathFor, setSourceOf, panelOf],
   );
 
   // Смена источника панели `side` через HostSelector/UserSelector (или
@@ -1786,12 +1818,27 @@ export function DualPanelManager({
       if (source.kind !== "remote") {
         return;
       }
-      // Целевой путь берётся из состояния блокировки, если оно есть: при
-      // неуспешной загрузке `usePanel` не коммитит путь, и `panel.path` всё ещё
-      // указывает на стартовый `initialPath`, а не на восстановленный путь
-      // вкладки (см. документацию `unverifiedRemoteRef`).
       const blocked = unverifiedRemoteRef.current[side];
-      void changeSource(side, { ...source }, blocked?.path ?? panel.path);
+      // Целевой путь:
+      // 1) из состояния блокировки восстановленной сессии, если оно есть —
+      //    там хранится именно восстановленный путь вкладки (сам `panel.path`
+      //    при этом может указывать на стартовый `initialPath`, см.
+      //    документацию `unverifiedRemoteRef`);
+      // 2) иначе — текущий путь панели, но ТОЛЬКО если он изменился с момента
+      //    последней смены источника: равенство с `preSwitchPathRef`
+      //    означает, что первая загрузка нового источника не удалась и в
+      //    `panel.path` всё ещё путь прежнего (напр. локального) источника.
+      //    Отправлять его на remote-сервер как целевой нельзя — это
+      //    повторяло бы баг «панель после подключения просит у сервера
+      //    локальный путь соседней панели и отвечает „Путь не найден"». В
+      //    этом случае целевой путь не задаём: `resolveInitialPath` снова
+      //    вернёт home (или корень-фолбэк, или pending-путь вкладки/закладки).
+      const preSwitchPath = preSwitchPathRef.current[side];
+      void changeSource(
+        side,
+        { ...source },
+        blocked?.path ?? (panel.path !== preSwitchPath ? panel.path : undefined),
+      );
     },
     [panelOf, changeSource],
   );

@@ -2591,6 +2591,197 @@ describe("DualPanelManager — хост-селектор (HostSelector) и TOFU-
     expect(await screen.findByTestId("path-input-left")).toHaveValue("/home/e.zenkin/");
   });
 
+  // Регрессия «в ssh-окне видна локальная папка соседнего окна + „Путь не
+  // найден"» (воспроизведено на Windows): если home-резолв (`fs_remote_home_dir`
+  // → SFTP realpath ".") падает после УСПЕШНОГО подключения, панель не должна
+  // оставаться с путём прежнего локального источника и ошибкой о пути, который
+  // на сервер не отправлялся. Деградация — на корень SFTP + warning-toast.
+  it("сбой remoteHomeDir после подключения деградирует на корень SFTP, не оставляя локальный путь", async () => {
+    const user = userEvent.setup();
+    const notify = vi.fn();
+    const connect = vi.fn(() =>
+      Promise.resolve({ connected: true, hostKeyDecision: null, needsPassword: false }),
+    );
+    const remoteHomeDir = vi.fn(() =>
+      Promise.reject(new FsError("notFound", "realpath . failed")),
+    );
+    const loadDir = vi.fn((source: PanelSource) =>
+      Promise.resolve(
+        source.kind === "remote"
+          ? [file("remote-file")]
+          : [file("a.txt"), file("dir", "directory")],
+      ),
+    );
+    const deps = makeDeps({ connect, remoteHomeDir, loadDir });
+    render(<DualPanelManager deps={deps} initialPath="/home" notify={notify} />);
+    await screen.findAllByTestId("panel-row-a.txt");
+    vi.mocked(loadDir).mockClear();
+
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-connect-ssh"));
+    await user.type(screen.getByTestId("ssh-connect-user"), "deploy");
+    await user.type(screen.getByTestId("ssh-connect-host"), "10.0.0.9");
+    await user.click(screen.getByTestId("ssh-connect-submit"));
+
+    await waitFor(() => expect(remoteHomeDir).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(vi.mocked(loadDir)).toHaveBeenCalledWith({ kind: "remote", alias: "deploy@10.0.0.9" }, "/"),
+    );
+    // Панель рабочая: путь корневой, листинг загружен, блока ошибки нет.
+    expect(await screen.findByTestId("panel-row-remote-file")).toBeInTheDocument();
+    expect(await screen.findByTestId("path-input-left")).toHaveValue("/");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // Причина деградации не проглочена молча — warning-toast.
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("домашнюю директорию"), "warning");
+  });
+
+  // Регрессия 2 того же репорта: home определился, но листинг упал («Путь не
+  // найден»). Повторное подключение (кнопка «Подключиться») не должно
+  // отправлять на сервер ЗАСТЫВШИЙ локальный путь панели (path не коммитится
+  // при неуспешной загрузке) — только заново резолвить home.
+  it("повторное подключение после сбоя первого листинга не отправляет локальный путь", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn(() =>
+      Promise.resolve({ connected: true, hostKeyDecision: null, needsPassword: false }),
+    );
+    const remoteHomeDir = vi.fn(() => Promise.resolve("/home/deploy"));
+    const loadDir = vi.fn((source: PanelSource, _path: string) =>
+      source.kind === "remote"
+        ? Promise.reject(new FsError("notFound", "no such file"))
+        : Promise.resolve([file("a.txt"), file("dir", "directory")]),
+    );
+    const deps = makeDeps({ connect, remoteHomeDir, loadDir });
+    await renderReady(deps);
+    vi.mocked(loadDir).mockClear();
+
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-connect-ssh"));
+    await user.type(screen.getByTestId("ssh-connect-user"), "deploy");
+    await user.type(screen.getByTestId("ssh-connect-host"), "10.0.0.9");
+    await user.click(screen.getByTestId("ssh-connect-submit"));
+
+    await waitFor(() => expect(remoteHomeDir).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(vi.mocked(loadDir)).toHaveBeenCalledWith({ kind: "remote", alias: "deploy@10.0.0.9" }, "/home/deploy"),
+    );
+    // Панель показывает ошибку и кнопку повторного подключения.
+    expect(screen.getByRole("alert")).toHaveTextContent("Путь не найден");
+    vi.mocked(loadDir).mockClear();
+    await user.click(screen.getByTestId("panel-reconnect"));
+
+    // Reconnect повторяет connect и заново резолвит home; застывший
+    // локальный путь `/home` на сервер НЕ отправляется.
+    await waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(remoteHomeDir).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(vi.mocked(loadDir)).toHaveBeenCalledWith({ kind: "remote", alias: "deploy@10.0.0.9" }, "/home/deploy"),
+    );
+    expect(vi.mocked(loadDir)).not.toHaveBeenCalledWith({ kind: "remote", alias: "deploy@10.0.0.9" }, "/home");
+  });
+
+  // Обратная сторона того же правила: если remote-панель УСПЕШНО навигировалась
+  // (panel.path — реально открытая директория) и соединение оборвалось,
+  // «Подключиться» возвращает панель в ТУ ЖЕ директорию, а не на home.
+  it("повторное подключение после разрыва возвращает панель в текущую директорию", async () => {
+    const user = userEvent.setup();
+    const connect = vi.fn(() =>
+      Promise.resolve({ connected: true, hostKeyDecision: null, needsPassword: false }),
+    );
+    const remoteHomeDir = vi.fn(() => Promise.resolve("/home/deploy"));
+    let broken = false;
+    const loadDir = vi.fn((source: PanelSource, path: string) => {
+      if (source.kind === "local") {
+        return Promise.resolve([file("a.txt"), file("dir", "directory")]);
+      }
+      if (broken) {
+        return Promise.reject(new FsError("notFound", "connection lost"));
+      }
+      return Promise.resolve([file(path === "/srv/data" ? "srv-item" : "remote-file")]);
+    });
+    const deps = makeDeps({ connect, remoteHomeDir, loadDir });
+    await renderReady(deps);
+
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await waitFor(() => expect(screen.getByTestId("panel-row-remote-file")).toBeInTheDocument());
+
+    // Успешная навигация на другую директорию сервера через строку пути.
+    const pathInput = screen.getByTestId("path-input-left");
+    await user.clear(pathInput);
+    await user.type(screen.getByTestId("path-input-left"), "/srv/data");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByTestId("panel-row-srv-item")).toBeInTheDocument());
+
+    // Разрыв: любой листинг remote теперь падает; F2 показывает ошибку.
+    broken = true;
+    // Фокус в панели (не в поле ввода — шорткат F2 игнорирует input-таргеты).
+    await user.click(screen.getByTestId("panel-row-srv-item"));
+    await user.keyboard("{F2}");
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    vi.mocked(loadDir).mockClear();
+
+    await user.click(screen.getByTestId("panel-reconnect"));
+    await waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
+    broken = false;
+    await waitFor(() =>
+      expect(vi.mocked(loadDir)).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/srv/data"),
+    );
+  });
+
+  // Регрессия проводки user: смена SSH-пользователя (UserSelector) открывает
+  // ОТДЕЛЬНУЮ сессию по составному ключу (alias, user), и home-резолв обязан
+  // идти в неё — с user override, а не в сессию инвентарного пользователя
+  // (иначе «нет активной сессии», а после введённой деградации — молча «/»).
+  it("смена пользователя резолвит home выбранной сессии с user override", async () => {
+    const user = userEvent.setup();
+    // Инвентарный пользователь — deploy; кандидаты селектора: deploy и root.
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "ssh_list_hosts"
+          ? [{ alias: "web", hostname: "10.0.0.1", user: "deploy", port: 22, identityFile: null }]
+          : cmd === "bookmarks_list"
+            ? []
+            : undefined,
+      ),
+    );
+    const connect = vi.fn((_alias: string, _trust: boolean, _userOverride?: string) =>
+      Promise.resolve({ connected: true, hostKeyDecision: null, needsPassword: false }),
+    );
+    const remoteHomeDir = vi.fn((_alias: string, user?: string) =>
+      Promise.resolve(user === "root" ? "/root" : "/home/deploy"),
+    );
+    const loadDir = vi.fn((source: PanelSource, _path: string) =>
+      Promise.resolve(
+        source.kind === "remote"
+          ? [file(`home-of-${source.user ?? "deploy"}`)]
+          : [file("a.txt"), file("dir", "directory")],
+      ),
+    );
+    const deps = makeDeps({ connect, remoteHomeDir, loadDir });
+    await renderReady(deps);
+
+    // Подключение под инвентарным пользователем.
+    await user.click(screen.getAllByTestId("host-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("host-selector-web"));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith("web", false, undefined, expect.any(String)));
+    await waitFor(() => expect(screen.getByTestId("panel-row-home-of-deploy")).toBeInTheDocument());
+    expect(remoteHomeDir).toHaveBeenCalledWith("web", undefined);
+
+    // Смена пользователя панели на root.
+    await user.click(screen.getAllByTestId("user-selector-trigger")[0]!);
+    await user.click(await screen.findByTestId("user-selector-root"));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith("web", false, "root", expect.any(String)));
+    await waitFor(() => expect(remoteHomeDir).toHaveBeenCalledWith("web", "root"));
+    await waitFor(() =>
+      expect(vi.mocked(loadDir)).toHaveBeenCalledWith(
+        { kind: "remote", alias: "web", user: "root" },
+        "/root",
+      ),
+    );
+    expect(await screen.findByTestId("panel-row-home-of-root")).toBeInTheDocument();
+    expect(await screen.findByTestId("path-input-left")).toHaveValue("/root/");
+  });
+
   it("host-key unknown — показывает HostKeyPrompt вместо немедленного переключения", async () => {
     const user = userEvent.setup();
     const connect = vi.fn(() =>
@@ -4259,6 +4450,59 @@ describe("DualPanelManager — избранное (Ctrl+D)", () => {
       expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/srv/app"),
     );
     expect(screen.queryByTestId("favorites-dialog")).not.toBeInTheDocument();
+  });
+
+  // Граничный случай retryConnection: открытие remote-закладки прошло через
+  // connect, но ПЕРВЫЙ листинг целевого пути упал. «Подключиться» не должно
+  // отправлять на сервер застывший локальный путь панели (панель осталась на
+  // нём, т.к. путь коммитится только успешной загрузкой) — целевой путь
+  // закладки сохраняется в pending и применяется при повторном подключении.
+  it("reconnect после несостоявшегося открытия remote-закладки открывает путь закладки", async () => {
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "bookmarks_list"
+          ? [{ id: "2", name: "prod", kind: "remote", path: "/srv/app", alias: "web" }]
+          : cmd === "history_list" || cmd === "recent_files_list"
+            ? []
+            : undefined,
+      ),
+    );
+    const user = userEvent.setup();
+    const connect = vi.fn(() =>
+      Promise.resolve({ connected: true, hostKeyDecision: null, needsPassword: false }),
+    );
+    let broken = false;
+    const loadDir = vi.fn((source: PanelSource, path: string) => {
+      if (source.kind === "local") {
+        return Promise.resolve([file("a.txt"), file("dir", "directory")]);
+      }
+      if (broken) {
+        return Promise.reject(new FsError("notFound", "no such file"));
+      }
+      return Promise.resolve([file(path === "/srv/app" ? "app-file" : "remote-file")]);
+    });
+    const deps = makeDeps({ connect, loadDir });
+    await renderReady(deps);
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    // Connect проходит, первый листинг целевого пути падает сразу.
+    broken = true;
+    await user.click(await screen.findByTestId("hotlist-bookmark-2"));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith("web", false, undefined, expect.any(String)));
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    // Загрузка не удалась — panel.path остался на прежнем local-пути.
+    expect(screen.getByTestId("path-input-left")).toHaveValue("/home/");
+    vi.mocked(loadDir).mockClear();
+
+    // Повторное подключение: застывший "/home" на сервер не отправляется,
+    // целевым остаётся путь закладки.
+    broken = false;
+    await user.click(screen.getByTestId("panel-reconnect"));
+    await waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(deps.loadDir).toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/srv/app"),
+    );
+    expect(deps.loadDir).not.toHaveBeenCalledWith({ kind: "remote", alias: "web" }, "/home");
+    expect(await screen.findByTestId("panel-row-app-file")).toBeInTheDocument();
   });
 
   it("открытие remote-цели, требующей TOFU-подтверждения, показывает HostKeyPrompt перед переходом", async () => {

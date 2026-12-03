@@ -423,6 +423,20 @@ describe("makeDefaultPanelDeps", () => {
     });
   });
 
+  // Регрессия: смена пользователя (UserSelector) открывает отдельную сессию
+  // по составному ключу (alias, user) — резолв home обязан идти именно в неё.
+  // Раньше параметр user терялся, и панель/сайдбар получали ошибку сессии
+  // (или home чужой сессии) вместо домашней директории выбранного пользователя.
+  it("remoteHomeDir передаёт user override в fs_remote_home_dir", async () => {
+    invokeMock.mockResolvedValueOnce("/root");
+    const deps = makeDefaultPanelDeps();
+    await expect(deps.remoteHomeDir!("eist_cruiser", "root")).resolves.toBe("/root");
+    expect(invokeMock).toHaveBeenCalledWith("fs_remote_home_dir", {
+      alias: "eist_cruiser",
+      user: "root",
+    });
+  });
+
   it("localHomeDir делегирует в fs_home_dir", async () => {
     invokeMock.mockResolvedValueOnce("/home/e.zenkin");
     const deps = makeDefaultPanelDeps();

@@ -385,7 +385,11 @@ export function makeDefaultPanelDeps(): DualPanelDeps {
       sshInventory.connect(alias, trustUnknown, user, connectId),
     cancelConnect: (connectId) => sshInventory.cancelConnect(connectId),
     setPassword: (alias, password) => sshInventory.setPassword(alias, password),
-    remoteHomeDir: (alias) => fs.remoteHomeDir(alias),
+    // `user` обязателен к передаче: смена SSH-пользователя (`UserSelector`)
+    // открывает ОТДЕЛЬНУЮ сессию (составной ключ пула), и резолв home /
+    // сайдбар панели обязаны ходить именно в неё, а не в сессию
+    // инвентарного пользователя по умолчанию.
+    remoteHomeDir: (alias, user) => fs.remoteHomeDir(alias, user),
     localHomeDir: () => fs.homeDir(),
     listenLinkEvents: listenDuoleafLinkEvents,
     copyToClipboard: (text) => copyTextToClipboard(text),
