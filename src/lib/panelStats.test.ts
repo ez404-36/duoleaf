@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FileEntry } from "@/types/sftp";
-import { computePanelStats } from "./panelStats";
+import { computePanelStats, countGroupTargets } from "./panelStats";
 
 function entry(name: string, kind: FileEntry["kind"], size: number | null = 0): FileEntry {
   return {
@@ -153,5 +153,22 @@ describe("computePanelStats", () => {
     expect(stats.selFiles).toBe(1);
     expect(stats.selSize).toBe(100);
     expect(stats.totalFiles).toBe(1);
+  });
+});
+
+describe("countGroupTargets", () => {
+  it("пустой список — нули", () => {
+    expect(countGroupTargets([])).toEqual({ dirs: 0, files: 0 });
+  });
+
+  it("считает папки и файлы, симлинк/other относятся к файлам", () => {
+    const targets = [
+      entry("d1", "directory"),
+      entry("a", "file"),
+      entry("link", "symlink"),
+      entry("d2", "directory"),
+      entry("b", "other"),
+    ];
+    expect(countGroupTargets(targets)).toEqual({ dirs: 2, files: 3 });
   });
 });

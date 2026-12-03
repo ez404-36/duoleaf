@@ -43,6 +43,13 @@
   color: var(--color-danger);
 }
 
+/* Декоративный хвост пункта (состав групповой цели): курсив + приглушённый
+   цвет, чтобы метаданные читались иначе, чем само действие. */
+.itemDetail {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
 .itemGroup {
   display: flex;
   flex-direction: column;

@@ -1445,11 +1445,58 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
       "Безвозвратно",
     );
     expect(screen.getByTestId("context-menu-properties")).toHaveTextContent("Свойства");
+    // Одна запись под ПКМ — состав не показываем (правило «(N)» только для
+    // группы), даже для групповых действий.
+    expect(screen.getByTestId("context-menu-clipCopy")).toHaveTextContent("Копировать");
+    expect(screen.getByTestId("context-menu-clipCut")).toHaveTextContent("Вырезать");
     expect(screen.getByTestId("context-menu-archiveCreate")).toHaveTextContent(
       "Архивировать",
     );
     expect(screen.getByTestId("context-menu-multiRename")).toHaveTextContent(
       "Групповое переименование",
+    );
+  });
+
+  it("групповые пункты меню показывают состав выделения (папки и файлы)", async () => {
+    const deps = makeDeps({
+      loadDir: vi.fn(() =>
+        Promise.resolve([
+          file("d1", "directory"),
+          file("a.txt"),
+          file("d2", "directory"),
+          file("b.txt"),
+        ]),
+      ),
+    });
+    render(<DualPanelManager deps={deps} initialPath="/home" />);
+    await screen.findAllByTestId("panel-row-d1");
+
+    // Ctrl+клик формирует смешанное выделение: 2 папки + 1 файл.
+    fireEvent.click(screen.getAllByTestId("panel-row-d1")[0]!, { ctrlKey: true });
+    fireEvent.click(screen.getAllByTestId("panel-row-d2")[0]!, { ctrlKey: true });
+    fireEvent.click(screen.getAllByTestId("panel-row-a.txt")[0]!, { ctrlKey: true });
+    // ПКМ по записи из выделения не заменяет выделение (см. FilePanel).
+    fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
+    await screen.findByTestId("context-menu");
+
+    expect(screen.getByTestId("context-menu-clipCopy")).toHaveTextContent(
+      "Копировать (2 папки, 1 файл)",
+    );
+    expect(screen.getByTestId("context-menu-clipCut")).toHaveTextContent(
+      "Вырезать (2 папки, 1 файл)",
+    );
+    expect(screen.getByTestId("context-menu-delete")).toHaveTextContent(
+      "Удалить (2 папки, 1 файл)",
+    );
+    expect(screen.getByTestId("context-menu-archiveCreate")).toHaveTextContent(
+      "Архивировать (2 папки, 1 файл)",
+    );
+    expect(screen.getByTestId("context-menu-multiRename")).toHaveTextContent(
+      "Групповое переименование (2 папки, 1 файл)",
+    );
+    // Закладка — операция над одной записью, состав выделения не показывает.
+    expect(screen.getByTestId("context-menu-bookmarkAdd")).toHaveTextContent(
+      "Добавить в закладки",
     );
   });
 

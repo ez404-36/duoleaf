@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ContextMenuItem } from "./ContextMenu";
 import { ContextMenu } from "./ContextMenu";
+import styles from "./ContextMenu.module.css";
 
 function items(overrides?: Partial<ContextMenuItem>[]): ContextMenuItem[] {
   const base: ContextMenuItem[] = [
@@ -59,6 +60,27 @@ describe("ContextMenu", () => {
     expect(icon).toHaveAttribute("aria-hidden", "true");
     expect(icon).toHaveTextContent("✏️");
     expect(screen.getByTestId("context-menu-rename")).toHaveTextContent("Переименовать");
+  });
+
+  it("detail рендерится курсивным хвостом в скобках и не входит в имя пункта", () => {
+    render(
+      <ContextMenu
+        x={0}
+        y={0}
+        items={[
+          { key: "clipCopy", label: "Копировать", detail: "2 папки, 1 файл", onSelect: vi.fn() },
+        ]}
+        onClose={vi.fn()}
+      />,
+    );
+    const item = screen.getByTestId("context-menu-clipCopy");
+    const detail = item.querySelector(`.${styles.itemDetail}`);
+
+    expect(detail).not.toBeNull();
+    expect(detail).toHaveAttribute("aria-hidden", "true");
+    expect(detail).toHaveTextContent("(2 папки, 1 файл)");
+    // Доступное имя остаётся действием, а не метаданными о количестве.
+    expect(screen.getByRole("menuitem", { name: "Копировать" })).toBe(item);
   });
 
   it("позиционируется по переданным координатам", () => {

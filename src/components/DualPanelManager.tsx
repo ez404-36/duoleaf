@@ -97,7 +97,7 @@ import NewFolderIcon from "@/assets/icons/new-folder.svg?react";
 import ArchiveIcon from "@/assets/icons/archive.svg?react";
 import ArchiveExtractIcon from "@/assets/icons/archive-extract.svg?react";
 import { Button } from "@/ui/Button";
-import { computePanelStats } from "@/lib/panelStats";
+import { computePanelStats, countGroupTargets } from "@/lib/panelStats";
 import type { PanelActions } from "./PanelActionsBar";
 import {
   type ContextMenuEntry,
@@ -3115,6 +3115,24 @@ export function DualPanelManager({
         // один раз на построение меню, а не на каждый пункт.
         const canModify = canModifyIn(side);
         const panel = panelOf(side);
+        // Цели групповых операций совпадают с тем, что операции реально
+        // обработают: выделение панели или запись под курсором (см.
+        // `targetsOfPanel`). ПКМ уже выставил нужное выделение.
+        // Состав пишем только для групповой цели: для одиночной записи
+        // «(1 файл)» — шум, и так очевидно, что действие применится к ней.
+        const groupTargets = targetsOfPanel(panel);
+        const groupTargetCounts = countGroupTargets(groupTargets);
+        const groupTargetParts: string[] = [];
+        if (groupTargets.length > 1 && groupTargetCounts.dirs > 0) {
+          groupTargetParts.push(t("contextMenu.dirCount", { count: groupTargetCounts.dirs }));
+        }
+        if (groupTargets.length > 1 && groupTargetCounts.files > 0) {
+          groupTargetParts.push(t("contextMenu.fileCount", { count: groupTargetCounts.files }));
+        }
+        // Скобки/курсив — ответственность ContextMenu.itemDetail; сюда идёт
+        // только содержимое, и только для групповой цели (>1 записи).
+        const groupTargetDetail =
+          groupTargetParts.length > 0 ? groupTargetParts.join(", ") : undefined;
         const canOpenWithDefault =
           deps.openFileWithDefault !== undefined &&
           panel.source.kind === "local" &&
@@ -3175,12 +3193,14 @@ export function DualPanelManager({
           {
             key: "clipCopy",
             label: t("contextMenu.copy"),
+            detail: groupTargetDetail,
             icon: MENU_ICONS.copy,
             onSelect: () => clipboardCopyFrom(side, "copy"),
           },
           {
             key: "clipCut",
             label: t("contextMenu.cut"),
+            detail: groupTargetDetail,
             icon: MENU_ICONS.cut,
             onSelect: () => clipboardCopyFrom(side, "cut"),
           },
@@ -3215,6 +3235,7 @@ export function DualPanelManager({
                 {
                   key: "delete",
                   label: t("contextMenu.delete"),
+                  detail: groupTargetDetail,
                   icon: MENU_ICONS.delete,
                   danger: true,
                   disabled: !canModify,
@@ -3225,6 +3246,7 @@ export function DualPanelManager({
                 {
                   key: "delete",
                   label: t("contextMenu.delete"),
+                  detail: groupTargetDetail,
                   icon: MENU_ICONS.delete,
                   danger: true,
                   disabled: !canModify,
@@ -3286,6 +3308,7 @@ export function DualPanelManager({
               {
                 key: "archiveCreate",
                 label: t("contextMenu.archiveCreate"),
+                detail: groupTargetDetail,
                 icon: MENU_ICONS.archiveCreate,
                 disabled: !canModify,
                   onSelect: () => runArchive(panel),
@@ -3306,6 +3329,7 @@ export function DualPanelManager({
           {
             key: "multiRename",
             label: t("contextMenu.multiRename"),
+            detail: groupTargetDetail,
             icon: MENU_ICONS.rename,
             // ПКМ уже выставил выделение (см. FilePanel.onRowContextMenu) —
             // targetsOfPanel вернёт его (или саму запись под курсором).

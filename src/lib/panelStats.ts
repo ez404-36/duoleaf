@@ -65,3 +65,21 @@ export function computePanelStats(
 
   return { selFiles, totalFiles, selDirs, totalDirs, selSize, totalSize };
 }
+
+/** Число папок и не-папок в списке целей групповой операции. */
+export interface GroupTargetCounts {
+  /** Число директорий среди целей. */
+  readonly dirs: number;
+  /** Число файлов (любых не-директорий: файлы/симлинки/other). */
+  readonly files: number;
+}
+
+/**
+ * Считает состав целей групповой операции (архивация, групповое
+ * переименование). Семантика «файл» совпадает с {@link computePanelStats}:
+ * папка — только `kind === "directory"`, остальное считается файлом.
+ */
+export function countGroupTargets(entries: readonly FileEntry[]): GroupTargetCounts {
+  const dirs = entries.filter((entry) => entry.kind === "directory").length;
+  return { dirs, files: entries.length - dirs };
+}

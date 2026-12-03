@@ -13,6 +13,12 @@ export interface ContextMenuItem {
   /** Текст пункта (уже локализован). */
   readonly label: string;
   /**
+   * Дополнительный декоративный текст в конце пункта (без скобок), напр.
+   * состав групповой цели «2 папки, 1 файл». Рендерится курсивом в скобках
+   * после основного текста и исключается из доступного имени пункта.
+   */
+  readonly detail?: string | undefined;
+  /**
    * Декоративная иконка действия, если для пункта есть однозначный визуальный
    * символ. `undefined` — пункт остаётся текстовым: не нужно добавлять
    * неоднозначную иконку ради «одинаковости».
@@ -194,6 +200,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps): JSX.Ele
               role="menuitem"
               className={item.danger === true ? `${styles.item} ${styles.danger}` : styles.item}
               data-testid={`context-menu-${item.key}`}
+              aria-label={item.detail !== undefined ? item.label : undefined}
               disabled={item.disabled === true}
               aria-disabled={item.disabled === true}
               {...(hasSubmenu
@@ -219,6 +226,11 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps): JSX.Ele
                 </span>
               )}
               {item.label}
+              {item.detail !== undefined && (
+                <span className={styles.itemDetail} aria-hidden="true">
+                  {" "}({item.detail})
+                </span>
+              )}
               {hasSubmenu && (
                 <span className={styles.submenuChevron} aria-hidden="true">
                   ▸

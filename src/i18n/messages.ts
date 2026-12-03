@@ -223,6 +223,10 @@ export const ru = {
   "contextMenu.pathCopied": "Путь скопирован в буфер обмена",
   "contextMenu.bookmarkAdd": "Добавить в закладки",
   "contextMenu.bookmarkRemove": "Удалить из закладок",
+  "contextMenu.dirCount":
+    "{count} {count, plural, one{папка} few{папки} many{папок} other{папки}}",
+  "contextMenu.fileCount":
+    "{count} {count, plural, one{файл} few{файла} many{файлов} other{файлов}}",
 
   // Переименование
   "rename.prompt": "Новое имя для «{name}»",
@@ -748,6 +752,8 @@ export const en: Record<MessageKey, string> = {
   "contextMenu.pathCopied": "Path copied to clipboard",
   "contextMenu.bookmarkAdd": "Add to bookmarks",
   "contextMenu.bookmarkRemove": "Remove from bookmarks",
+  "contextMenu.dirCount": "{count} {count, plural, one{folder} other{folders}}",
+  "contextMenu.fileCount": "{count} {count, plural, one{file} other{files}}",
 
   "rename.prompt": "New name for “{name}”",
 
