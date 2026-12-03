@@ -1,4 +1,5 @@
 import type { FocusEvent, JSX, KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import styles from "./Tooltip.module.css";
@@ -8,6 +9,9 @@ const SHOW_DELAY_MS = 400;
 
 /** Отступ от края viewport при сдвиге тултипа, чтобы не прилипал к границе. */
 const VIEWPORT_EDGE_PADDING = 8;
+
+/** Зазор между нижней границей триггера и тултипом. */
+const VIEWPORT_GAP = 8;
 
 export interface TooltipProps {
   /** Текст пояснения (уже локализован). */
@@ -60,9 +64,9 @@ export function Tooltip({
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const wrapperRef = useRef<HTMLSpanElement | null>(null);
   const tooltipRef = useRef<HTMLSpanElement | null>(null);
-  // Сдвиг тултипа по X (px) для удержания внутри viewport. Хранится отдельно
-  // от visible, чтобы пересчитываться при каждом появлении (resize/scroll).
-  const [shiftX, setShiftX] = useState(0);
+  // Координаты тултипа в viewport. Хранятся отдельно от visible, чтобы
+  // пересчитываться при каждом появлении.
+  const [tooltipPosition, setTooltipPosition] = useState({ x: 0, y: 0 });
   const id = useId();
 
   useEffect(() => {
@@ -82,22 +86,14 @@ export function Tooltip({
     }
     const wrapperRect = wrapper.getBoundingClientRect();
     const tooltipRect = tooltip.getBoundingClientRect();
-    // Тултип центрирован CSS (`left:50%; translateX(-50%)`). Без сдвига его
-    // центр совпадает с центром триггера. Считаем overflow каждого края.
-    const tooltipHalf = tooltipRect.width / 2;
     const center = wrapperRect.left + wrapperRect.width / 2;
-    const leftEdge = center - tooltipHalf;
-    const rightEdge = center + tooltipHalf;
-    const vw = window.innerWidth;
-    if (leftEdge < VIEWPORT_EDGE_PADDING) {
-      // Левый край вышел — сдвигаем вправо на дефицит + padding.
-      setShiftX(VIEWPORT_EDGE_PADDING - leftEdge);
-    } else if (rightEdge > vw - VIEWPORT_EDGE_PADDING) {
-      // Правый край вышел — сдвигаем влево.
-      setShiftX(vw - VIEWPORT_EDGE_PADDING - rightEdge);
-    } else {
-      setShiftX(0);
-    }
+    const maxLeft = window.innerWidth - VIEWPORT_EDGE_PADDING - tooltipRect.width;
+    const left = Math.max(
+      VIEWPORT_EDGE_PADDING,
+      Math.min(center - tooltipRect.width / 2, maxLeft),
+    );
+    const top = wrapperRect.bottom + VIEWPORT_GAP;
+    setTooltipPosition({ x: left, y: top });
   }, [visible]);
 
   const show = (): void => {
@@ -109,6 +105,20 @@ export function Tooltip({
     clearTimeout(timerRef.current);
     setVisible(false);
   };
+
+  // Фиксированная координата отстает от прокрутки вложенных контейнеров, а
+  // оторванный тултип хуже исчезнувшего. Прокрутка скрывает его принудительно.
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
+    const hideOnScroll = (): void => {
+      clearTimeout(timerRef.current);
+      setVisible(false);
+    };
+    document.addEventListener("scroll", hideOnScroll, { capture: true, passive: true });
+    return () => document.removeEventListener("scroll", hideOnScroll, { capture: true });
+  }, [visible]);
 
   const onMouseEnter = (_e: MouseEvent<HTMLSpanElement>): void => show();
   const onMouseLeave = (_e: MouseEvent<HTMLSpanElement>): void => hide();
@@ -132,21 +142,28 @@ export function Tooltip({
       onKeyDown={onKeyDown}
     >
       {children}
-      {visible && (
-        <span
-          ref={tooltipRef}
-          role="tooltip"
-          id={id}
-          className={multiline ? `${styles.tooltip} ${styles.tooltipMultiline}` : styles.tooltip}
-          data-testid="tooltip"
-          style={{ "--tooltip-shift": `${shiftX}px` } as CSSProperties}
-        >
-          <span className={multiline ? styles.labelMultiline : styles.label}>{label}</span>
-          {shortcut !== undefined && shortcut !== "" && (
-            <span className={styles.shortcut}>{shortcut}</span>
-          )}
-        </span>
-      )}
+      {visible &&
+        createPortal(
+          <span
+            ref={tooltipRef}
+            role="tooltip"
+            id={id}
+            className={multiline ? `${styles.tooltip} ${styles.tooltipMultiline}` : styles.tooltip}
+            data-testid="tooltip"
+            style={
+              {
+                "--tooltip-left": `${tooltipPosition.x}px`,
+                "--tooltip-top": `${tooltipPosition.y}px`,
+              } as CSSProperties
+            }
+          >
+            <span className={multiline ? styles.labelMultiline : styles.label}>{label}</span>
+            {shortcut !== undefined && shortcut !== "" && (
+              <span className={styles.shortcut}>{shortcut}</span>
+            )}
+          </span>,
+          document.body,
+        )}
     </span>
   );
 }

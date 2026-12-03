@@ -4,18 +4,16 @@
 }
 
 /*
- * Тултип центрируется под триггером (`left:50%; translateX(-50%)`), а при
- * переполнении viewport сдвигается через CSS-переменную `--tooltip-shift`
- * (вычисляется в `useLayoutEffect`, см. `Tooltip.tsx`). Без JS-сдвига
- * переменная равна `0px` — тултип стоит по центру.
+ * Тултип рендерится в body и позиционируется в координатах viewport
+ * (`position: fixed`). Так он не обрезается предками с `overflow: auto`
+ * (например, списком в модалке истории). Координаты вычисляет `Tooltip.tsx`:
+ * подсказка центрируется под триггером и удерживается в пределах viewport.
  */
 .tooltip {
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  transform: translateX(calc(-50% + var(--tooltip-shift, 0px)));
+  position: fixed;
+  top: var(--tooltip-top, 0px);
+  left: var(--tooltip-left, 0px);
   z-index: var(--z-tooltip);
-  margin-top: var(--space-2);
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-sm);
   background: var(--tooltip-bg);

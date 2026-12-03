@@ -1,3 +1,4 @@
+import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -59,6 +60,64 @@ describe("Tooltip", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByTestId("tooltip")).not.toBeInTheDocument();
     expect(screen.getByRole("button")).toHaveFocus();
+  });
+
+  it("рендерится в body поверх overflow-предка и скрывается при прокрутке", async () => {
+    const originalGetBoundingClientRect = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      "getBoundingClientRect",
+    );
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      if (this.getAttribute("data-testid") === "tooltip") {
+        return {
+          width: 100,
+          height: 24,
+          top: 0,
+          left: 0,
+          bottom: 24,
+          right: 100,
+        } as DOMRect;
+      }
+      return {
+        width: 20,
+        height: 20,
+        top: 10,
+        left: 0,
+        bottom: 30,
+        right: 20,
+      } as DOMRect;
+    };
+
+    try {
+      const user = userEvent.setup();
+      render(
+        <div style={{ overflow: "hidden" }}>
+          <Tooltip label="Удалить">
+            <button type="button">Кнопка</button>
+          </Tooltip>
+        </div>,
+      );
+      await user.tab();
+      await waitFor(() => expect(screen.getByTestId("tooltip")).toBeInTheDocument());
+
+      const wrapper = screen.getByRole("button").parentElement!;
+      const tooltip = screen.getByTestId("tooltip");
+      // Absolute-потомок overflow-контейнера был бы им обрезан даже при
+      // достаточном месте во viewport.
+      expect(tooltip.parentElement).toBe(document.body);
+      expect(wrapper.contains(tooltip)).toBe(false);
+      await waitFor(() => {
+        expect(tooltip.style.getPropertyValue("--tooltip-left")).toBe("8px");
+        expect(tooltip.style.getPropertyValue("--tooltip-top")).toBe("38px");
+      });
+
+      act(() => {
+        document.dispatchEvent(new Event("scroll"));
+      });
+      await waitFor(() => expect(screen.queryByTestId("tooltip")).not.toBeInTheDocument());
+    } finally {
+      Object.defineProperty(Element.prototype, "getBoundingClientRect", originalGetBoundingClientRect!);
+    }
   });
 
   it("не перезаписывает существующие обработчики триггера", async () => {

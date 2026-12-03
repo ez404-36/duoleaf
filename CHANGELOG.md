@@ -5,6 +5,12 @@ All notable changes to Duoleaf are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.5] - 2026-12-03
+
+### Fixed
+
+- **Ui:** Render tooltips into the document body so they are no longer clipped by scrollable containers such as the Hotlist history lists
+
 ## [0.3.4] - 2026-12-03
 
 ### Fixed
