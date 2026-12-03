@@ -7,9 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.3.5] - 2026-12-03
 
+### Added
+
+- **Ui:** Счётчики групповых целей в контекстном меню
+- **Ui:** Merge trash and permanent delete into one context-menu item
+
+### Changed
+
+- **Ui:** Скрыть нативные стрелки number-инпутов
+
 ### Fixed
 
 - **Ui:** Render tooltips into the document body so they are no longer clipped by scrollable containers such as the Hotlist history lists
+- **Update:** Ссылка на конкретный релиз и работающее открытие URL
 
 ## [0.3.4] - 2026-12-03
 
