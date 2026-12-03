@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { RELEASES_URL, openReleasesPage } from "./releases";
+import { openReleasePage, releasePageUrl } from "./releases";
 
 const openUrlMock = vi.mocked(openUrl);
 
@@ -14,9 +14,16 @@ describe("releases", () => {
     openUrlMock.mockResolvedValue();
   });
 
-  it("открывает releases/latest приложения", async () => {
-    await openReleasesPage();
-    expect(RELEASES_URL).toBe("https://github.com/ez404-36/duoleaf/releases");
-    expect(openUrlMock).toHaveBeenCalledWith(RELEASES_URL);
+  it("строит URL страницы конкретного релиза по тегу v{version}", () => {
+    expect(releasePageUrl("0.2.0")).toBe(
+      "https://github.com/ez404-36/duoleaf/releases/tag/v0.2.0",
+    );
+  });
+
+  it("открывает страницу найденного релиза", async () => {
+    await openReleasePage("0.2.0");
+    expect(openUrlMock).toHaveBeenCalledWith(
+      "https://github.com/ez404-36/duoleaf/releases/tag/v0.2.0",
+    );
   });
 });

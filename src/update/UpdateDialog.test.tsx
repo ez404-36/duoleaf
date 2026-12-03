@@ -9,19 +9,18 @@ import {
   openUpdateDialog,
   resetUpdateStore,
 } from "./updateStore";
-import { openReleasesPage } from "./releases";
+import { openReleasePage } from "./releases";
 import { renderWithProviders } from "@/test/renderWithProviders";
 
 vi.mock("./releases", () => ({
-  RELEASES_URL: "https://github.com/ez404-36/duoleaf/releases",
-  openReleasesPage: vi.fn(() => Promise.resolve()),
+  openReleasePage: vi.fn(() => Promise.resolve()),
 }));
 import { check, Update } from "@tauri-apps/plugin-updater";
 
 
 const checkMock = vi.mocked(check);
 const getVersionMock = vi.mocked(getVersion);
-const openReleasesPageMock = vi.mocked(openReleasesPage);
+const openReleasePageMock = vi.mocked(openReleasePage);
 
 async function showAvailableUpdate(): Promise<void> {
   const update = new Update({
@@ -43,7 +42,7 @@ describe("UpdateDialog", () => {
     checkMock.mockReset();
     getVersionMock.mockReset();
     getVersionMock.mockResolvedValue("0.1.0");
-    openReleasesPageMock.mockClear();
+    openReleasePageMock.mockClear();
   });
 
   it("не рендерится без найденного обновления", () => {
@@ -72,11 +71,12 @@ describe("UpdateDialog", () => {
     closeUpdateDialog();
   });
 
-  it("открывает страницу всех релизов", async () => {
+  it("открывает страницу найденного релиза", async () => {
     const user = userEvent.setup();
     await showAvailableUpdate();
     renderWithProviders(<UpdateDialog />);
-    await user.click(screen.getByTestId("update-open-releases"));
-    expect(openReleasesPageMock).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByTestId("update-open-release"));
+    expect(openReleasePageMock).toHaveBeenCalledTimes(1);
+    expect(openReleasePageMock).toHaveBeenCalledWith("0.2.0");
   });
 });

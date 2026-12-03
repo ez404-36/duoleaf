@@ -10,6 +10,10 @@
       "identifier": "opener:allow-open-path",
       "allow": [{ "path": "**/*" }]
     },
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://github.com/ez404-36/duoleaf/releases*" }]
+    },
     "updater:default",
     "process:default"
   ]

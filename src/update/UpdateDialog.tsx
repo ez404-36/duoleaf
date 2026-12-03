@@ -8,7 +8,7 @@ import {
   installUpdate,
   useUpdateStore,
 } from "./updateStore";
-import { openReleasesPage } from "./releases";
+import { openReleasePage } from "./releases";
 import styles from "./UpdateDialog.module.css";
 
 /**
@@ -87,10 +87,10 @@ export function UpdateDialog(): JSX.Element | null {
       <Button
         variant="ghost"
         size="sm"
-        onClick={() => void openReleasesPage()}
-        testId="update-open-releases"
+        onClick={() => void openReleasePage(info.version)}
+        testId="update-open-release"
       >
-        {t("update.allReleases")}
+        {t("update.openReleasePage")}
       </Button>
 
       {(phase === "downloading" || phase === "installing") && (
