@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildChangelogSection,
+  changelogRevisionRange,
   changelogReleaseBody,
   changelogSectionForType,
   extractChangelogSection,
@@ -16,6 +17,14 @@ describe("changelog generators", () => {
     expect(normalizeVersion("V0.2.0")).toBe("0.2.0");
   });
 
+  it("готовый диапазон из CI не склеивается с дефолтным --to (регрессия v0.3.5)", () => {
+    // auto-tag-release.yml передаёт --from "v0.3.4..HEAD"; дефолт --to ""
+    // раньше приклеивал ещё и "..HEAD" → невалидный "v0.3.4..HEAD..HEAD".
+    expect(changelogRevisionRange("v0.3.4..HEAD")).toBe("v0.3.4..HEAD");
+    expect(changelogRevisionRange("v0.3.4..HEAD", "")).toBe("v0.3.4..HEAD");
+    expect(changelogRevisionRange("v0.3.4", "HEAD")).toBe("v0.3.4..HEAD");
+    expect(changelogRevisionRange("abcdef1")).toBe("abcdef1");
+  });
   it("группирует conventional commits по секциям Keep a Changelog", () => {
     const section = buildChangelogSection({
       version: "v0.2.0",

@@ -35,6 +35,17 @@ export function normalizeVersion(version: string): string {
   return version.replace(/^v/i, "");
 }
 
+/**
+ * Строит диапазон git-ревизий для чтения коммитов релиза. `from` может быть
+ * как одиночным ref (тогда к нему присоединяется `to`), так и готовым
+ * диапазоном вида `v1.2.3..HEAD` из CI — пустой или не переданный `to` такой
+ * диапазон не искажает.
+ */
+export function changelogRevisionRange(from: string, to?: string): string {
+  if (to === undefined || to === "") return from;
+  return `${from}..${to}`;
+}
+
 function capitalize(value: string): string {
   if (value === "") return value;
   return value[0]!.toUpperCase() + value.slice(1);

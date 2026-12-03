@@ -10,6 +10,7 @@ import { parseArgs } from "node:util";
 import { promisify } from "node:util";
 import {
   buildChangelogSection,
+  changelogRevisionRange,
   changelogReleaseBody,
   extractChangelogSection,
   normalizeVersion,
@@ -21,6 +22,7 @@ const execFileAsync = promisify(execFile);
 interface UpdateOptions {
   readonly version: string;
   readonly from: string;
+  /** Пустая строка — `from` уже содержит готовый диапазон. */
   readonly to: string;
   readonly changelog: string;
   readonly date?: string | undefined;
@@ -56,7 +58,7 @@ function utcDate(): string {
 }
 
 async function update(options: UpdateOptions): Promise<void> {
-  const commits = await readCommits(`${options.from}..${options.to}`);
+  const commits = await readCommits(changelogRevisionRange(options.from, options.to));
   const section = buildChangelogSection({
     version: options.version,
     date: options.date ?? utcDate(),
@@ -90,7 +92,7 @@ async function main(): Promise<void> {
     options: {
       version: { type: "string" },
       from: { type: "string" },
-      to: { type: "string", default: "HEAD" },
+      to: { type: "string", default: "" },
       changelog: { type: "string", default: "CHANGELOG.md" },
       date: { type: "string" },
       write: { type: "boolean", default: false },
