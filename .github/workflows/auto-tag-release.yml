@@ -48,6 +48,11 @@ jobs:
           else
             echo "Version changed: $old_version -> $new_version"
             echo "changed=true" >> "$GITHUB_OUTPUT"
+            # Диапазон changelog в шаге «Generate changelog»: без old
+            # previous_tag деградировал в "v", range — в root..HEAD, и секция
+            # релиза включала всю историю репозитория вместо коммитов с
+            # предыдущего релиза (регрессия секций 0.3.3/0.3.4).
+            echo "old=$old_version" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Verify version files are in lockstep
