@@ -1428,14 +1428,22 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
   }
 
   it("ПКМ по записи показывает основные пункты меню", async () => {
+    const user = userEvent.setup();
     const deps = makeDeps();
     await renderReady(deps);
     fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
     const menu = await screen.findByTestId("context-menu");
     expect(menu).toBeInTheDocument();
     expect(screen.getByTestId("context-menu-rename")).toHaveTextContent("Переименовать");
-    expect(screen.getByTestId("context-menu-trash")).toHaveTextContent("В корзину");
-    expect(screen.getByTestId("context-menu-delete")).toHaveTextContent("Удалить");
+    // Способ удаления скрыт в подменю пункта «Удалить»: сначала раскрываем его.
+    const deleteItem = screen.getByTestId("context-menu-delete");
+    expect(deleteItem).toHaveTextContent("Удалить");
+    expect(screen.queryByTestId("context-menu-deleteTrash")).not.toBeInTheDocument();
+    await user.click(deleteItem);
+    expect(screen.getByTestId("context-menu-deleteTrash")).toHaveTextContent("В корзину");
+    expect(screen.getByTestId("context-menu-deletePermanently")).toHaveTextContent(
+      "Безвозвратно",
+    );
     expect(screen.getByTestId("context-menu-properties")).toHaveTextContent("Свойства");
     expect(screen.getByTestId("context-menu-archiveCreate")).toHaveTextContent(
       "Архивировать",
@@ -1459,7 +1467,6 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
       "clipCopy",
       "clipCut",
       "rename",
-      "trash",
       "delete",
       "properties",
       "openInTerminal",
@@ -1489,7 +1496,6 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
       "context-menu-clipCut",
       "context-menu-separator-beforeModify",
       "context-menu-rename",
-      "context-menu-trash",
       "context-menu-delete",
       "context-menu-separator-beforeInfo",
       "context-menu-properties",
@@ -1648,8 +1654,10 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     const row = await screen.findAllByTestId("panel-row-a.txt");
     fireEvent.contextMenu(row[0]!);
     await screen.findByTestId("context-menu");
-    expect(screen.queryByTestId("context-menu-trash")).not.toBeInTheDocument();
-    expect(screen.getByTestId("context-menu-delete")).toBeInTheDocument();
+    // Для remote нет «В корзину», поэтому «Удалить» — плоский пункт без подменю.
+    const deleteItem = screen.getByTestId("context-menu-delete");
+    expect(deleteItem).not.toHaveAttribute("aria-haspopup");
+    expect(screen.queryByTestId("context-menu-deleteTrash")).not.toBeInTheDocument();
   });
 
   it("ПКМ по директории открывает терминал по пути этой директории", async () => {
@@ -1703,18 +1711,20 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     const deps = makeDeps();
     await renderReady(deps);
     fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
-    await user.click(await screen.findByTestId("context-menu-trash"));
+    await user.click(await screen.findByTestId("context-menu-delete"));
+    await user.click(await screen.findByTestId("context-menu-deleteTrash"));
     await waitFor(() =>
       expect(deps.trashPath).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt"),
     );
   });
 
-  it("пункт «Удалить» вызывает deletePath после подтверждения", async () => {
+  it("пункт «Безвозвратно» подменю «Удалить» вызывает deletePath после подтверждения", async () => {
     const user = userEvent.setup();
     const deps = makeDeps();
     await renderReady(deps);
     fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
     await user.click(await screen.findByTestId("context-menu-delete"));
+    await user.click(await screen.findByTestId("context-menu-deletePermanently"));
     await waitFor(() =>
       expect(deps.deletePath).toHaveBeenCalledWith({ kind: "local" }, "/home/a.txt", false),
     );
@@ -1746,7 +1756,8 @@ describe("DualPanelManager — контекстное меню (ПКМ)", () => 
     // менять активность и должно работать над правой панелью (та же source).
     const rightRow = screen.getAllByTestId("panel-row-a.txt")[1]!;
     fireEvent.contextMenu(rightRow);
-    await user.click(await screen.findByTestId("context-menu-trash"));
+    await user.click(await screen.findByTestId("context-menu-delete"));
+    await user.click(await screen.findByTestId("context-menu-deleteTrash"));
     await waitFor(() => expect(deps.trashPath).toHaveBeenCalled());
   });
 
@@ -3328,14 +3339,13 @@ describe("DualPanelManager — гейтинг удаления/переимен�
     await waitFor(() => expect(screen.getByTestId("fkey-delete")).toBeEnabled());
   });
 
-  it("контекстное меню: rename/trash/delete задизейблены без прав, прочие — нет", async () => {
+  it("контекстное меню: rename/delete задизейблены без прав, прочие — нет", async () => {
     const deps = makeDeps({ checkWriteAccess: vi.fn(() => Promise.resolve(readOnly)) });
     await renderReady(deps);
     await waitFor(() => expect(deps.checkWriteAccess).toHaveBeenCalled());
     fireEvent.contextMenu(screen.getAllByTestId("panel-row-a.txt")[0]!);
     await screen.findByTestId("context-menu");
     await waitFor(() => expect(screen.getByTestId("context-menu-rename")).toBeDisabled());
-    expect(screen.getByTestId("context-menu-trash")).toBeDisabled();
     expect(screen.getByTestId("context-menu-delete")).toBeDisabled();
     expect(screen.getByTestId("context-menu-properties")).toBeEnabled();
     expect(screen.getByTestId("context-menu-clipCopy")).toBeEnabled();
@@ -3352,6 +3362,8 @@ describe("DualPanelManager — гейтинг удаления/переимен�
     await screen.findByTestId("context-menu");
     await waitFor(() => expect(screen.getByTestId("context-menu-delete")).toBeDisabled());
     await user.click(screen.getByTestId("context-menu-delete"));
+    // Задизейбленный родитель не раскрывает подменю и не выполняет действие.
+    expect(screen.queryByTestId("context-menu-deletePermanently")).not.toBeInTheDocument();
     expect(deps.deletePath).not.toHaveBeenCalled();
   });
 
@@ -3363,7 +3375,6 @@ describe("DualPanelManager — гейтинг удаления/переимен�
     await screen.findByTestId("context-menu");
     expect(screen.getByTestId("context-menu-delete")).toBeEnabled();
     expect(screen.getByTestId("context-menu-rename")).toBeEnabled();
-    expect(screen.getByTestId("context-menu-trash")).toBeEnabled();
   });
 
   it("проверка прав перезапрашивается при навигации панели", async () => {

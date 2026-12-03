@@ -3206,28 +3206,42 @@ export function DualPanelManager({
             disabled: !canModify,
             onSelect: () => void renameIn(side),
           },
-          // Корзина не поддерживается для remote-источников (SFTP не имеет
-          // понятия trash) — пункт скрываем полностью, а не дизейблим, чтобы
-          // не создавать ложное ожидание, что операция может стать доступной.
-          ...(panelOf(side).source.kind !== "remote"
+          // Удаление: когда доступны оба способа (корзина есть только у
+          // локальной ФС), это один пункт «Удалить» с подменю выбора способа.
+          // Для remote-источников (SFTP не имеет понятия trash) подменю не
+          // нужно — остаётся плоский пункт безвозвратного удаления.
+          ...(panelOf(side).source.kind === "remote"
             ? [
                 {
-                  key: "trash",
-                  label: t("contextMenu.trash"),
-                  icon: MENU_ICONS.trash,
+                  key: "delete",
+                  label: t("contextMenu.delete"),
+                  icon: MENU_ICONS.delete,
+                  danger: true,
                   disabled: !canModify,
-                  onSelect: () => void trashIn(side),
+                  onSelect: () => void deleteIn(side),
                 },
               ]
-            : []),
-          {
-            key: "delete",
-            label: t("contextMenu.deletePermanently"),
-            icon: MENU_ICONS.delete,
-            danger: true,
-            disabled: !canModify,
-            onSelect: () => void deleteIn(side),
-          },
+            : [
+                {
+                  key: "delete",
+                  label: t("contextMenu.delete"),
+                  icon: MENU_ICONS.delete,
+                  danger: true,
+                  disabled: !canModify,
+                  children: [
+                    {
+                      key: "deleteTrash",
+                      label: t("contextMenu.trash"),
+                      onSelect: () => void trashIn(side),
+                    },
+                    {
+                      key: "deletePermanently",
+                      label: t("contextMenu.deletePermanently"),
+                      onSelect: () => void deleteIn(side),
+                    },
+                  ],
+                },
+              ]),
           // Изменения отделены от просмотра свойств/пути и локального терминала.
           menuSeparator("beforeInfo"),
           {
