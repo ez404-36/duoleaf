@@ -91,6 +91,7 @@ pub fn run() {
             commands::fs::fs_local_read_link,
             commands::fs::fs_remote_list,
             commands::fs::fs_remote_lstat,
+            commands::fs::fs_remote_home_dir,
             commands::fs::fs_remote_count_entries,
             commands::fs::fs_remote_disk_usage,
             commands::fs::fs_remote_mkdir,
@@ -143,6 +144,111 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::app_version;
+
+    /// Имя функции из строки объявления (`pub async fn fs_remote_list(` →
+    /// `fs_remote_list`).
+    fn fn_name(line: &str) -> Option<String> {
+        let idx = line.find("fn ")?;
+        let rest = &line[idx + 3..];
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if name.is_empty() {
+            None
+        } else {
+            Some(name)
+        }
+    }
+
+    /// Guard регистрации Tauri-команд: каждая `#[tauri::command]` из модулей
+    /// `commands/` обязана присутствовать в списке `generate_handler!` выше.
+    /// Регрессия v0.3.0: при добавлении `fs_symlink_create` из списка случайно
+    /// выпала `fs_remote_home_dir` — фронт на КАЖДОМ SSH-подключении получал
+    /// «Command fs_remote_home_dir not found», и ни один тест этого не ловил
+    /// (фронтовые тесты мокают `invoke`, до живого бэкенда они не доходят).
+    #[test]
+    fn all_tauri_commands_are_registered() {
+        const COMMAND_MODULES: &[(&str, &str)] = &[
+            ("applications", include_str!("commands/applications.rs")),
+            ("archive", include_str!("commands/archive.rs")),
+            ("bookmarks", include_str!("commands/bookmarks.rs")),
+            ("dir_size", include_str!("commands/dir_size.rs")),
+            ("duoleaf_link", include_str!("commands/duoleaf_link.rs")),
+            ("fs", include_str!("commands/fs.rs")),
+            ("history", include_str!("commands/history.rs")),
+            ("mtp", include_str!("commands/mtp.rs")),
+            ("recent_files", include_str!("commands/recent_files.rs")),
+            ("search", include_str!("commands/search.rs")),
+            ("ssh", include_str!("commands/ssh.rs")),
+            ("terminal", include_str!("commands/terminal.rs")),
+        ];
+
+        // Список модулей в тесте должен совпадать с mod.rs: добавление нового
+        // командного модуля без расширения COMMAND_MODULES не должно проходить
+        // мимо guard-а молча.
+        let declared_modules: Vec<&str> = include_str!("commands/mod.rs")
+            .lines()
+            .filter_map(|line| {
+                line.trim()
+                    .strip_prefix("pub mod ")
+                    .and_then(|rest| rest.strip_suffix(';'))
+            })
+            .collect();
+        let listed_modules: Vec<&str> =
+            COMMAND_MODULES.iter().map(|(module, _)| *module).collect();
+        assert_eq!(
+            declared_modules, listed_modules,
+            "добавьте новый commands-модуль в COMMAND_MODULES этого теста"
+        );
+
+        // Полные пути зарегистрированных команд: строки списка `generate_handler!`
+        // вида `commands::fs::fs_remote_list,`. Ссылки на типы (`AppState`) и
+        // вызовы (`try_default()`) отфильтровываются отсутствием `(...)` формы
+        // строки-записи.
+        let registered: std::collections::HashSet<&str> = include_str!("lib.rs")
+            .lines()
+            .filter_map(|line| {
+                let trimmed = line.trim().trim_end_matches(',');
+                trimmed.starts_with("commands::").then_some(trimmed)
+            })
+            .chain(std::iter::once("app_version_command"))
+            .collect();
+
+        let mut defined: Vec<String> = Vec::new();
+        for (module, source) in COMMAND_MODULES {
+            let mut lines = source.lines();
+            while let Some(line) = lines.next() {
+                if !line.trim_start().starts_with("#[tauri::command") {
+                    continue;
+                }
+                for candidate in lines.by_ref() {
+                    let trimmed = candidate.trim_start();
+                    if trimmed.is_empty()
+                        || trimmed.starts_with("//")
+                        || trimmed.starts_with("#[")
+                    {
+                        continue;
+                    }
+                    if let Some(name) = fn_name(trimmed) {
+                        defined.push(format!("commands::{module}::{name}"));
+                    }
+                    break;
+                }
+            }
+        }
+
+        assert!(
+            !defined.is_empty(),
+            "парсер теста не нашёл ни одной команды — guard сломан"
+        );
+        for command in &defined {
+            assert!(
+                registered.contains(command.as_str()),
+                "команда {command} определена, но не зарегистрирована в invoke_handler (lib.rs)"
+            );
+        }
+    }
 
     #[test]
     fn app_version_matches_cargo_manifest() {
